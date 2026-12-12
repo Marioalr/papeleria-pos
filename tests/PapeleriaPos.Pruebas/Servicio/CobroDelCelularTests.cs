@@ -145,7 +145,7 @@ public sealed class CobroDelCelularTests
         Assert.Equal(existencia - 3000, await ExistenciaAsync(t, t.Producto.VarianteId));
         Assert.Equal(esperado + 7050, await EsperadoAsync(t));
         // En «Ventas del día» de la caja principal y en la bitácora, con el celular.
-        var delDia = await Leer<List<VentaDelDiaDto>>(await t.Principal.GetAsync($"api/cajas/{t.Caja.Id}/ventas-del-dia"));
+        var delDia = (await Leer<VentasDeUnDiaDto>(await t.Principal.GetAsync($"api/cajas/{t.Caja.Id}/ventas?usuarioId={t.Dueno.UsuarioId}&caja={t.Caja.Id}"))).Ventas;
         Assert.Contains(delDia, v => v.Id == id && v.Folio == cobrado.Folio && v.TotalCentavos == 7050);
         var bitacora = Assert.Single(await db.Bitacora.AsNoTracking().Where(b => b.VentaId == id).ToListAsync());
         Assert.Equal((AccionControlada.CobrarSinTicket, (Guid?)t.CelularId, (long?)7050), (bitacora.Accion, bitacora.CajaId, bitacora.MontoCentavos));

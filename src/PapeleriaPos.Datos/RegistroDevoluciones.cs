@@ -271,8 +271,8 @@ public sealed class RegistroDevoluciones(PosDbContext db)
 
     /// <summary>
     /// Se regresa por transferencia algo de una que sigue por verificar y quien lo hace no verifica transferencias (D4, 2026-12-03): la
-    /// autorización tiene que ser de quien sí las verifica, aunque lo devuelto quepa en su tope. Se gasta aquí y queda en la bitácora a
-    /// nombre de quien autorizó. Quien autoriza ya mostró que puede hacerlo por ese monto al dar su PIN (ServicioControl.AutorizarAsync).
+    /// autorización tiene que ser de quien sí las verifica, aunque lo devuelto quepa en su tope. Antes de gastarla vuelve a revisar que
+    /// sea de quien la pidió, de su caja, vigente y que quien autorizó siga pudiendo por el monto real (auditoría 2, A9-04 y A9-10).
     /// </summary>
     private async Task ConQuienVerificaAsync(ServicioControl control, Venta venta, Devolucion devolucion, AccionControlada accion, long monto, string detalle,
         Guid? autorizacionId, CancellationToken ct)
@@ -288,7 +288,9 @@ public sealed class RegistroDevoluciones(PosDbContext db)
             var quien = (await db.Usuarios.FindAsync([autorizacion.AutorizadorId], ct))?.Nombre ?? "Quien autorizó";
             throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, $"{quien} no verifica transferencias. {porque}");
         }
-        autorizacion.Usar(accion, venta.SucursalId, monto, Ahora);
+        autorizacion.Revisar(accion, venta.SucursalId, monto, Ahora, devolucion.UsuarioId, devolucion.CajaId);
+        await control.QuienAutorizoPuedeAsync(autorizacion, devolucion.UsuarioId, venta.SucursalId, accion, monto, ct);
+        autorizacion.Usar(accion, venta.SucursalId, monto, Ahora, devolucion.UsuarioId, devolucion.CajaId);
         control.Registrar(venta.SucursalId, devolucion.CajaId, devolucion.UsuarioId, accion, $"{detalle}. Motivo: {devolucion.Motivo}",
             devolucion.TotalCentavos, venta.Id, autorizacion.AutorizadorId, ResultadoBitacora.Autorizado);
     }

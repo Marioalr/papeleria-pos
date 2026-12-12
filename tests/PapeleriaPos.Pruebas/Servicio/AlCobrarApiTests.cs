@@ -70,18 +70,28 @@ public sealed class AlCobrarApiTests(ServicioDePrueba servicio) : IClassFixture<
                 (await porCajero.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
             Assert.Equal(TicketAlCobrar.Imprimir, await GuardadoAsync(c));
 
-            Assert.Equal(TicketAlCobrar.Ofrecer, (await Leer<ConfiguracionTicketDto>(await PonerAsync(c, c.Encargado, TicketAlCobrar.Ofrecer))).AlCobrar);
-            Assert.Equal(TicketAlCobrar.Ofrecer, await GuardadoAsync(c));
-            await Leer<ConfiguracionTicketDto>(await PonerAsync(c, c.Encargado, TicketAlCobrar.Ofrecer));
+            // Quien configura el ticket pero no puede «Cobrar sin imprimir el ticket» (el encargado) no puede dejar de imprimirlo (A9-09).
+            var porEncargado = await PonerAsync(c, c.Encargado, TicketAlCobrar.Ofrecer);
+            Assert.Equal(HttpStatusCode.Forbidden, porEncargado.StatusCode);
+            Assert.Equal("Esto lo hace quien tiene el permiso «Cobrar sin imprimir el ticket»: Dueño de prueba.",
+                (await porEncargado.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+            Assert.Equal(TicketAlCobrar.Imprimir, await GuardadoAsync(c));
 
-            var otra = await PonerAsync(c, c.Encargado, (TicketAlCobrar)7);
+            Assert.Equal(TicketAlCobrar.Ofrecer, (await Leer<ConfiguracionTicketDto>(await PonerAsync(c, c.Dueno, TicketAlCobrar.Ofrecer))).AlCobrar);
+            Assert.Equal(TicketAlCobrar.Ofrecer, await GuardadoAsync(c));
+            await Leer<ConfiguracionTicketDto>(await PonerAsync(c, c.Dueno, TicketAlCobrar.Ofrecer));
+
+            var otra = await PonerAsync(c, c.Dueno, (TicketAlCobrar)7);
             Assert.Equal(HttpStatusCode.BadRequest, otra.StatusCode);
             Assert.Equal("Al cobrar se imprime el ticket, se ofrece o no se imprime.", (await otra.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
             Assert.Equal(TicketAlCobrar.Ofrecer, await GuardadoAsync(c));
 
+            // Volver a «Imprimir el ticket» sí puede quien configura el ticket, aunque no pueda cobrar sin imprimirlo.
+            Assert.Equal(TicketAlCobrar.Imprimir, (await Leer<ConfiguracionTicketDto>(await PonerAsync(c, c.Encargado, TicketAlCobrar.Imprimir))).AlCobrar);
+
             await using var db = servicio.Base();
             var bitacora = await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.ConfigurarTicket).ToListAsync();
-            Assert.Single(bitacora, b => b.UsuarioId == c.Encargado.UsuarioId && b.CajaId == c.Datos.Id
+            Assert.Single(bitacora, b => b.UsuarioId == c.Dueno.UsuarioId && b.CajaId == c.Datos.Id
                 && b.Detalle == "Cambió qué se hace con el ticket al cobrar: «Ofrecerlo»");
             Assert.Contains(bitacora, b => b.UsuarioId == c.Cajero.UsuarioId && b.Resultado == ResultadoBitacora.Negado);
         }

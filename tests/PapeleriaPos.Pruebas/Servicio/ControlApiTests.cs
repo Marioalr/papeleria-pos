@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
@@ -109,6 +110,40 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         Assert.Equal(HttpStatusCode.BadRequest, falsa.StatusCode);
     }
 
+    /// <summary>
+    /// «Quitar un producto» guardado en «Con autorización» (se podía poner, y no tiene ventana): la caja lo quitaba sin pedir nada y el servicio
+    /// rechazaba su renglón, así que no quedaba rastro. Ahora vale «Puede» y el renglón queda (auditoría 2, A9-05).
+    /// </summary>
+    [Fact]
+    public async Task Quitar_un_producto_guardado_con_autorizacion_deja_su_renglon()
+    {
+        var (http, caja, cajero, _) = await PrepararAsync();
+        await PonerAsync(NivelPermiso.RequiereAutorizacion);
+        try
+        {
+            var permisos = (await http.GetFromJsonAsync<List<PermisoDeSesion>>($"api/usuarios/{cajero.UsuarioId}/permisos?sucursalId={caja.SucursalId}"))!;
+            var quitar = await http.PostAsJsonAsync("api/bitacora",
+                new SolicitudBitacora(cajero.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.QuitarProducto, "Quitó un sacapuntas de prueba", 700));
+
+            Assert.Equal(NivelPermiso.Permitido, permisos.Single(p => p.Accion == AccionControlada.QuitarProducto).Nivel);
+            Assert.True(quitar.IsSuccessStatusCode, await quitar.Content.ReadAsStringAsync());
+            await using var db = servicio.Base();
+            Assert.True(await db.Bitacora.AnyAsync(b => b.UsuarioId == cajero.UsuarioId && b.Detalle == "Quitó un sacapuntas de prueba"
+                && b.Resultado == ResultadoBitacora.Hecho));
+        }
+        finally
+        {
+            await PonerAsync(NivelPermiso.Permitido);
+        }
+
+        async Task PonerAsync(NivelPermiso nivel)
+        {
+            await using var db = servicio.Base();
+            (await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == cajero.UsuarioId && p.Accion == AccionControlada.QuitarProducto)).Nivel = nivel;
+            await db.SaveChangesAsync();
+        }
+    }
+
     [Fact]
     public async Task La_caja_pide_en_una_consulta_todo_lo_que_puede_quien_entro()
     {
@@ -153,5 +188,36 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         Assert.Equal(NivelPermiso.NoPermitido, decision!.Nivel);
 
         (await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.Permitido, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
+    }
+
+    /// <summary>
+    /// Sin «Ver y cerrar el corte del día» (o sin usuario), /turnos/{id}/resumen ya no da lo esperado ni la diferencia (auditoría 2,
+    /// A9-07), aunque la cuenta sin conexión de la caja sigue recibiendo lo que necesita; con el permiso, sí lo da.
+    /// </summary>
+    [Fact]
+    public async Task El_resumen_del_turno_solo_da_lo_esperado_a_quien_ve_el_corte_del_dia()
+    {
+        var (http, caja, cajero, turno) = await PrepararAsync();
+        var encargado = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        (await http.PostAsJsonAsync("api/ventas", new SolicitudCobro(caja.Id, turno.Id, cajero.UsuarioId,
+            [new LineaSolicitada(null, null, 1000, "Recuerdo", 1200)], [new CobroSolicitado(FormaPago.Efectivo, 1200)]))).EnsureSuccessStatusCode();
+
+        var sinUsuario = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var deCajero = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={cajero.UsuarioId}"))!;
+        var deEncargado = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={encargado.UsuarioId}"))!;
+        var deDueno = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
+
+        Assert.True(deDueno.EsperadoCentavos >= 1200);
+        Assert.Null(deDueno.DiferenciaCentavos);
+        foreach (var restringido in new[] { sinUsuario, deCajero, deEncargado })
+        {
+            Assert.Equal(0L, restringido.EsperadoCentavos);
+            Assert.Null(restringido.ContadoCentavos);
+            Assert.Null(restringido.DiferenciaCentavos);
+            // Lo que necesita la caja para llevar su cuenta sin conexión (BaseTurno) sigue llegando intacto.
+            Assert.Equal((deDueno.FondoCentavos, deDueno.EfectivoVentasCentavos, deDueno.Ventas),
+                (restringido.FondoCentavos, restringido.EfectivoVentasCentavos, restringido.Ventas));
+        }
     }
 }

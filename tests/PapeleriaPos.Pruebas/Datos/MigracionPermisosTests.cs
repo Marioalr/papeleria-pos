@@ -42,7 +42,8 @@ public class MigracionPermisosTests : IAsyncLifetime
     {
         List<ReglaPermiso> reglas =
         [
-            new() { Accion = AccionControlada.Reimprimir, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion },
+            // Una acción con ventana para autorizar: desde la auditoría 2 (A9-05), «Con autorización» solo vale en esas.
+            new() { Accion = AccionControlada.Devolucion, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion },
             new() { Accion = AccionControlada.CorteZ, Rol = Rol.Encargado, SucursalId = _matriz.Id, Nivel = NivelPermiso.NoPermitido },
             new() { Accion = AccionControlada.Descuento, Rol = Rol.Encargado, Nivel = NivelPermiso.Permitido, UmbralCentavos = 2500 },
         ];
@@ -78,7 +79,7 @@ public class MigracionPermisosTests : IAsyncLifetime
         // La regla de la sucursal y la general, con su límite.
         Assert.Equal(NivelPermiso.NoPermitido, permisos[_encargado.Id].De(AccionControlada.CorteZ).Nivel);
         Assert.Equal(2500, permisos[_encargado.Id].De(AccionControlada.Descuento).UmbralCentavos);
-        Assert.Equal(NivelPermiso.RequiereAutorizacion, permisos[_cajera.Id].De(AccionControlada.Reimprimir).Nivel);
+        Assert.Equal(NivelPermiso.RequiereAutorizacion, permisos[_cajera.Id].De(AccionControlada.Devolucion).Nivel);
         // Los de defecto ya estaban (de cuando se preparó la base): no se tocan.
         Assert.Equal(PermisosDeRoles.PorDefecto([]), permisos[Guid.Empty].Lista());
         await using var datos = _base.Contexto();
@@ -206,6 +207,9 @@ public class MigracionPermisosTests : IAsyncLifetime
             await MigracionPermisos.AplicarAsync(db);
             var guardado = await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _encargado.Id && p.Accion == AccionControlada.ConsultarBitacora);
             guardado.Nivel = NivelPermiso.RequiereAutorizacion;
+            // «Quitar un producto» guardado en «Con autorización» pasa a «Puede», como ya funcionaba (auditoría 2, A9-05).
+            var quitar = await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _cajera.Id && p.Accion == AccionControlada.QuitarProducto);
+            quitar.Nivel = NivelPermiso.RequiereAutorizacion;
             await db.SaveChangesAsync();
         }
 
@@ -214,10 +218,11 @@ public class MigracionPermisosTests : IAsyncLifetime
 
         await using var datos = _base.Contexto();
         Assert.False(await datos.PermisosUsuario.AnyAsync(p => p.Nivel == NivelPermiso.RequiereAutorizacion
-            && (p.Accion == AccionControlada.ConfigurarTicket || p.Accion == AccionControlada.ConsultarBitacora)));
+            && (p.Accion == AccionControlada.ConfigurarTicket || p.Accion == AccionControlada.ConsultarBitacora || p.Accion == AccionControlada.QuitarProducto)));
         var permisos = await PermisosAsync();
         Assert.Equal(NivelPermiso.NoPermitido, permisos[_cajera.Id].De(AccionControlada.ConfigurarTicket).Nivel);
         Assert.Equal(NivelPermiso.NoPermitido, permisos[_encargado.Id].De(AccionControlada.ConsultarBitacora).Nivel);
+        Assert.Equal(NivelPermiso.Permitido, permisos[_cajera.Id].De(AccionControlada.QuitarProducto).Nivel);
         // En la venta, «Con autorización» se queda.
         Assert.Equal(NivelPermiso.RequiereAutorizacion, permisos[_cajera.Id].De(AccionControlada.CambiarPrecio).Nivel);
     }

@@ -21,8 +21,8 @@ public sealed record LibroDeCaja(
 }
 
 /// <summary>Lo que dice la caja principal al final del día (por la API, con la llave de cada caja) y lo que quedó en cada caja.</summary>
-/// <param name="Ventas">Las ventas del día de cada caja (api/cajas/{id}/ventas-del-dia).</param>
-/// <param name="Resumenes">La cuenta de cada turno (api/turnos/{id}/resumen).</param>
+/// <param name="Ventas">Las ventas del día de cada caja (api/cajas/{id}/ventas).</param>
+/// <param name="Resumenes">La cuenta de cada turno (api/turnos/{id}/resumen?usuarioId=…).</param>
 /// <param name="TurnosAbiertos">Si cada caja sigue con un turno abierto (no debe: ya se hizo el corte).</param>
 /// <param name="Existencias">Lo que hay de cada producto que se movió, en la caja principal.</param>
 /// <param name="Kardex">La suma de los movimientos del kardex de cada uno.</param>

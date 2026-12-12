@@ -49,15 +49,16 @@ public class PermisosTests
     [Fact]
     public void La_regla_de_la_sucursal_gana_sobre_la_general_y_la_inicial()
     {
-        var general = new ReglaPermiso { Accion = AccionControlada.Reimprimir, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion };
-        var deMatriz = new ReglaPermiso { Accion = AccionControlada.Reimprimir, Rol = Rol.Cajero, SucursalId = Matriz, Nivel = NivelPermiso.NoPermitido };
+        // Una acción con ventana para autorizar: desde la auditoría 2 (A9-05), «Con autorización» solo vale en esas.
+        var general = new ReglaPermiso { Accion = AccionControlada.Descuento, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion };
+        var deMatriz = new ReglaPermiso { Accion = AccionControlada.Descuento, Rol = Rol.Cajero, SucursalId = Matriz, Nivel = NivelPermiso.NoPermitido };
 
         Assert.Equal(NivelPermiso.NoPermitido,
-            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [general, deMatriz], Matriz)), AccionControlada.Reimprimir).Nivel);
+            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [general, deMatriz], Matriz)), AccionControlada.Descuento).Nivel);
         Assert.Equal(NivelPermiso.RequiereAutorizacion,
-            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [general, deMatriz], Sucursal2)), AccionControlada.Reimprimir).Nivel);
+            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [general, deMatriz], Sucursal2)), AccionControlada.Descuento).Nivel);
         Assert.Equal(NivelPermiso.Permitido,
-            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [], Sucursal2)), AccionControlada.Reimprimir).Nivel);
+            Permisos.Evaluar(new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, [], Sucursal2)), AccionControlada.Descuento).Nivel);
     }
 
     [Fact]

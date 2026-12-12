@@ -80,10 +80,13 @@ public static class ApiConfiguracion
         });
 
         // «Al cobrar»: imprimir el ticket, ofrecerlo o no imprimirlo, en todas las cajas de la sucursal. Llega a cada caja con
-        // su copia (sin conexión) y con el ticket de cada cobro (en línea).
+        // su copia (sin conexión) y con el ticket de cada cobro (en línea). Dejar de imprimirlo pide además «Cobrar sin imprimir el
+        // ticket» (auditoría 2, A9-09).
         api.MapPut("/ticket/al-cobrar", async (Guid cajaId, SolicitudAlCobrar s, PosDbContext db, IOptions<OpcionesTicket> opciones) =>
         {
             var (caja, control) = await ExigirTicketAsync(db, cajaId, s.UsuarioId);
+            if (s.AlCobrar != TicketAlCobrar.Imprimir)
+                await control.ExigirDeLaSesionAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.CobrarSinTicket);
             var configuracion = await ParaCambiarAsync(db, caja.SucursalId, opciones.Value);
             if (configuracion.AlCobrar != s.AlCobrar)
             {

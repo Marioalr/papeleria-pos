@@ -118,19 +118,19 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
             new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"));
         var losDeDefecto = await c.Http.PostAsJsonAsync(Url(c, $"/{c.Dueno.UsuarioId}/defecto"), new SolicitudUsuarios(c.Dueno.UsuarioId, "3333"));
         var defecto = await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, "/defecto"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.Merma, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
         var soloDefecto = await LeerAsync<List<Permiso>>(await c.Http.GetAsync(Url(c, $"/defecto?usuarioId={c.Dueno.UsuarioId}")));
 
         Assert.Equal(RegistroUsuarios.SiempreAlguien, await ErrorAsync(quitarselo));
         Assert.Equal(RegistroUsuarios.SiempreAlguien, await ErrorAsync(losDeDefecto));
-        Assert.Equal(NivelPermiso.RequiereAutorizacion, defecto.Defecto.Single(p => p.Accion == AccionControlada.AltaRapida).Nivel);
+        Assert.Equal(NivelPermiso.RequiereAutorizacion, defecto.Defecto.Single(p => p.Accion == AccionControlada.Merma).Nivel);
         Assert.Equal(defecto.Defecto, soloDefecto);
         // El cajero de prueba ya no tiene los de defecto: los suyos no cambian.
         Assert.Equal("Permisos propios", defecto.Usuarios.Single(u => u.Usuario == "cajero").Resumen);
-        Assert.Equal(NivelPermiso.Permitido, defecto.Usuarios.Single(u => u.Usuario == "cajero").Permisos.Single(p => p.Accion == AccionControlada.AltaRapida).Nivel);
+        Assert.Equal(NivelPermiso.Permitido, defecto.Usuarios.Single(u => u.Usuario == "cajero").Permisos.Single(p => p.Accion == AccionControlada.Merma).Nivel);
 
         await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, "/defecto"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.Permitido, PinDeQuienEntro: "3333")));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.Merma, NivelPermiso.Permitido, 20000, PinDeQuienEntro: "3333")));
     }
 
     [Fact]

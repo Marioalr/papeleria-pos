@@ -56,7 +56,8 @@ public sealed class PromocionesEnLaVentaTests(ServicioDePrueba servicio) : IClas
     private static async Task<TicketDto> UltimoTicketAsync(ServicioDePrueba s, VentaConCopia v)
     {
         var http = s.Fabrica.CreateClient();
-        var ultima = (await http.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{v.Caja.Id}/ventas-del-dia"))!.OrderByDescending(x => x.Folio, StringComparer.Ordinal).First();
+        var ultima = (await http.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{v.Caja.Id}/ventas?usuarioId={v.Cajero.UsuarioId}&caja={v.Caja.Id}"))!
+            .Ventas.OrderByDescending(x => x.Folio, StringComparer.Ordinal).First();
         return (await http.GetFromJsonAsync<TicketDto>($"api/ventas/{ultima.Id}/ticket"))!;
     }
 

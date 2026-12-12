@@ -78,14 +78,14 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     /// <summary>
     /// Cada grupo solo con su permiso («No»: no aparece), como en el prototipo. Con los usuarios de prueba: el dueño, todos
     /// (también «Respaldos», con «Configuración de la tienda», 2026-10-22); el encargado, lo del ticket, los sinónimos, el
-    /// mostrador y las temporadas (entrega 13, con «Productos, precios y etiquetas»), la impresora (el desglose del día), el
-    /// sugerido y la bitácora; el cajero no tiene la Configuración. «Usuarios y permisos» solo para quien lo tiene, y ya no
-    /// hay «Reglas». «Central» tampoco sale aquí: el servicio de prueba no tiene el central encendido (`Central:Activo`, auditoría
-    /// 2, AD-02); con él, lo revisa CentralEnLaCajaTests.
+    /// mostrador y las temporadas (entrega 13, con «Productos, precios y etiquetas»), el sugerido y la bitácora (sin «Impresoras e
+    /// impresiones»: el desglose del día ya pide «Ver reportes de ventas», auditoría 2, A9-09); el cajero no tiene la Configuración.
+    /// «Usuarios y permisos» solo para quien lo tiene, y ya no hay «Reglas». «Central» tampoco sale aquí: el servicio de prueba no
+    /// tiene el central encendido (`Central:Activo`, auditoría 2, AD-02); con él, lo revisa CentralEnLaCajaTests.
     /// </summary>
     [Theory]
     [InlineData("dueno", "3333", "Tienda,Venta y cobro,Mostrador y temporadas,Efectivo y corte,Ticket,Impresoras e impresiones,Inventario,Usuarios y permisos,Avisos por Telegram,Cajas,Respaldos,Bitácora,Teclas,Acerca de")]
-    [InlineData("encargado", "2222", "Tienda,Venta y cobro,Mostrador y temporadas,Ticket,Impresoras e impresiones,Inventario,Bitácora,Teclas,Acerca de")]
+    [InlineData("encargado", "2222", "Tienda,Venta y cobro,Mostrador y temporadas,Ticket,Inventario,Bitácora,Teclas,Acerca de")]
     public async Task Los_grupos_son_los_de_los_permisos_de_quien_entro(string usuario, string pin, string grupos)
     {
         await using var a = await AbrirAsync(usuario, pin);
@@ -884,6 +884,59 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
         Assert.Equal("-1", (await a.Pantalla.PorIdAsync("cfg-tienda")).Atributos["tabindex"]?.ToString());
         await a.Pantalla.DispararAsync(await a.Pantalla.PorIdAsync("cfg-venta"), "onkeydown", new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "End" });
         Assert.Equal("on", (await a.Pantalla.PorIdAsync("cfg-acerca")).Clase);
+    }
+
+    /// <summary>
+    /// El desglose de impresiones del día en Configuración › Impresoras e impresiones pide «Ver reportes de ventas», no «Consultar la
+    /// bitácora» (auditoría 2, A9-09).
+    /// </summary>
+    [Fact]
+    public async Task El_desglose_de_impresiones_sigue_a_ver_reportes_en_la_configuracion()
+    {
+        await using (var sinReportes = await AbrirAsync("encargado", "2222"))
+        {
+            Assert.DoesNotContain("Impresoras e impresiones", await GruposAsync(sinReportes.Pantalla));
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "impresiones del día");
+            Assert.DoesNotContain("Impresiones del día", await sinReportes.Pantalla.TextoAsync());
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "desglose");
+            Assert.DoesNotContain("Impresiones del día", await sinReportes.Pantalla.TextoAsync());
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "");
+            await using var impresora = new PantallaSinNavegador(new ServiceCollection()
+                .AddSingleton(new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = sinReportes.Caja.Id })
+                .AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = sinReportes.Caja.Id }))
+                .AddSingleton<IImpresora>(new SinImpresora())
+                .AddSingleton<IJSRuntime>(new PaginaQueContesta())
+                .AddScoped<ModuloCaja>()
+                .BuildServiceProvider());
+            await impresora.AbrirAsync<ConfiguracionImpresora>(new()
+            {
+                [nameof(ConfiguracionImpresora.Caja)] = sinReportes.Caja,
+                [nameof(ConfiguracionImpresora.Sesion)] = sinReportes.Sesion,
+            });
+            await impresora.EsperarAsync(t => !t.Contains("Cargando"), "la impresora");
+            Assert.DoesNotContain("Impresiones del día", await impresora.TextoAsync());
+        }
+
+        Assert.True(Configuracion.HayQueVer(a => a == AccionControlada.VerReportes, hayActualizacion: false));
+        var antes = await CambiarPermisoAsync("encargado", AccionControlada.VerReportes, NivelPermiso.Permitido);
+        try
+        {
+            await using var conReportes = await AbrirAsync("encargado", "2222");
+            Assert.True(Configuracion.HayQueVer(conReportes.Sesion.Puede, hayActualizacion: false));
+            Assert.Contains("Impresoras e impresiones", await GruposAsync(conReportes.Pantalla));
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "impresiones del día");
+            Assert.Contains("Impresiones del día", await conReportes.Pantalla.TextoAsync());
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "desglose");
+            Assert.Contains("Lo que se imprimió y cómo se cobró.", await conReportes.Pantalla.TextoAsync());
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "");
+            await GrupoAsync(conReportes.Pantalla, "Impresoras e impresiones");
+            await conReportes.Pantalla.EsperarAsync(t => t.Contains("Impresiones del día"), "el desglose del día");
+            Assert.Empty(conReportes.Pantalla.Errores);
+        }
+        finally
+        {
+            await CambiarPermisoAsync("encargado", AccionControlada.VerReportes, antes);
+        }
     }
 
     /// <summary>Deja la configuración de la tienda como estaba: las pruebas de esta clase comparten el servicio.</summary>

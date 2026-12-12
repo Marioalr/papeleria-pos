@@ -155,7 +155,9 @@ public sealed class ServicioControl(PosDbContext db)
 
         if (autorizacionId is not { } id || await db.Autorizaciones.FindAsync([id], ct) is not { } autorizacion)
             throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, await QuienAutorizaAsync(usuarioId, sucursalId, accion, monto, ct));
-        autorizacion.Usar(accion, sucursalId, monto, Ahora);
+        autorizacion.Revisar(accion, sucursalId, monto, Ahora, usuarioId, cajaId);
+        await QuienAutorizoPuedeAsync(autorizacion, usuarioId, sucursalId, accion, monto, ct);
+        autorizacion.Usar(accion, sucursalId, monto, Ahora, usuarioId, cajaId);
         Registrar(sucursalId, cajaId, usuarioId, accion, autorizacion.PorTelegram ? $"{texto} (autorizado por Telegram)" : texto, registrado, ventaId,
             autorizacion.AutorizadorId, ResultadoBitacora.Autorizado);
     }
@@ -313,6 +315,21 @@ public sealed class ServicioControl(PosDbContext db)
         {
             candado.Release();
         }
+    }
+
+    /// <summary>
+    /// Al gastar una autorización, quien la dio tiene que poder hacerlo por lo que de verdad se hace (auditoría 2, A9-04): una que se pidió
+    /// sin monto (la merma y el ajuste, cuyo costo la caja no ve) ya no vale por cualquier monto, y una que se dio antes de que le bajaran el
+    /// límite tampoco. Si no puede, la autorización no se gasta y el error dice quién sí; con el código de «ya no sirve», la caja la suelta.
+    /// </summary>
+    public async Task QuienAutorizoPuedeAsync(Autorizacion autorizacion, Guid usuarioId, Guid sucursalId, AccionControlada accion, long? monto,
+        CancellationToken ct = default)
+    {
+        if (await db.Usuarios.AnyAsync(u => u.Id == autorizacion.AutorizadorId && u.Activo, ct)
+            && Permisos.PuedeAutorizar(await PermisosAsync(autorizacion.AutorizadorId, ct), accion, monto))
+            return;
+        var quien = await db.Usuarios.Where(u => u.Id == autorizacion.AutorizadorId).Select(u => u.Nombre).FirstOrDefaultAsync(ct) ?? "Quien autorizó";
+        throw new AutorizacionYaNoSirve(accion, $"{quien} no puede autorizar esto por ese monto. {await QuienAutorizaAsync(usuarioId, sucursalId, accion, monto, ct)}");
     }
 
     /// <summary>

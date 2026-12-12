@@ -277,10 +277,13 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         var tickets = new Dictionary<Guid, LoQueEncuentraElTicket>();
         foreach (var caja in cajas)
         {
-            ventas[caja.Numero] = await LeerAsync<List<VentaDelDiaDto>>(plano, caja, $"api/cajas/{caja.Caja.Id}/ventas-del-dia", ct) ?? [];
+            var delDia = await LeerAsync<VentasDeUnDiaDto>(plano, caja, $"api/cajas/{caja.Caja.Id}/ventas?usuarioId={dueno.UsuarioId}&caja={caja.Caja.Id}", ct);
+            ventas[caja.Numero] = delDia?.Ventas
+                .Select(v => new VentaDelDiaDto(v.Id, v.Folio, v.FechaLocal, v.TotalCentavos, v.Articulos, v.Cajero, v.Cancelada))
+                .ToList() ?? [];
             foreach (var (ventaId, ticket) in await BuscarSusTicketsAsync(plano, caja.Conexion.Llave, caja.Caja.SucursalId, caja.Ventas, ventas[caja.Numero], ct))
                 tickets[ventaId] = ticket;
-            resumenes[caja.Numero] = await LeerAsync<CorteDto>(plano, caja, $"api/turnos/{caja.Turno.Id}/resumen", ct);
+            resumenes[caja.Numero] = await LeerAsync<CorteDto>(plano, caja, $"api/turnos/{caja.Turno.Id}/resumen?usuarioId={dueno.UsuarioId}", ct);
             abiertos[caja.Numero] = await LeerAsync<TurnoDto>(plano, caja, $"api/cajas/{caja.Caja.Id}/turno", ct) is not null;
         }
         CorteDelDiaDto? corteDelDia = null;
