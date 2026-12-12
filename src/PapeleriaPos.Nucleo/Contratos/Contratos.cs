@@ -1249,10 +1249,14 @@ public sealed record MinimoYMaximoDto(long? MinimoMilesimas, long? MaximoMilesim
 /// Lo manda quien tiene «Agregar inventario» en «Puede», solo de mercancía; en el piloto con eleventa no se hace. Vacío o
 /// cero: sin inventario. Al leer la ficha no viene.
 /// </param>
+/// <param name="NombreEnEleventa">
+/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (terminar el puente, sección 1): la ficha lo enseña
+/// de solo lectura, «En eleventa: …». Vacío si todavía no está allá o la lectura no lo ha traído. Al guardar no se lee.
+/// </param>
 public sealed record VarianteFichaDto(
     Guid? Id, string Descripcion, UnidadBase Unidad, bool Activa, IReadOnlyList<PresentacionFichaDto> Presentaciones, IReadOnlyList<PrecioFichaDto> Precios,
     decimal? Existencia = null, decimal? CostoPromedioCentavos = null, IReadOnlyList<ProveedorFichaDto>? Proveedores = null, bool DeEleventa = false,
-    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null);
+    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null);
 
 /// <summary>La ficha de un producto en F3: lo que se edita junto (el producto, sus variantes, presentaciones, códigos y precios).</summary>
 /// <param name="Marca">Por nombre: si no existe, se da de alta.</param>
@@ -1261,8 +1265,8 @@ public sealed record VarianteFichaDto(
 /// cambia aquí (lo de cada variante y cada precio lo dicen sus <c>DeEleventa</c>). Vacío: todo se cambia aquí.
 /// </param>
 /// <param name="ProductoDeEleventa">
-/// En el piloto, el nombre y si se vende los pone la lectura: es de eleventa y de una sola variante. El departamento, no
-/// (2026-11-07: es de aquí).
+/// En el piloto, si se vende lo pone la lectura: es de eleventa y de una sola variante. El departamento, no (2026-11-07: es de aquí),
+/// y el nombre tampoco: se cambia aquí, y la lectura lo sigue mientras aquí no se renombre (terminar el puente, sección 1).
 /// </param>
 public sealed record FichaProductoDto(
     Guid? Id, string Nombre, Guid DepartamentoId, string? Marca, TipoProducto Tipo, Impuesto Impuesto, string? ClaveSat, bool Activo, bool PorCompletar,

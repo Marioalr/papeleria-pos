@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Eleventa;
@@ -183,13 +184,18 @@ public static class RecepcionesParaEleventa
     private static Task<List<Guid>> VariantesAsync(PosDbContext db, Guid envioId, CancellationToken ct) =>
         db.RecepcionesEnEleventa.AsNoTracking().Where(r => r.EnvioId == envioId && r.QuitadoUtc == null).OrderBy(r => r.Id).Select(r => r.VarianteId).ToListAsync(ct);
 
-    /// <summary>Los nombres de esas variantes, en el mismo orden: el producto y, si la lleva, su descripción.</summary>
+    /// <summary>
+    /// Los nombres de esas variantes, en el mismo orden: el producto y, si la lleva, su descripción; y el de eleventa si allá se llama
+    /// distinto (terminar el puente, sección 1), que es el que se busca allá.
+    /// </summary>
     private static async Task<List<string>> NombresAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct)
     {
         var ids = variantes.ToList();
         var nombres = await db.Variantes.AsNoTracking().Where(v => ids.Contains(v.Id))
-            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre }).ToDictionaryAsync(v => v.Id, ct);
-        return ids.Select(id => nombres.TryGetValue(id, out var v) ? (string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}") : "?").ToList();
+            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre, v.NombreEnEleventa }).ToDictionaryAsync(v => v.Id, ct);
+        return ids.Select(id => nombres.TryGetValue(id, out var v)
+            ? NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa)
+            : "?").ToList();
     }
 
     /// <summary>«Lápiz HB», «Lápiz HB y Cuaderno», «Lápiz HB, Cuaderno y 3 más».</summary>

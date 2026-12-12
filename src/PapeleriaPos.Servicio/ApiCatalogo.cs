@@ -37,6 +37,10 @@ public static class ApiCatalogo
         return ExcelDeProductos.Leer(datos, s.Archivo);
     }
 
+    /// <summary>Agrupar y separar, con lo que sabe del piloto: si hay lectura de eleventa y si el POS manda en el catálogo de esta sucursal.</summary>
+    private static async Task<RegistroAgrupar> AgruparAsync(PosDbContext db, OpcionesEleventa eleventa) =>
+        new(db, eleventa.Activo, eleventa.Activo && await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db));
+
     public static void MapearApiCatalogo(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api/catalogo").ConErrores().SoloSuCaja();
@@ -199,6 +203,18 @@ public static class ApiCatalogo
             await new RegistroDepuracion(db, eleventa.Activo).CambiarUnidadAsync(s.UsuarioId, s.SucursalId, s.VarianteId, s.Unidad, s.FactorMilesimas, s.PrecioCentavos);
             return Results.NoContent();
         });
+
+        // «Mover a otro producto…» de la ficha (terminar el puente, docs/propuestas/puente-terminacion.md, sección 2): a qué producto (con la
+        // búsqueda de siempre, solo los del mismo tipo), la confirmación y moverlo o separarlo. En el piloto la confirmación dice qué pasa en
+        // eleventa; con el POS mandando en el catálogo, que un departamento nuevo todavía baja allá.
+        api.MapGet("/mover/destinos", async (Guid varianteId, string q, Guid sucursalId, PosDbContext db, CatalogoEnMemoria catalogo) =>
+            await new RegistroAgrupar(db).DestinosAsync(varianteId, await catalogo.BuscarAsync(db, q, sucursalId, 30)));
+
+        api.MapPost("/mover/vista", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await (await AgruparAsync(db, eleventa)).VistaAsync(s));
+
+        api.MapPost("/mover", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await (await AgruparAsync(db, eleventa)).MoverAsync(s));
 
         // El mayoreo de eleventa que la importación no pudo pasar a escala (fase 3): se captura o se descarta.
         api.MapGet("/depuracion/mayoreo", (PosDbContext db) => new RegistroDepuracion(db).MayoreoPorRevisarAsync());

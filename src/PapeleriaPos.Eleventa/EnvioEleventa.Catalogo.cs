@@ -17,6 +17,10 @@ namespace PapeleriaPos.Eleventa;
 /// Los códigos de su pieza aquí: el primero es el que lleva un alta. De uno que ya está, si el de eleventa no es ninguno de estos, no se
 /// escribe nada y queda por revisar: allá es la llave del producto y sus ventas lo guardan como texto (docs/migracion-eleventa.md).
 /// </param>
+/// <param name="Nombre">
+/// El nombre con que se da de alta: el que ya tuvo en eleventa si lo tiene guardado (<c>Variante.NombreEnEleventa</c>), o el del POS. A
+/// uno que ya está no se le escribe: eleventa conserva el suyo (terminar el puente, docs/propuestas/puente-terminacion.md, sección 1).
+/// </param>
 /// <param name="Departamento">
 /// El departamento de aquí: su <c>DEPARTAMENTOS.ID</c> si ya se emparejó (<see cref="DepartamentoParaEleventa.Id"/>) y su nombre,
 /// para emparejarlo con uno activo de allá que se llame igual o, si no hay, crearlo como lo crea eleventa.
@@ -70,8 +74,12 @@ public sealed record DepartamentoParaEleventa(int? Id, string Nombre, bool Activ
 /// alta, sin departamento).
 /// </param>
 /// <param name="DepartamentoCreado">Su departamento no estaba allá y se creó en este intento.</param>
+/// <param name="Nombre">
+/// Cómo se llama allá después de escribir (su <c>DESCRIPCION</c>): el nombre con que se dio de alta o el que ya tenía, que el puente
+/// no cambia (terminar el puente, sección 1). Vacío en una baja. Aquí queda como su <c>Variante.NombreEnEleventa</c>.
+/// </param>
 public sealed record ProductoEnEleventa(int ProductoId, bool Alta, bool Baja, IReadOnlyList<string> Cambios, int? Departamento,
-    string? FaltaElDepartamento = null, bool DepartamentoCreado = false);
+    string? FaltaElDepartamento = null, bool DepartamentoCreado = false, string? Nombre = null);
 
 /// <summary>
 /// Eleventa no deja eliminar un producto que está en la venta que una caja tiene en pantalla (el dueño, 2026-11-30): no es un
@@ -93,9 +101,10 @@ public static partial class EnvioEleventa
     /// <list type="bullet">
     /// <item><b>Alta:</b> la fila de <c>PRODUCTOS</c> y, si lleva inventario, su existencia en cero con el recibo «Alta inicial de
     /// producto» (recibo, su renglón y el kardex). La existencia la sigue llevando eleventa: aquí no se escribe ninguna.</item>
-    /// <item><b>Cambios:</b> solo las columnas que cambiaron: el nombre, el departamento, el precio, el mayoreo y el costo (con lo que
-    /// tenían antes en <c>*_ANTERIOR</c>, como eleventa). Si el código de allá no es ninguno de los de aquí, no se escribe nada:
-    /// queda por revisar (<see cref="ChoqueConEleventa"/>).</item>
+    /// <item><b>Cambios:</b> solo las columnas que cambiaron: el departamento, el precio, el mayoreo y el costo (con lo que tenían
+    /// antes en <c>*_ANTERIOR</c>, como eleventa). El nombre no: se escribe una sola vez, en el alta, y eleventa conserva el suyo
+    /// (terminar el puente, docs/propuestas/puente-terminacion.md, sección 1). Si el código de allá no es ninguno de los de aquí, no se
+    /// escribe nada: queda por revisar (<see cref="ChoqueConEleventa"/>).</item>
     /// <item><b>El departamento:</b> el emparejado si sigue activo allá, o el activo que se llame igual; si no hay, se crea como lo crea
     /// eleventa, en la misma transacción. Un nombre de más de 20 letras no se crea ni se corta: se avisa.</item>
     /// <item><b>Baja:</b> como eleventa: al código se le agrega un guion y una cola al azar, y se llena <c>ELIMINADO_EN</c>. Con
@@ -247,7 +256,7 @@ public static partial class EnvioEleventa
                 """,
                 [("p", id), ("cuando", cuando), ("alta", AltaInicial), ("costo", (double)costo), ("r", recibo), ("caja", caja.CajaId), ("usuario", caja.CajeroId)]);
         }
-        return new ProductoEnEleventa(id, Alta: true, Baja: false, [$"alta con el código {codigo}"], departamento, falta, creado);
+        return new ProductoEnEleventa(id, Alta: true, Baja: false, [$"alta con el código {codigo}"], departamento, falta, creado, Recortar(p.Nombre, 255));
     }
 
     private static async Task<ProductoEnEleventa> CambiarAsync(Sql sql, ProductoParaEleventa p, FilaDeProducto f)
@@ -260,13 +269,8 @@ public static partial class EnvioEleventa
         var columnas = new List<string>();
         var valores = new List<(string, object?)> { ("id", f.Id) };
         var cambios = new List<string>();
-        var nombre = Recortar(p.Nombre, 255);
-        if (!string.Equals(f.Nombre, nombre, StringComparison.Ordinal))
-        {
-            columnas.Add("DESCRIPCION = @nombre");
-            valores.Add(("nombre", nombre));
-            cambios.Add($"nombre «{f.Nombre}» → «{nombre}»");
-        }
+        // El nombre no se escribe: eleventa conserva el suyo y aquí cada variante guarda aparte cómo se llama allá (terminar el puente,
+        // sección 1). Tampoco en el reintento de un alta que se cortó, que también pasa por aquí.
         if (departamento is { } depto && depto != f.Departamento)
         {
             columnas.Add("DEPT = @depto");
@@ -295,7 +299,7 @@ public static partial class EnvioEleventa
         }
         if (columnas.Count > 0)
             await sql.EjecutarAsync($"UPDATE PRODUCTOS SET {string.Join(", ", columnas)} WHERE ID = @id", [.. valores]);
-        return new ProductoEnEleventa(f.Id, Alta: false, Baja: false, cambios, departamento, falta, creado);
+        return new ProductoEnEleventa(f.Id, Alta: false, Baja: false, cambios, departamento, falta, creado, f.Nombre);
     }
 
     /// <summary>Si el mayoreo de allá ya es el de aquí: «sin mayoreo» (cero o igual al menudeo) vale lo mismo en los dos lados.</summary>

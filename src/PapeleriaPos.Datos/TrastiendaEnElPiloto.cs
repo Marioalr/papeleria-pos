@@ -13,11 +13,12 @@ namespace PapeleriaPos.Datos;
 /// devolvió y allá todavía no está): lo que se cambiara aquí lo regresaría la siguiente lectura sin decir nada, y mientras
 /// tanto la caja vendería con lo que se escribió aquí. Por eso:
 /// <list type="bullet">
-/// <item>De un producto de eleventa (el que tiene su ID) no se cambia aquí lo que la lectura le pone: el nombre y si se vende
-/// (si es de una sola variante, como allá), si la variante está activa, sus códigos de la pieza (se pueden agregar otros), el
-/// precio de menudeo y las promociones de eleventa; tampoco se da de baja ni se junta. Lo que la lectura no toca sigue igual:
-/// las escalas de mayoreo del F11 o capturadas en F3, las presentaciones, la marca, el tipo y los productos dados de alta
-/// aquí, que van a eleventa como artículo común.</item>
+/// <item>De un producto de eleventa (el que tiene su ID) no se cambia aquí lo que la lectura le pone: si se vende (si es de una sola
+/// variante, como allá), si la variante está activa, sus códigos de la pieza (se pueden agregar otros), el precio de menudeo y las
+/// promociones de eleventa; tampoco se da de baja ni se junta. Lo que la lectura no toca sigue igual: las escalas de mayoreo del F11
+/// o capturadas en F3, las presentaciones, la marca, el tipo y los productos dados de alta aquí, que van a eleventa como artículo
+/// común. El nombre se cambia aquí desde la terminación del puente (docs/propuestas/puente-terminacion.md, sección 1): eleventa
+/// conserva el suyo, que cada variante guarda aparte, y la lectura sigue el de allá solo mientras aquí no se renombre.</item>
 /// <item>Desde el 2026-11-07 la base de aquí manda en el mínimo y el máximo de inventario, en el departamento de cada
 /// producto y en los departamentos mismos (el dueño: «para que la lista de compra coincida», y reparte todos los productos
 /// en departamentos nuevos): se cambian en F3, en Productos › Departamentos y con «Productos en Excel», que en el piloto
@@ -38,9 +39,14 @@ namespace PapeleriaPos.Datos;
 /// </summary>
 public static class TrastiendaEnElPiloto
 {
+    /// <summary>
+    /// Lo que la caja dice de los productos de eleventa en el piloto: la nota de la ficha y de las herramientas de golpe, y el porqué
+    /// cuando algo no se puede cambiar aquí. Desde la terminación del puente el nombre sí se cambia aquí (en la ficha, también para
+    /// agrupar): «aquí» es el POS, no la pantalla donde sale.
+    /// </summary>
     public const string ProductosEnEleventa =
-        "Mientras dure el piloto con eleventa, las altas, los nombres, los códigos y los precios de los productos de eleventa se hacen en eleventa: "
-        + "llegan aquí con su lectura, cada pocos minutos. El departamento, el mínimo, el máximo y la unidad se cambian aquí.";
+        "Mientras dure el piloto con eleventa, las altas, los códigos y los precios de los productos de eleventa se hacen en eleventa: "
+        + "llegan aquí con su lectura, cada pocos minutos. El nombre, el departamento, el mínimo, el máximo y la unidad se cambian aquí.";
 
     public const string InventarioEnEleventa =
         "Mientras dure el piloto con eleventa, el inventario se lleva en eleventa: las existencias llegan aquí con su lectura.";
