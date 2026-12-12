@@ -263,8 +263,9 @@ public sealed class CorteApiTests : IDisposable
         latidos.Rutas.Clear();
         await contingencia.LatidoAsync();
         var presencia = servicio.Fabrica.Services.GetRequiredService<PresenciaCajas>();
+        // Sin su reloj ni «lenta» (el latido con historia, 2G: lo prueba LatidoConHistoriaTests).
         Assert.Equal([$"/api/estado?caja={caja.Id}&porSubir=1&conError=0", $"/api/estado?caja={caja.Id}&porSubir=0&conError=0"],
-            latidos.Rutas.Where(r => r.StartsWith("/api/estado")));
+            latidos.Rutas.Where(r => r.StartsWith("/api/estado")).Select(r => System.Text.RegularExpressions.Regex.Replace(r, "&(reloj|lenta)=[^&]*", "")));
         Assert.Equal(0, contingencia.Pendientes);
         Assert.Equal(0, presencia.Foto()[caja.Id].PorSubir);
 

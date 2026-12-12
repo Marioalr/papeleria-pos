@@ -204,6 +204,8 @@ if (builder.Configuration.GetValue("Red:Vigilar", true))
 
 // Telegram: el bot vive en la caja principal; sin token (Telegram:Token o telegram-token.txt) no hace nada.
 builder.Services.AddSingleton<PresenciaCajas>();
+// Lo que sube con la bandeja sin la versión de su copia: solo se cuenta en el registro (auditoría 2, 2G).
+builder.Services.AddSingleton<CopiaSinVersion>();
 builder.Services.AddSingleton<ITelegram>(new TelegramBot(TelegramBot.LeerToken(builder.Configuration)));
 builder.Services.AddSingleton<MotorTelegram>();
 if (builder.Configuration.GetValue("Telegram:Activo", true))
