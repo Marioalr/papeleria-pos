@@ -225,7 +225,9 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         Assert.Equal("si", dice["contesta"]);
         Assert.Equal("si", dice["tienda"]);
         Assert.NotEmpty(estado.Sucursales);
-        Assert.Equal(string.Join("; ", estado.Sucursales), dice["sucursales"]);
+        // Por la red sin llave, /api/estado omite sucursales y entrega solo la versión mayor (auditoría 2, A6-19).
+        Assert.Equal("", dice["sucursales"]);
+        Assert.Equal(estado.Version.Split('.', '-')[0], dice["version"]);
         Assert.Equal("si", dice["conoce"]);
         Assert.Equal("", dice["conoce-motivo"]);
         // La llave pública del servicio de la PC nueva, tal cual la da al dar de alta (la que guarda la caja).

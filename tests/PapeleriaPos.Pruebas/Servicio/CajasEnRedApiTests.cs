@@ -55,17 +55,85 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
     [Fact]
     public async Task Desde_la_red_sin_llave_solo_se_ve_si_el_servicio_esta_vivo()
     {
+        var local = await Local().GetFromJsonAsync<EstadoServicioDto>("api/estado");
         var http = DesdeOtraPc();
 
         var estado = await http.GetFromJsonAsync<EstadoServicioDto>("api/estado");
+        var conLlaveInvalida = await DesdeOtraPc("no-es-una-llave").GetFromJsonAsync<EstadoServicioDto>("api/estado");
         var cajas = await http.GetAsync("api/cajas");
         var conLlaveFalsa = await DesdeOtraPc("no-es-una-llave").GetAsync("api/cajas");
 
         Assert.Equal("Papelería POS", estado!.Servicio);
-        Assert.NotEmpty(estado.Sucursales);
+        Assert.Empty(estado.Sucursales);
+        Assert.Equal(local!.Version.Split('.', '-')[0], estado.Version);
+        Assert.NotEqual(local.Version, estado.Version);
+        Assert.False(estado.TiendaNueva);
+        Assert.Empty(conLlaveInvalida!.Sucursales);
+        Assert.Equal(estado.Version, conLlaveInvalida.Version);
         Assert.Equal(HttpStatusCode.Unauthorized, cajas.StatusCode);
         Assert.Equal("caja-sin-alta", (await cajas.Content.ReadFromJsonAsync<ErrorDto>())!.Codigo);
         Assert.Equal(HttpStatusCode.Unauthorized, conLlaveFalsa.StatusCode);
+    }
+
+    [Fact]
+    public async Task Estado_entrega_version_y_sucursales_con_llave_o_desde_esta_pc_y_no_con_otro_host()
+    {
+        var alta = await DarDeAltaAsync("S");
+        var local = (await Local().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+        var conLlave = (await DesdeOtraPc(alta.Llave).GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+
+        await using var fabricaRed = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        var paginaRed = fabricaRed.Services.GetRequiredService<ConexionCaja>().LlaveDeLaPagina;
+        var desdePagina = fabricaRed.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
+        desdePagina.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, paginaRed);
+        var conPagina = (await desdePagina.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+
+        await using var fabricaMismaPc = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaMismaPcConIp>()));
+        var clienteConHostAjeno = fabricaMismaPc.CreateClient();
+        clienteConHostAjeno.DefaultRequestHeaders.Host = "malo.example";
+        var desdeHostAjeno = (await clienteConHostAjeno.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+
+        var clienteMismaPc = fabricaMismaPc.CreateClient();
+        clienteMismaPc.DefaultRequestHeaders.Host = "localhost:5080";
+        var desdeLocalhost = (await clienteMismaPc.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+
+        Assert.NotEmpty(local.Sucursales);
+        Assert.Equal(local.Version, conLlave.Version);
+        Assert.Equal(local.Sucursales, conLlave.Sucursales);
+        Assert.Equal(local.Version, conPagina.Version);
+        Assert.Equal(local.Sucursales, conPagina.Sucursales);
+        Assert.Equal(local.Version, desdeLocalhost.Version);
+        Assert.Equal(local.Sucursales, desdeLocalhost.Sucursales);
+        Assert.Equal(local.Version.Split('.', '-')[0], desdeHostAjeno.Version);
+        Assert.Empty(desdeHostAjeno.Sucursales);
+    }
+
+    [Fact]
+    public async Task Desde_la_red_sin_llave_tienda_nueva_sigue_siendo_exacto()
+    {
+        await using var sinTienda = await ServicioDePrueba.CrearSinTiendaAsync();
+        await using var fabricaRed = sinTienda.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        var desdeRed = fabricaRed.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
+
+        var estadoNueva = (await desdeRed.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+        var localNueva = (await sinTienda.Fabrica.CreateClient().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+
+        Assert.True(estadoNueva.TiendaNueva);
+        Assert.Empty(estadoNueva.Sucursales);
+        Assert.Equal(localNueva.Version.Split('.', '-')[0], estadoNueva.Version);
+    }
+
+    private sealed class DesdeLaMismaPcConIp : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> siguiente) => app =>
+        {
+            app.Use((contexto, resto) =>
+            {
+                contexto.Connection.RemoteIpAddress = IPAddress.Loopback;
+                return resto(contexto);
+            });
+            siguiente(app);
+        };
     }
 
     [Fact]

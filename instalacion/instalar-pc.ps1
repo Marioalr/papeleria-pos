@@ -1126,9 +1126,9 @@ function Mudanza-Terminar($r, $marca) {
     # Si alla el instalador no ve el paquete (dice que no hay o que esta incompleto: se corto al sacarlo, entre la marca y su mudanza.txt),
     # esa mudanza ya no se termina: se cancela aqui y se saca otra vez.
     if ($dijo['tienda'] -ne 'si') { Fallo 'La caja principal todavia no tiene la base: termina primero alla. Si alla el instalador dice que no hay paquete de mudanza o que esta incompleto, cancela aqui la mudanza y saca la base otra vez. No se cambio nada.' }
-    if ($marca.Tienda) {
+    if ($marca.Tienda -and ([string]$dijo['sucursales']).Trim()) {
         if (-not (Misma-Tienda ([string]$dijo['sucursales']) $marca.Tienda)) { Fallo 'Esa PC tiene OTRA tienda, no la de esta PC. No se cambio nada.' }
-    } elseif ($conoce -ne 'si') {
+    } elseif (-not $marca.Tienda -and $conoce -ne 'si') {
         # La marca no dice de que tienda es: solo vale la identidad fuerte, que la principal pruebe conocer la llave de esta caja.
         Fallo "La marca de la mudanza ($marcaDeMudanza) no se entiende y la caja principal ($direccion) no probo conocer la llave de esta caja: no se sabe si alla esta la base de esta PC. No se cambio nada."
     }
