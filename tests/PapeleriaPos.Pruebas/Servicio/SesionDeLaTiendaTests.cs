@@ -455,6 +455,39 @@ public sealed class SesionDeLaTiendaTests : IAsyncLifetime
         Assert.Equal(SesionEnLasRutas.CodigoOtraPersona, await CodigoAsync(otraPersonaPrender));
     }
 
+    /// <summary>
+    /// Corrección C1 (A6-18): si un cajero cambia su PIN de 4 cifras por <see cref="ApiSesion.RutaMiPin"/> y luego recibe permiso de quien
+    /// administra, su sesión NO quedó marcada como de administrador y se cierra al revalidar; quien puso PIN de 6 cifras sí la conserva.
+    /// </summary>
+    [Fact]
+    public async Task Un_cajero_que_cambia_su_pin_de_4_cifras_y_luego_administra_pierde_su_sesion()
+    {
+        var caja = await CajaAsync();
+        var cajero = await IdAsync("cajero");
+        var dueno = await IdAsync("dueno");
+        var principal = await PrincipalAsync();
+        var enLaPrincipal = _red.DesdeEstaPc(principal.Llave);
+        ConSesion(enLaPrincipal, Sesion(await enLaPrincipal.PostAsJsonAsync($"api/cajas/{principal.Id}/sesion", new SolicitudEntradaFicha(dueno, "3333"))));
+        Assert.Equal(HttpStatusCode.NoContent, (await enLaPrincipal.PostAsJsonAsync(RutasDeLaRedCifrada.MiPin(principal.Id),
+            new SolicitudMiPin(dueno, "482913", "482913"))).StatusCode);
+
+        // El cajero entra por TLS y cambia su PIN a otro de 4 cifras por RutaMiPin.
+        var delCajero = Sesion(await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111")));
+        Assert.Equal(HttpStatusCode.NoContent, (await ConSesion(_red.PorTls(caja.Llave), delCajero).PostAsJsonAsync(
+            RutasDeLaRedCifrada.MiPin(caja.Caja.Id), new SolicitudMiPin(cajero, "2468", "2468"))).StatusCode);
+        Assert.True((await PermisosAsync(ConSesion(_red.PorTls(caja.Llave), delCajero), cajero)).IsSuccessStatusCode);
+
+        // Le dan «Configuración de la tienda»: su sesión con PIN de 4 cifras se cierra al revalidar; la del dueño (6 cifras) sigue.
+        var permiso = await enLaPrincipal.PutAsJsonAsync($"api/cajas/{principal.Id}/usuarios-y-permisos/{cajero}",
+            new SolicitudPermisoUsuario(dueno, AccionControlada.ConfigurarTienda, NivelPermiso.Permitido, PinDeQuienEntro: "482913"));
+        Assert.True(permiso.IsSuccessStatusCode, await permiso.Content.ReadAsStringAsync());
+
+        var cerrada = await PermisosAsync(ConSesion(_red.PorTls(caja.Llave), delCajero), cajero);
+        Assert.Equal(HttpStatusCode.Unauthorized, cerrada.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoSesionVencida, await CodigoAsync(cerrada));
+        Assert.True((await PermisosAsync(enLaPrincipal, dueno)).IsSuccessStatusCode);
+    }
+
     /// <summary>Un hash como los de antes de la red cifrada (las vueltas de entonces).</summary>
     private static string HashDeAntes(string pin)
     {

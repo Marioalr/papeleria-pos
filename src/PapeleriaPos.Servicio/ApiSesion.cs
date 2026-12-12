@@ -50,7 +50,7 @@ public static class ApiSesion
             control.Registrar(caja.SucursalId, caja.Id, usuario.Id, AccionControlada.EditarReglas, $"{usuario.Nombre} cambió su PIN");
             await db.SaveChangesAsync();
             sesiones.CerrarDe(usuario.Id, excepto: sesion);
-            sesiones.PinPuesto(sesion, usuario.PinHash);
+            sesiones.PinPuesto(sesion, usuario.PinHash, administra && !PinDeQuienAdministra.PorCambiar(true, usuario.PinHash, s.Pin));
             return Results.NoContent();
         });
     }
