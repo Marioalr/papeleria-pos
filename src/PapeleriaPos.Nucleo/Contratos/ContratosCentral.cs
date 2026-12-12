@@ -17,9 +17,15 @@ namespace PapeleriaPos.Nucleo.Contratos;
 /// Si desde donde se preguntó se puede enlazar: la ventana de la caja principal, en la PC del servicio. Desde otra caja, el celular o la
 /// página del servicio en el navegador, no (la tarjeta dice dónde se hace). Un servicio de antes no lo dice.
 /// </param>
+/// <param name="CuadreComo">
+/// Cómo va el cuadre diario con el central (<c>ComoVaElCuadre</c>): <c>TodaviaNo</c>, <c>Coincide</c>, <c>Corrigiendo</c>,
+/// <c>Diferencia</c>, <c>VersionesDistintas</c> o <c>CentralViejo</c>. Nulo desde un servicio de antes.
+/// </param>
+/// <param name="UltimoCuadreUtc">Cuándo fue el último cuadre, con el reloj de esta PC; nulo si todavía no hay ninguno.</param>
+/// <param name="CuadreTablas">Las tablas que se están corrigiendo o las que quedaron en diferencia (nunca importes ni filas).</param>
 public sealed record EstadoDelCentralDto(
     bool Enlazada, string? Direccion, string Como, string? Motivo, DateTime DesdeUtc, DateTime? UltimaSubidaUtc, int Pendientes, bool BandejaEncendida,
-    bool SeEnlazaAqui = false);
+    bool SeEnlazaAqui = false, string? CuadreComo = null, DateTime? UltimoCuadreUtc = null, IReadOnlyList<string>? CuadreTablas = null);
 
 /// <summary>Enlazar la tienda con el central: su dirección, el código de un solo uso que dio <c>central-codigo</c> y el PIN de quien enlaza.</summary>
 /// <param name="UsuarioId">Quien entró a la caja: con «Configuración de la tienda».</param>

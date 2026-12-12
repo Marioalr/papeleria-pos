@@ -286,4 +286,60 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
         Assert.Contains("Sin conexión con el central desde el 02/12 12:30", CentralConfiguracion.Describir(Estado("SinConexion"), despues));
         Assert.EndsWith("Última subida: 02/12 12:30.", CentralConfiguracion.Describir(Estado("AlDia"), despues));
     }
+
+    [Fact]
+    public void Cada_estado_del_cuadre_se_dice_en_palabras_en_la_tarjeta()
+    {
+        var hora = new DateTime(2026, 12, 2, 16, 42, 0, DateTimeKind.Utc); // 10:42 hora del centro de México
+        EstadoDelCentralDto Cuadre(string? cuadreComo, DateTime? ultimoUtc = null, params string[] tablas) =>
+            new(true, "http://central:5080/", "AlDia", null, hora, hora, 0, true, false, cuadreComo, ultimoUtc, tablas);
+
+        Assert.Equal("Cuadre: todavía no hay.", CentralConfiguracion.DescribirCuadre(Cuadre(null), hora));
+        Assert.Equal("Cuadre: todavía no hay.", CentralConfiguracion.DescribirCuadre(Cuadre("TodaviaNo"), hora));
+        Assert.Equal("Cuadre: hoy 10:42. La copia del central es igual a la tienda.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("Coincide", hora), hora));
+        Assert.Equal("Cuadre: hoy 10:42. Se están corrigiendo 2 tablas; se arregla solo.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("Corrigiendo", hora, "Ventas", "Cobros"), hora));
+        Assert.Equal("Cuadre: hoy 10:42. Se está corrigiendo 1 tabla; se arregla solo.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("Corrigiendo", hora, "Ventas"), hora));
+        Assert.Equal("Cuadre: hoy 10:42. No coincide y no se corrigió solo en: Ventas, Cobros. Avísale al dueño.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("Diferencia", hora, "Ventas", "Cobros"), hora));
+        Assert.Equal("Cuadre: en espera. La tienda y el central tienen versiones distintas.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("VersionesDistintas", hora), hora));
+        Assert.Equal("Cuadre: el central todavía no cuadra.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("CentralViejo", hora), hora));
+        // Otro día: lleva su fecha.
+        Assert.Equal("Cuadre: 02/12 10:42. La copia del central es igual a la tienda.",
+            CentralConfiguracion.DescribirCuadre(Cuadre("Coincide", hora), hora.AddDays(2)));
+    }
+
+    [Fact]
+    public async Task La_tarjeta_ensena_el_renglon_del_cuadre_sin_agregar_botones()
+    {
+        await using var tienda = await TiendaAsync();
+        var http = tienda.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id, Llave = (await AltaAsync(tienda, caja.SucursalId, caja.Id)).Llave };
+        await using var servicios = Servicios(tienda, conexion, new PaginaQueContesta());
+        var dueno = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("dueno", "3333");
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<CentralConfiguracion>(new() { [nameof(CentralConfiguracion.Caja)] = caja, [nameof(CentralConfiguracion.Sesion)] = dueno });
+
+        await p.EsperarElementoAsync("central-direccion");
+        var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Datos:Carpeta"] = Path.Combine(_carpeta, "central") }).Build();
+        var salida = new StringWriter();
+        await CodigoDeEnlaceDelCentral.CorrerAsync(configuracion, [], salida, new StringWriter());
+        await p.EscribirAsync("central-direccion", "http://100.64.0.10:5080");
+        await p.EscribirAsync("central-codigo", System.Text.RegularExpressions.Regex.Match(salida.ToString(), "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value);
+        await p.EscribirAsync("central-pin", "3333");
+        await p.TeclaAsync("central-pin", "Enter");
+
+        await p.EsperarAsync(t => t.Contains("La copia del central es igual a la tienda."), "el cuadre en la tarjeta", TimeSpan.FromMinutes(2));
+        var cuadre = await p.PorIdAsync("central-cuadre");
+        Assert.Contains("Cuadre:", PantallaSinNavegador.Limpio(cuadre.Texto), StringComparison.Ordinal);
+        // Ningún botón nuevo: solo «Desenlazar…».
+        var botones = (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button").Select(e => e.Id).ToList();
+        Assert.Equal(["central-desenlazar"], botones);
+        Assert.Empty(p.Errores);
+    }
 }

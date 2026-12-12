@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http;
@@ -21,7 +19,6 @@ namespace PapeleriaPos.Servicio.Central;
 /// </summary>
 public static class ApiCentral
 {
-    private const string PoliticaDeLotes = "central-lotes";
     private const string PoliticaDelEnlace = "central-enlace";
 
     /// <summary>Las peticiones sin una llave que sirva que se aceptan por minuto de una misma dirección; con más, 429.</summary>
@@ -37,12 +34,16 @@ public static class ApiCentral
         var enlaces = configuracion.GetValue("Central:EnlacesPorMinuto", ContratoDeSubida.EnlacesPorMinuto);
         var fallidos = configuracion.GetValue("Central:FallidosPorMinuto", FallidosPorMinuto);
         var cuadres = configuracion.GetValue("Central:CuadresPorHora", ContratoDelCuadre.PorHora);
+        if (lotes < 1)
+            throw new InvalidOperationException("«Central:LotesPorMinuto» tiene que ser 1 o más.");
         // Con cero o menos nadie podría cuadrar nunca, y se le diría «demasiados»: mejor no arrancar.
         if (cuadres < 1)
             throw new InvalidOperationException("«Central:CuadresPorHora» tiene que ser 1 o más.");
         // Las llaves que no sirven, por dirección: el tope por llave no alcanza a quien prueba una distinta cada vez.
         servicios.AddSingleton(new LlavesQueNoSirven(PartitionedRateLimiter.Create<string, string>(
             direccion => RateLimitPartition.GetFixedWindowLimiter(direccion, _ => Ventana(fallidos)))));
+        // Los lotes, por sucursal: se cuenta con la sucursal de la llave, ya revisada.
+        servicios.AddSingleton(p => new TopeDeLotes(lotes, p.GetRequiredService<TimeProvider>()));
         // El cuadre, por sucursal: se cuenta con la sucursal de la llave, ya revisada. Unos cuantos al día bastan, así que va por hora.
         servicios.AddSingleton(p => new TopeDeCuadres(cuadres, p.GetRequiredService<TimeProvider>()));
         servicios.AddRateLimiter(o =>
@@ -54,10 +55,6 @@ public static class ApiCentral
                 await contexto.HttpContext.Response.WriteAsJsonAsync(
                     new ErrorDelCentral("Demasiadas peticiones en un minuto: se vuelve a intentar después."), ContratoDeSubida.Json, ct);
             };
-            // Por llave (su huella, sin buscarla en la base): cada sucursal tiene su tope.
-            o.AddPolicy(PoliticaDeLotes, contexto => RateLimitPartition.GetFixedWindowLimiter(
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(contexto.Request.Headers.Authorization.ToString()))),
-                _ => Ventana(lotes)));
             // Por dirección: el enlace todavía no tiene llave.
             o.AddPolicy(PoliticaDelEnlace, contexto => RateLimitPartition.GetFixedWindowLimiter(
                 contexto.Connection.RemoteIpAddress?.ToString() ?? "", _ => Ventana(enlaces)));
@@ -99,12 +96,19 @@ public static class ApiCentral
         }).RequireRateLimiting(PoliticaDelEnlace);
 
         app.MapPost(ContratoDeSubida.RutaDeLotes, async (HttpContext contexto, EnlaceDeSucursales enlace, ReceptorDeLotes receptor,
-            LlavesQueNoSirven fallidas) =>
+            LlavesQueNoSirven fallidas, TopeDeLotes tope) =>
         {
+            // Quien no trae una llave que sirva tiene su tope por dirección. Con llave, el tope es de la sucursal: se cuenta aquí,
+            // antes de leer nada más.
             var (sucursal, sinLlave) = await ConLlaveAsync(contexto, enlace, fallidas);
             if (sinLlave is not null)
                 return sinLlave;
-            // De cada llave, un lote a la vez desde antes de leer el cuerpo: la tienda manda uno y espera. Otro a la par no ocupa memoria.
+            if (tope.Contar(sucursal) is { } falta)
+            {
+                contexto.Response.Headers.RetryAfter = Math.Max(60, (int)Math.Ceiling(falta.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                return Error(StatusCodes.Status429TooManyRequests, "Demasiadas peticiones en un minuto: se vuelve a intentar después.");
+            }
+            // De cada sucursal, un lote a la vez desde antes de leer el cuerpo: la tienda manda uno y espera. Otro a la par no ocupa memoria.
             var enCurso = fallidas.EnCurso.GetOrAdd(sucursal, _ => new SemaphoreSlim(1, 1));
             if (!await enCurso.WaitAsync(0))
             {
@@ -136,7 +140,7 @@ public static class ApiCentral
                 ErrorDelCentral error => Results.Json(error, ContratoDeSubida.Json, statusCode: recepcion.Http),
                 var otra => throw new InvalidOperationException($"Respuesta sin forma: {otra}"),
             };
-        }).RequireRateLimiting(PoliticaDeLotes);
+        });
 
         app.MapPost(ContratoDelCuadre.Ruta, async (HttpContext contexto, EnlaceDeSucursales enlace, CuadreDelCentral cuadre,
             LlavesQueNoSirven fallidas, TopeDeCuadres tope) =>
@@ -241,6 +245,34 @@ public sealed class LlavesQueNoSirven(PartitionedRateLimiter<string> limitador)
 
     /// <summary>Un lote a la vez por sucursal, desde antes de leer su cuerpo.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> EnCurso { get; } = new();
+}
+
+/// <summary>
+/// El tope de lotes de cada sucursal en un minuto (<see cref="ContratoDeSubida.LotesPorMinuto"/>). Se cuenta con la sucursal de la
+/// llave, después de revisarla: cada sucursal tiene una sola cuenta. El minuto empieza con el primero que se cuenta y al terminar
+/// empieza otro.
+/// </summary>
+public sealed class TopeDeLotes(int porMinuto, TimeProvider reloj)
+{
+    private static readonly TimeSpan Ventana = TimeSpan.FromMinutes(1);
+    private readonly Dictionary<Guid, (DateTimeOffset Desde, int Van)> _cuentas = [];
+
+    /// <summary>
+    /// Cuenta un lote de la sucursal. Nulo si cabe; si ya no cabe, cuánto falta para que vuelva a haber sitio (y ese no se cuenta).
+    /// </summary>
+    public TimeSpan? Contar(Guid sucursal)
+    {
+        var ahora = reloj.GetUtcNow();
+        lock (_cuentas)
+        {
+            if (!_cuentas.TryGetValue(sucursal, out var cuenta) || ahora < cuenta.Desde || ahora - cuenta.Desde >= Ventana)
+                cuenta = (ahora, 0);
+            if (cuenta.Van >= porMinuto)
+                return cuenta.Desde + Ventana - ahora;
+            _cuentas[sucursal] = (cuenta.Desde, cuenta.Van + 1);
+            return null;
+        }
+    }
 }
 
 /// <summary>
