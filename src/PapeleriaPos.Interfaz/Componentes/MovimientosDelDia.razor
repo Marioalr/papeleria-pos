@@ -12,6 +12,10 @@
         {
             <tr><td class="grupo" colspan="2">Formas de pago</td></tr>
             <tr><td>Efectivo</td><td class="num">@Formato.Dinero(d.EfectivoCentavos)</td></tr>
+            @if (d.RedondeoCentavos != 0)
+            {
+                <tr><td>Redondeo de las impresiones</td><td class="num">@Formato.ConSigno(-d.RedondeoCentavos)</td></tr>
+            }
             <tr><td>Tarjeta</td><td class="num">@Formato.Dinero(d.TarjetaCentavos)</td></tr>
             <tr><td>Transferencia</td><td class="num">@Formato.Dinero(d.TransferenciaCentavos)</td></tr>
             <tr><td class="grupo" colspan="2">Movimientos</td></tr>

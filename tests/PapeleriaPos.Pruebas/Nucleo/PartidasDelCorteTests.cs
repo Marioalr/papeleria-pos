@@ -32,7 +32,7 @@ public sealed class PartidasDelCorteTests
         Utilidad: new UtilidadDelDiaDto(90_000, 50_000, 3_500), DeOtroDia: true,
         PorDepartamento: new VentasPorDepartamentoDto(
             [new DepartamentoDelDiaDto("Escritura", 60_000, 30_000), new DepartamentoDelDiaDto("Cuadernos", 18_000, 12_000)], 12_000, 4_000, 4_000),
-        TransferenciasRechazadas: 1, TransferenciasRechazadasCentavos: 2_500, Copias: "Copias: 40 cobradas");
+        TransferenciasRechazadas: 1, TransferenciasRechazadasCentavos: 2_500, Copias: "Copias: 40 cobradas", RedondeoCentavos: 50);
 
     /// <summary>Si un tipo es parte del corte: un contrato que no es ni un texto ni una lista ni una enumeración.</summary>
     private static bool EsDelCorte(Type tipo) => tipo.IsClass && tipo != typeof(string) && tipo.Namespace == typeof(CorteDelDiaDto).Namespace;
