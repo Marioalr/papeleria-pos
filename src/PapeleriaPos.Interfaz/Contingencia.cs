@@ -549,6 +549,9 @@ public sealed partial class Contingencia
     /// <summary>Esta caja no le manda a eleventa (<see cref="EstadoServicioDto.AvisoEleventa"/>): la franja lo dice. Vacío si no aplica.</summary>
     public string? AvisoEleventa { get; private set; }
 
+    /// <summary>La versión del servicio de la caja principal que dijo el último latido (auditoría 2, A12-07); vacío si no contestó o no la dijo.</summary>
+    public string? VersionDeLaPrincipal { get; private set; }
+
     /// <summary>
     /// La base local de esta caja no quedó con los ajustes contra apagones al abrirla (entrega 10): la franja lo dice para
     /// que se avise al dueño. Vacío si está bien.
@@ -969,6 +972,12 @@ public sealed partial class Contingencia
         if (estado?.AvisoEleventa != AvisoEleventa)
         {
             AvisoEleventa = estado?.AvisoEleventa;
+            Cambio?.Invoke();
+        }
+        var versionPrincipal = string.IsNullOrWhiteSpace(estado?.Version) ? null : estado.Version;
+        if (versionPrincipal != VersionDeLaPrincipal)
+        {
+            VersionDeLaPrincipal = versionPrincipal;
             Cambio?.Invoke();
         }
         // Sin alta (la caja de la prueba): es la primera caja de la sucursal, la misma que toma la pantalla.
