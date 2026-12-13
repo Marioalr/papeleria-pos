@@ -688,4 +688,56 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         Assert.Equal(("3", true), ((await p.PorIdAsync("cel-cant-0")).Valor, await Marca("cel-cant-0")));
         Assert.Empty(p.Errores);
     }
+
+    [Fact]
+    public async Task Con_el_interruptor_con_eleventa_prendido_conteos_del_celular_abre_y_acepta_igual()
+    {
+        await LejosDeLaMedianoche.HoyAsync(TimeSpan.FromMinutes(5));
+        var lectura = new LecturaDePrueba();
+        await using var servicio = await ServicioDePrueba.CrearAsync(
+            s =>
+            {
+                s.AddSingleton<PapeleriaPos.Servicio.ILecturaFresca>(lectura);
+                s.AddSingleton<PapeleriaPos.Servicio.ILecturaParaPrender>(new LecturaParaPrenderDePrueba());
+            },
+            ("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true"), ("Eleventa:CatalogoDesdeElPos", "true"));
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/") };
+        var cliente = new ClienteCaja(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion);
+        var caja = (await cliente.CajasAsync()).Single();
+        conexion.CajaId = caja.Id;
+        var pagina = new PaginaQueContesta();
+        var servicios = new ServiceCollection()
+            .AddSingleton(conexion)
+            .AddSingleton(cliente)
+            .AddSingleton<IGuardarArchivo>(new GuardadoDePrueba())
+            .AddSingleton<IJSRuntime>(pagina)
+            .AddScoped<ModuloCaja>()
+            .BuildServiceProvider();
+        var encargado = await cliente.EntrarAsync("encargado", "2222");
+        await cliente.AbrirTurnoAsync(caja.Id, encargado.UsuarioId, 0);
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        var prender = await servicio.Fabrica.CreateClient().PostAsJsonAsync($"api/cajas/{caja.Id}/interruptor/prender",
+            new SolicitudPrenderInterruptor(dueno.UsuarioId, PantallaDelInterruptor.Productos));
+        Assert.True(prender.IsSuccessStatusCode, await prender.Content.ReadAsStringAsync());
+
+        var celular = servicio.Fabrica.CreateClient();
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
+            new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
+        celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+
+        await using var c = new Caja(servicio, cliente, caja, servicios, pagina, await cliente.EntrarAsync("cajero", "1111"), encargado, celular, alta.Caja.Id, new GuardadoDePrueba());
+        var lapiz = await DeEleventaAsync(c, await ProductoAsync(c, "Lápiz con interruptor", 12));
+        await MandarAsync(c, c.Cajero.UsuarioId, new RenglonMandado(lapiz.VarianteId, lapiz.Pieza, null, 15_000));
+
+        await using var p = await InventarioAsync(c, c.Encargado, TareaInventario.ConteosDelCelular);
+        await p.EsperarElementoAsync("cel-lista-0");
+        await p.OprimirAsync(await p.PorIdAsync("cel-lista-0"));
+        await p.EsperarElementoAsync("cel-cant-0");
+        await FocoEnAsync(c, "#cel-cant-0");
+        await CtrlAsync(p, "cel-cant-0", "Enter");
+        await p.EsperarAsync(t => t.Contains("Listo: se aceptó la lista de Celular de Luis: 1 producto con diferencia por capturar en eleventa. Aquí no cambió ninguna existencia."), "aceptada");
+        Assert.Equal(("+3", "15"), (await TextoDeAsync(p, "cel-pc-dif-0"), await TextoDeAsync(p, "cel-pc-queda-0")));
+        Assert.Equal(12m, await HayAsync(c, lapiz));
+        Assert.Empty(p.Errores);
+    }
 }

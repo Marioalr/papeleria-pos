@@ -473,6 +473,33 @@ public sealed class CobroDelCelularTests
         Assert.Equal(TipoEnvioEleventa.Venta, envio.Tipo);
     }
 
+    [Fact]
+    public async Task Un_ticket_con_mas_de_200_renglones_se_cotiza_y_se_cobra_en_una_sola_venta()
+    {
+        await using var t = await TiendaAsync();
+        var renglones = new RenglonMandado[] { new(t.Producto.VarianteId, null, null, 1000) }
+            .Concat(Enumerable.Range(1, 249).Select(i => new RenglonMandado(null, null, null, 1000, $"Artículo extra {i}", Precio)))
+            .ToArray();
+        var esperado = 250 * Precio;
+
+        var cotizacion = await Leer<CotizacionDelCelularDto>(await t.Cotizar(Efectivo(Guid.Empty, renglones, esperado)));
+        Assert.Equal(250, cotizacion.Renglones);
+        Assert.Equal(250m, cotizacion.Articulos);
+        Assert.Equal(esperado, cotizacion.TotalCentavos);
+
+        var id = Ids.Nuevo();
+        var cobro = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, renglones, esperado + 5000)));
+        Assert.Equal(id, cobro.Id);
+        Assert.Equal(250, cobro.Renglones);
+        Assert.Equal(esperado, cobro.CobradoCentavos);
+        Assert.Equal(5000L, cobro.CambioCentavos);
+
+        await using var db = t.Servicio.Base();
+        var venta = await db.Ventas.Include(v => v.Lineas).AsNoTracking().SingleAsync(v => v.Id == id);
+        Assert.Equal(250, venta.Lineas.Count);
+        Assert.Equal(esperado, venta.TotalCentavos);
+    }
+
     private const string SoloEfectivoEnElPilotoTexto =
         "Mientras dure el piloto con eleventa, esta caja solo cobra en efectivo: sin tarjeta, transferencia, crédito ni saldo a favor. Cóbralo todo en efectivo.";
 }

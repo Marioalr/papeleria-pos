@@ -45,6 +45,13 @@
     {
         <span class="vn-chip-estado aviso" aria-label="Sin internet" title="@Titulo(sinInternetAqui)"><span class="punto"></span><span class="vn-chip-texto">Sin internet</span></span>
     }
+    @if (VersionDistinta(_contingencia, Conexion) is { } versionPrincipal)
+    {
+        <span class="vn-chip-estado aviso" id="chip-version-distinta" aria-label="Versión distinta"
+              title="@($"Esta caja tiene la versión {Transporte.VersionActual} y la caja principal tiene la {versionPrincipal}. Actualiza la caja que esté atrás en Configuración › Acerca de.")">
+            <Ico Nombre="alerta" /><span class="vn-chip-texto">versión distinta</span>
+        </span>
+    }
     @if (Impresora.MuestraVistaPrevia)
     {
         <span class="vn-chip-estado" aria-label="Ticket en pantalla" title="Ticket en pantalla: sin impresora de tickets en esta PC, el ticket se ve en pantalla."><Ico Nombre="monitor" /><span class="vn-chip-texto">Ticket en pantalla</span></span>
@@ -151,6 +158,17 @@
         var franja = AvisosDeRed.QueDice(conexion.Servicio.IsLoopback, conexion.SimularSinConexion, contingencia.EstadoDeLaRed, contingencia.RedDeLaPrincipal);
         return franja == AvisosDeRed.Franja.SinInternetNiRedLocal ? AvisosDeRed.SinInternetNiRedLocal : AvisosDeRed.SinInternet;
     }
+
+    /// <summary>
+    /// La versión de la caja principal difiere de la de esta caja secundaria (auditoría 2, A12-07). Devuelve la de la principal si hay
+    /// diferencia visible y la caja principal contestó; vacío en la caja principal, sin conexión o si coinciden.
+    /// </summary>
+    public static string? VersionDistinta(Contingencia? contingencia, ConexionCaja conexion) =>
+        !conexion.Servicio.IsLoopback
+        && contingencia is { ServidorResponde: true, VersionDeLaPrincipal: { } principal }
+        && !string.Equals(principal, Transporte.VersionActual, StringComparison.Ordinal)
+            ? principal
+            : null;
 
     /// <summary>
     /// Lo que dice el chip al pasarle encima. Sin la promesa de «el respaldo fuera de la tienda» (auditoría 2, A12-04). La segunda carpeta de

@@ -175,6 +175,33 @@ public sealed class TicketsDelCelularTests
         Assert.Empty(await Leer<List<TicketRecibidoDto>>(await t.Caja2.GetAsync($"api/cajas/{t.Caja2Dto.Id}/recibidos")));
     }
 
+    [Fact]
+    public async Task Un_ticket_con_mas_de_200_renglones_se_manda_y_llega_completo()
+    {
+        await using var t = await TiendaAsync();
+        using var parar = new CancellationTokenSource();
+        var caja = CajaConLaVentaAbiertaAsync(t, parar.Token);
+        await VentaConCopiaEsperar(async () => (await Leer<List<CajaParaMandarDto>>(await t.Celular.GetAsync($"api/cajas/{t.CelularId}/para-mandar")))
+            .Single(c => c.Id == t.Caja2Dto.Id).Recibe);
+
+        var id = Guid.NewGuid();
+        var renglones = new RenglonMandado[] { new(t.Producto.VarianteId, t.Producto.Presentacion.Id, null, 1000) }
+            .Concat(Enumerable.Range(1, 249).Select(i => new RenglonMandado(null, null, null, 1000, $"Artículo extra {i}", 2350L)))
+            .ToArray();
+        var respuesta = await Leer<TicketMandadoDto>(await t.Celular.PostAsJsonAsync($"api/cajas/{t.CelularId}/mandar",
+            new SolicitudMandarTicket(id, t.Caja2Dto.Id, renglones)));
+
+        Assert.Equal(250, respuesta.Renglones);
+        Assert.Equal(250m, respuesta.Articulos);
+        Assert.Equal(250 * 2350L, respuesta.TotalCentavos);
+        Assert.True(respuesta.Recibido);
+
+        await parar.CancelAsync();
+        var recibido = Assert.Single(await caja);
+        Assert.Equal(id, recibido.Id);
+        Assert.Equal(250, recibido.Lineas.Count);
+    }
+
     private static async Task VentaConCopiaEsperar(Func<Task<bool>> condicion)
     {
         var limite = DateTime.UtcNow.AddSeconds(20);
