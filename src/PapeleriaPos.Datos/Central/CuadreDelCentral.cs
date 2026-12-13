@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Central;
 
 namespace PapeleriaPos.Datos.Central;
@@ -65,6 +66,9 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// </summary>
     public const int ComparadosQueSeMiran = 200;
 
+    /// <summary>El motivo del aviso cuando las tablas coinciden pero hay filas que apuntan a otra que no existe.</summary>
+    public const string AvisoReferenciasSueltas = "referencias-sueltas";
+
     /// <summary>SQLite dice que la base está ocupada o bloqueada: pasa solo, no es una réplica que no se deje leer.</summary>
     private const int SqliteOcupada = 5;
     private const int SqliteBloqueada = 6;
@@ -99,6 +103,7 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// <summary>La versión del programa de este central: el día se compara solo con una tienda que tenga la misma.</summary>
     private readonly string _programa = opciones?.Programa ?? ContratoDelCuadre.ProgramaDe(typeof(CuadreDelCentral).Assembly);
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _enCurso = new();
+    private readonly ConcurrentDictionary<Guid, DateOnly> _ultimaComprobacionNoSuben = new();
     private readonly AvisadorDelCentral _avisos = new(reloj, registro);
 
     /// <summary>
@@ -226,12 +231,6 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         try
         {
             await using var replica = await replicas.AbrirAsync(sucursal, ct);
-            // De aquí en adelante esta conexión solo lee: ni el corte del día ni nada más puede escribir en la réplica.
-            await using (var soloLeer = replica.CreateCommand())
-            {
-                soloLeer.CommandText = "PRAGMA query_only = 1";
-                await soloLeer.ExecuteNonQueryAsync(ct);
-            }
             InstanteDeLaReplica instante;
             try
             {
@@ -244,21 +243,41 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
             if (instante.Sucursal != sucursal)
                 throw new ReplicaSinLeer("el archivo es la réplica de otra sucursal.");
 
+            // Comprobación diaria (en el primer cuadre del día de cada sucursal): lo que no sube sigue vacío.
+            IReadOnlyList<ColumnaVaciada> vaciadas = [];
+            var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(reloj.GetUtcNow().UtcDateTime));
+            if (!_ultimaComprobacionNoSuben.TryGetValue(sucursal, out var ultima) || ultima != hoy)
+            {
+                vaciadas = await ReplicasDelCentral.VaciarLoQueNoSubeAsync(replica, ct);
+                _ultimaComprobacionNoSuben[sucursal] = hoy;
+                if (vaciadas.Count > 0)
+                    registro.LogWarning(
+                        "La réplica de {Sucursal} tenía datos que no suben al central; se vaciaron en la comprobación diaria ({Columnas}).",
+                        sucursal, string.Join(", ", vaciadas.Select(v => $"{v.Tabla}.{v.Columna}")));
+            }
+
+            // De aquí en adelante esta conexión solo lee: ni el corte del día ni nada más puede escribir en la réplica.
+            await using (var soloLeer = replica.CreateCommand())
+            {
+                soloLeer.CommandText = "PRAGMA query_only = 1";
+                await soloLeer.ExecuteNonQueryAsync(ct);
+            }
+
             if (resumen is null)
             {
                 registro.LogWarning("La sucursal {Sucursal} manda el cuadre {Suyo}, más nuevo que el del central ({Mio}): espera a que se actualice.",
                     sucursal, cabecera.Cuadre, ContratoDelCuadre.Cuadre);
-                return new Veredicto(ResultadoDelCuadre.Espera, instante.Epoca, instante.Hasta);
+                return new Veredicto(ResultadoDelCuadre.Espera, instante.Epoca, instante.Hasta) { Vaciadas = vaciadas };
             }
             // El mismo instante: la réplica en la época y el cambio en que la tienda tomó su resumen. Si no, no se calcula nada.
             if (instante.Epoca != resumen.Epoca || instante.Hasta != resumen.Hasta)
-                return new Veredicto(ResultadoDelCuadre.OtroInstante, instante.Epoca, instante.Hasta);
+                return new Veredicto(ResultadoDelCuadre.OtroInstante, instante.Epoca, instante.Hasta) { Vaciadas = vaciadas };
             // La misma estructura: el central migra sus réplicas antes de que la tienda se actualice, y una migración puede dejar filas
             // distintas hasta que la tienda también migre. Una que el central no conoce es más nueva: espera, como la cuarentena.
             if (!string.Equals(instante.Estructura, resumen.Estructura, StringComparison.Ordinal))
                 return new Veredicto(
                     Estructuras.Value.Contains(resumen.Estructura) ? ResultadoDelCuadre.SinComparar : ResultadoDelCuadre.Espera,
-                    instante.Epoca, instante.Hasta);
+                    instante.Epoca, instante.Hasta) { Vaciadas = vaciadas };
 
             // Qué se compara: las tablas que los dos lados resumen con las mismas columnas. Los nombres que llegaron solo se buscan en
             // el modelo; las consultas se arman con los del modelo. Los que el central no conoce vuelven a la tienda en la respuesta,
@@ -280,7 +299,7 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 _opciones.BytesDelDetalle, ct);
             // Con el candado, la réplica no cambió entre mirar su instante y leerla; si cambió, lo leído es de otro instante.
             if (lectura.Epoca != resumen.Epoca || lectura.Hasta != resumen.Hasta)
-                return new Veredicto(ResultadoDelCuadre.OtroInstante, lectura.Epoca, lectura.Hasta);
+                return new Veredicto(ResultadoDelCuadre.OtroInstante, lectura.Epoca, lectura.Hasta) { Vaciadas = vaciadas };
 
             var tramosDelCentral = lectura.Tramos.ToDictionary(t => t.Tabla, t => t.Tramos, StringComparer.Ordinal);
             var iguales = new List<string>();
@@ -299,13 +318,14 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
             }
             // El día como negocio, si hay con qué: con el candado, la réplica es la misma que se acaba de resumir.
             var (dias, diasComparados) = comparables.Count == 0 ? ([], null) : await CompararLosDiasAsync(replica, sucursal, resumen, ct);
+            var referencias = comparables.Count == 0 ? [] : await ReferenciasSueltasAsync(replica, ct);
             var resultado = distintas.Count > 0 || dias.Count > 0 ? ResultadoDelCuadre.Distinto
                 : comparables.Count == 0 ? ResultadoDelCuadre.SinComparar
                 : ResultadoDelCuadre.Cuadra;
             return new Veredicto(resultado, lectura.Epoca, lectura.Hasta)
             {
                 Iguales = iguales, Distintas = distintas, SinComparar = [.. sinComparar], Desconocidas = [.. desconocidas], Detalle = detalle,
-                Dias = dias, DiasComparados = diasComparados,
+                Dias = dias, DiasComparados = diasComparados, Vaciadas = vaciadas, ReferenciasSueltas = referencias,
             };
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is not (SqliteOcupada or SqliteBloqueada))
@@ -401,6 +421,30 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                         + "nada, lo que sale distinto es la cuenta. Hay que revisarlo: puede ser una falla del programa, o algo que el corte "
                         + "lee y no sube.");
             }
+            // Las referencias entre tablas y columnas que suben: con las filas iguales, una fila suelta también la tiene la tienda.
+            if (veredicto.Distintas.Count == 0)
+            {
+                var sueltas = veredicto.ReferenciasSueltas
+                    .Where(r => !veredicto.SinComparar.Contains(r.Tabla) && !veredicto.SinComparar.Contains(r.Padre))
+                    .ToList();
+                if (sueltas.Count > 0)
+                {
+                    var total = sueltas.Sum(r => r.Cuantas);
+                    _avisos.Avisar(central, sucursal.Id, AvisoReferenciasSueltas,
+                        $"La réplica de la sucursal «{sucursal.Nombre}» tiene {total} "
+                        + (total == 1 ? "referencia suelta" : "referencias sueltas")
+                        + $" entre tablas que suben ({string.Join(", ", sueltas.Select(r => $"{r.Tabla} → {r.Padre}: {r.Cuantas}"))}). "
+                        + "Como las tablas coinciden con la tienda, la tienda las tiene igual; no se inventa la fila que falta.");
+                }
+                else
+                    await _avisos.ResolverAsync(central, sucursal.Id, AvisoReferenciasSueltas, ct);
+            }
+        }
+        if (veredicto.Vaciadas.Count > 0)
+        {
+            var columnas = string.Join(", ", veredicto.Vaciadas.Select(v => $"{v.Tabla}.{v.Columna}"));
+            _avisos.Avisar(central, sucursal.Id, null,
+                $"La réplica de la sucursal «{sucursal.Nombre}» tenía datos que no suben al central en la comprobación diaria; se vaciaron: {columnas}.");
         }
         guardado.SiguenDistintas = JsonSerializer.Serialize(siguen, ContratoDelCuadre.Json);
         central.Cuadres.Add(guardado);
@@ -698,6 +742,67 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// <summary>Una fecha que sale de central.db es UTC, aunque la base no lo diga.</summary>
     private static DateTime? EnUtc(DateTime? fecha) => fecha is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null;
 
+    /// <summary>
+    /// Las referencias rotas en <paramref name="replica"/> (<c>PRAGMA foreign_key_check</c>), contando solo las que van entre tablas y
+    /// columnas que suben (<see cref="LoQueSubeAlCentral"/>). Nunca lee ni devuelve los valores de las filas.
+    /// </summary>
+    public static async Task<IReadOnlyList<ReferenciaSuelta>> ReferenciasSueltasAsync(SqliteConnection replica, CancellationToken ct = default)
+    {
+        var errores = new Dictionary<(string Tabla, string Padre, long FkId), int>();
+        await using (var revisar = replica.CreateCommand())
+        {
+            revisar.CommandText = "PRAGMA foreign_key_check";
+            await using var lector = await revisar.ExecuteReaderAsync(ct);
+            while (await lector.ReadAsync(ct))
+            {
+                var clave = (lector.GetString(0), lector.GetString(2), lector.GetInt64(3));
+                errores[clave] = errores.GetValueOrDefault(clave) + 1;
+            }
+        }
+        if (errores.Count == 0)
+            return [];
+
+        var porTabla = new Dictionary<(string Tabla, string Padre), int>();
+        var listas = new Dictionary<string, Dictionary<long, List<(string Desde, string Hasta)>>>(StringComparer.Ordinal);
+        foreach (var ((tabla, padre, fkid), cuantas) in errores)
+        {
+            if (!DelModelo.Value.TryGetValue(tabla, out var hijaInfo) || !DelModelo.Value.TryGetValue(padre, out var padreInfo))
+                continue;
+            if (!listas.TryGetValue(tabla, out var fks))
+            {
+                fks = new Dictionary<long, List<(string Desde, string Hasta)>>();
+                await using var fkCmd = replica.CreateCommand();
+                fkCmd.CommandText = $"PRAGMA foreign_key_list(\"{tabla.Replace("\"", "\"\"")}\")";
+                await using var lector = await fkCmd.ExecuteReaderAsync(ct);
+                while (await lector.ReadAsync(ct))
+                {
+                    var id = lector.GetInt64(0);
+                    var desde = lector.GetString(3);
+                    var hasta = lector.IsDBNull(4) ? "" : lector.GetString(4);
+                    if (!fks.TryGetValue(id, out var cols))
+                        fks[id] = cols = [];
+                    cols.Add((desde, hasta));
+                }
+                listas[tabla] = fks;
+            }
+            if (!fks.TryGetValue(fkid, out var pares) || pares.Count == 0)
+                continue;
+            var sube = pares.All(p =>
+                hijaInfo.Columnas.Contains(p.Desde, StringComparer.Ordinal)
+                && (string.IsNullOrEmpty(p.Hasta)
+                    ? padreInfo.Llave.All(l => padreInfo.Columnas.Contains(l, StringComparer.Ordinal))
+                    : padreInfo.Columnas.Contains(p.Hasta, StringComparer.Ordinal)));
+            if (!sube)
+                continue;
+            porTabla[(tabla, padre)] = porTabla.GetValueOrDefault((tabla, padre)) + cuantas;
+        }
+        return porTabla
+            .OrderBy(p => p.Key.Tabla, StringComparer.Ordinal)
+            .ThenBy(p => p.Key.Padre, StringComparer.Ordinal)
+            .Select(p => new ReferenciaSuelta(p.Key.Tabla, p.Key.Padre, p.Value))
+            .ToList();
+    }
+
     private static RecepcionDelCuadre AhoraNo() =>
         new(503, new ErrorDelCentral("El central no puede cuadrar esta sucursal ahora: se vuelve a intentar después."), ReintentarDespues);
 
@@ -720,6 +825,12 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
 
         /// <summary>Cuántos días se compararon; cero si la tienda mandó sus días y no se compararon. Nulo si no los mandó.</summary>
         public int? DiasComparados { get; init; }
+
+        /// <summary>Columnas que no suben al central y se vaciaron en la comprobación diaria.</summary>
+        public IReadOnlyList<ColumnaVaciada> Vaciadas { get; init; } = [];
+
+        /// <summary>Referencias sueltas entre tablas y columnas que suben.</summary>
+        public IReadOnlyList<ReferenciaSuelta> ReferenciasSueltas { get; init; } = [];
     }
 
     /// <summary>
@@ -752,6 +863,9 @@ public sealed class PaseDelCuadre : IDisposable
             _enCurso.Release();
     }
 }
+
+/// <summary>Cuántas filas de <paramref name="Tabla"/> apuntan a una fila que no existe en <paramref name="Padre"/>.</summary>
+public sealed record ReferenciaSuelta(string Tabla, string Padre, int Cuantas);
 
 /// <summary>Una tabla que no coincidió en un cuadre y, si llegaron sus tramos, en cuántos.</summary>
 public sealed record TablaDistinta(string Tabla, int? Tramos);

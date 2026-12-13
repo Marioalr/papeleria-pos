@@ -5,9 +5,8 @@
 > (`4fbfdff0`). Lo marcado **«decidido, por revisar»** es recomendación mía que el dueño todavía no contesta. Aquí no se
 > enciende nada: el central sigue apagado hasta su compuerta.
 >
-> **Cómo va** (2026-12-05). El dueño aprobó el diseño. Los pasos 6a (PR #335), 6b (PR #339) y 6c (PR #349) están en
-> `main`; el 6d (el día como negocio) viene con esta versión del documento. Faltan 6e y 6f. Cada paso dejó anotado aquí lo
-> que su código fijó.
+> **Cómo va** (2026-12-12). El dueño aprobó el diseño. Los pasos 6a (PR #335), 6b (PR #339), 6c (PR #349), 6d, 6e y 6f
+> están en marcha con todo el paso 6 completo. Cada paso dejó anotado aquí lo que su código fijó.
 
 ## Qué entrega
 
@@ -936,7 +935,11 @@ Las que debe traer el código, por tema:
   abría el archivo para ver si era de SQLite sin dejar que otros lo tuvieran abierto para escribir. Se corrigió en
   `ReplicasDelCentral.cs` (viene del paso 4). En Linux no hay ese candado: lo decide la corrida de Windows.
 
-Lo que sigue pendiente de esta lista: lo que se ve (6e) y lo que no debe estar (6f).
+Todo el paso 6 (6a–6f) quedó completo:
+
+- **6e (lo que se ve):** `EstadoDelCentralDto` agrega `CuadreComo`, `UltimoCuadreUtc` y `CuadreTablas`; `ApiCentralDeLaTienda` los llena desde `SubidaAlCentral.Cuadre` y `CentralConfiguracion.razor` muestra las 6 líneas exactas sin agregar botones ni cambiar el foco. `CuadreEnLaConsola.cs` + `Program.cs` exponen el verbo `central-cuadre` (resumen sin importes por omisión, `--sucursal X` de 30 días, y `--dia F --con-importes` como único modo que corre el corte en la réplica en solo lectura y muestra importes).
+- **6f (lo que no debe estar y las referencias):** `ReplicasDelCentral.PrepararAsync` vacía `LoQueSubeAlCentral.NoSuben` con `PRAGMA secure_delete = ON` cuando la réplica trae disparadores de tienda (copia de `pos.db`), emitiendo avisos de tabla/columna sin valores. `CuadreDelCentral` verifica una vez por día y sucursal que las columnas de `NoSuben` sigan vacías (vaciándolas con `secure_delete` y emitiendo aviso si encuentra algo) y revisa `PRAGMA foreign_key_check` sobre tablas y columnas sincronizadas para abrir o resolver el aviso `referencias-sueltas`.
+- **`ApiCentral.cs` (`PoliticaDeLotes` → `TopeDeLotes`):** el tope por minuto se cuenta por sucursal ya autenticada tras validar su llave, al igual que el tope del cuadre.
 
 ### 9. El plan de PR
 
@@ -950,8 +953,8 @@ Lo que sigue pendiente de esta lista: lo que se ve (6e) y lo que no debe estar (
 | 6b | El central cuadra: la ruta, comparar, el detalle, guardar el resultado, sus avisos | Nuevo: `Datos/Central/CuadreDelCentral.cs`. Cambian: `CentralDbContext.cs` y una migración de `central.db`, `ReceptorDeLotes.cs` (presta su candado), `ApiCentral.cs` (ruta y tope), `ModoCentral.cs` | No |
 | 6c | La tienda manda el resumen y repara | Cambian: `SubidaAlCentral.cs`, `BandejaDelCentral.cs` (marcar llaves sueltas), `SubidaAlCentralTests.cs`. Al programarlo, además: `SubidaAlCentral.Cuadre.cs` (nuevo: la misma clase, en otro archivo), `ContratoDelCuadre.cs` (el dato opcional `cobraEnEleventa`) y sus pruebas | **Sí** |
 | 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.Cuadre.cs`. Al programarlo, además: `Datos/Central/DiasDelCuadre.cs` (nuevo: el corte de los 8 días, para los dos lados), `ResumenDeLaBase.cs` (los días en la misma lectura), `ContratoDelCuadre.cs` (`diasComparados` y la versión del programa), `CentralDbContext.cs` y una migración de `central.db`, `ReplicasDelCentral.cs` (abrir el archivo de la réplica sin estorbar a otra conexión) y sus pruebas, con `CentralRecibeTests.cs`. `SubidaAlCentral.cs` no cambió | **Sí**, por `SubidaAlCentral.cs` |
-| 6e | Lo que se ve | Nuevo: `Servicio/Central/CuadreEnLaConsola.cs`. Cambian: `ContratosCentral.cs`, `ApiCentralDeLaTienda.cs`, `CentralConfiguracion.razor`, `Program.cs` (el verbo), `CentralEnLaCajaTests.cs` | **Sí** |
-| 6f | Lo que no debe estar y las referencias | Cambian: `ReplicasDelCentral.cs` (vaciar al preparar) y `CuadreDelCentral.cs` | No |
+| 6e | Lo que se ve | Nuevo: `Servicio/Central/CuadreEnLaConsola.cs`. Cambian: `ContratosCentral.cs`, `ApiCentralDeLaTienda.cs`, `CentralConfiguracion.razor`, `Program.cs` (el verbo), `CentralEnLaCajaTests.cs` | **Sí** (hecho) |
+| 6f | Lo que no debe estar y las referencias | Cambian: `ReplicasDelCentral.cs` (vaciar al preparar) y `CuadreDelCentral.cs` | No (hecho) |
 
 **Lo que depende del #324.** El #324 cambia `SubidaAlCentral.cs`, `ApiCentralDeLaTienda.cs`, `ContratosCentral.cs`,
 `CentralConfiguracion.razor` y sus pruebas. Todo lo del lado de la tienda (6c, 6d y 6e) espera a que esté en `main`. Lo

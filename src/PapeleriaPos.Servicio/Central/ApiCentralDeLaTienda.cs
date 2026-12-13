@@ -246,9 +246,14 @@ public static class ApiCentralDeLaTienda
         // Si el archivo está pero ahora no se pudo abrir, sigue enlazada (sin la dirección); el trabajo de subida lo reintenta.
         var (enlazada, ilegible) = enlace.LeerSinFallar();
         var estado = subida.Estado;
+        var cuadre = subida.Cuadre;
+        IReadOnlyList<string> cuadreTablas = cuadre.Tablas.Count > 0 || cuadre.Dias.Count == 0
+            ? cuadre.Tablas
+            : [$"el corte del día ({PartidasDelCorte.EnPalabras(cuadre.Dias)})"];
         return new EstadoDelCentralDto(enlazada is not null || ilegible, enlazada?.Direccion.ToString(), estado.Como.ToString(), estado.Motivo, estado.DesdeUtc,
             await Datos.Central.LotesDeLaTienda.UltimaSubidaAsync(db, ct), await Datos.Central.LotesDeLaTienda.PendientesAsync(db, ct),
-            (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count > 0, seEnlazaAqui);
+            (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count > 0, seEnlazaAqui,
+            cuadre.Como.ToString(), cuadre.UltimoUtc, cuadreTablas);
     }
 
     /// <summary>
