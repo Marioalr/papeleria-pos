@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using PapeleriaPos.Instalacion;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
 
@@ -121,6 +123,36 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
         Assert.True(estadoNueva.TiendaNueva);
         Assert.Empty(estadoNueva.Sucursales);
         Assert.Equal(localNueva.Version.Split('.', '-')[0], estadoNueva.Version);
+    }
+
+    [Fact]
+    public async Task Estado_tienda_comprueba_la_huella_desde_la_red_sin_entregar_sucursales()
+    {
+        var local = (await Local().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+        var tienda = string.Join("; ", local.Sucursales);
+        var huella = NombreDeLaTienda.Huella(tienda)!;
+        var conEspacios = NombreDeLaTienda.Huella($"  {tienda.ToLowerInvariant()} ; ")!;
+        var otra = NombreDeLaTienda.Huella("Otra tienda distinta")!;
+        var desdeRed = DesdeOtraPc();
+
+        static async Task<bool> MismaAsync(HttpClient http, string? valor)
+        {
+            var respuesta = await http.PostAsJsonAsync("api/estado/tienda", new { huella = valor });
+            Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
+            var json = JsonNode.Parse(await respuesta.Content.ReadAsStringAsync())!.AsObject();
+            return (bool)json["misma"]!;
+        }
+
+        Assert.True(await MismaAsync(desdeRed, huella));
+        Assert.True(await MismaAsync(desdeRed, conEspacios.ToUpperInvariant()));
+        Assert.False(await MismaAsync(desdeRed, otra));
+        Assert.False(await MismaAsync(desdeRed, ""));
+        Assert.False(await MismaAsync(desdeRed, null));
+
+        await using var sinTienda = await ServicioDePrueba.CrearSinTiendaAsync();
+        await using var fabricaSinTienda = sinTienda.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        var redSinTienda = fabricaSinTienda.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
+        Assert.False(await MismaAsync(redSinTienda, huella));
     }
 
     private sealed class DesdeLaMismaPcConIp : IStartupFilter

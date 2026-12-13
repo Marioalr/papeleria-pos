@@ -106,7 +106,7 @@ else
         else if (_estado.UnaSolaCaja && _servicio is { IsLoopback: false })
         {
             @* «La única caja», vista desde otra PC: se dice antes de pedir el usuario y el PIN, que no servirían. *@
-            <p>Conectado a <strong>@_servicio.Authority</strong> · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
+            <p>Conectado a <strong>@_servicio.Authority</strong>@SucursalesDeEstado · versión @_estado.Version</p>
             <p class="error">@TiendaNueva.UnaSolaCaja</p>
             <div class="acciones">
                 <button id="alta-otra-direccion" class="boton principal" @onclick="OtraDireccion">Otra dirección</button>
@@ -116,7 +116,7 @@ else
         {
             @* El alta por la red cifrada (auditoría 2, 2G): se confía en la llave de esta conexión solo después de que el dueño compara su
                huella con la de la caja principal. Hasta entonces no se pide el PIN. *@
-            <p>Conectado a <strong>@_servicio!.Authority</strong> por la red cifrada · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
+            <p>Conectado a <strong>@_servicio!.Authority</strong> por la red cifrada@SucursalesDeEstado · versión @_estado.Version</p>
             <p>Huella de la caja principal: <strong class="huella-larga">@cifrada.Huella</strong></p>
             <p class="nota">
                 Compárala con la que enseña la caja principal en Configuración › Cajas. Si no es la misma, no sigas: esta PC no está hablando
@@ -129,7 +129,7 @@ else
         }
         else if (_sucursales is null)
         {
-            <p>Conectado a <strong>@_servicio!.Authority</strong>@(_cifrada is not null ? " por la red cifrada" : "") · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
+            <p>Conectado a <strong>@_servicio!.Authority</strong>@(_cifrada is not null ? " por la red cifrada" : "")@SucursalesDeEstado · versión @_estado.Version</p>
             <p class="nota">Lo autoriza quien tiene «Dar de alta y quitar cajas».</p>
             <div class="dos-columnas">
                 <label>Usuario <input id="alta-usuario" @bind="_usuario" @bind:event="oninput" autocomplete="off" @onkeydown="AlTeclearUsuario" /></label>
@@ -274,6 +274,8 @@ else
     private bool _noContesto;
 
     private SucursalAltaDto Sucursal => _sucursales!.Single(s => s.Id == _sucursalId);
+
+    private string SucursalesDeEstado => _estado?.Sucursales.Count > 0 ? $" · {string.Join(", ", _estado.Sucursales)}" : "";
 
     /// <summary>
     /// La dirección que dejó el instalador es la de esta PC y aquí está el servicio: la caja principal o «La única caja». Se espera a que

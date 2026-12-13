@@ -1,8 +1,11 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Instalacion;
 using PapeleriaPos.Pruebas.Interfaz;
+using PapeleriaPos.Pruebas.Servicio;
 using ServicioDePrueba = PapeleriaPos.Pruebas.Servicio.ServicioDePrueba;
 
 namespace PapeleriaPos.Pruebas.Instalacion;
@@ -1201,6 +1204,26 @@ public sealed class MudanzaRevisarConElServicioTests(ServicioDePrueba servicio) 
         Assert.Equal("mudanza-paquete", dice["clave"]);
         Assert.StartsWith("CAJA2 (192.0.2.77) volvió a trabajar con su base", dice["error"]);
         Assert.Equal(tienda, dice["tienda"]);
+    }
+
+    [Fact]
+    public async Task Si_el_servicio_de_donde_salio_omite_sucursales_por_la_red_tambien_detecta_la_misma_tienda()
+    {
+        var tienda = await TiendaAsync(servicio);
+        await using var enRed = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        PaqueteDePrueba.En(Usb, ("tienda", tienda));
+        _red.EsElServicio(PaqueteDePrueba.IpDelOrigen + ":5080", enRed.Server.CreateHandler());
+
+        var (codigo, dice) = await RevisarAsync(new PcDePrueba(_carpeta.Ruta));
+
+        Assert.Equal(2, codigo);
+        Assert.Equal("mudanza-paquete", dice["clave"]);
+        Assert.StartsWith("CAJA2 (192.0.2.77) volvió a trabajar con su base", dice["error"]);
+
+        // Con otra tienda distinta en el paquete, sí deja traerlo.
+        PaqueteDePrueba.En(Usb, ("tienda", "Otra tienda distinta"));
+        var (codigoOtra, diceOtra) = await RevisarAsync(new PcDePrueba(_carpeta.Ruta));
+        Assert.True(codigoOtra == 0 && diceOtra["bien"] == "si", diceOtra["error"]);
     }
 
     [Fact]

@@ -848,6 +848,60 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         Assert.Empty(_red.Preguntadas);
     }
 
+    /// <summary>
+    /// Con <c>--tienda</c>, cuando <c>/api/estado</c> omite las sucursales desde la red sin llave (A6-19), el ayudante pregunta a
+    /// <c>POST /api/estado/tienda</c> por su huella; si la PC es de antes y sí entrega sucursales, compara ahí mismo sin otra llamada; si
+    /// es tienda nueva o no se pudo comprobar (<c>404</c>), deja <c>misma-tienda</c> vacío.
+    /// </summary>
+    [Fact]
+    public async Task Probar_con_tienda_comprueba_la_misma_tienda_por_la_red_sin_recibir_sucursales()
+    {
+        await using var tienda = EnLaTienda();
+        var local = (await _servicio.Fabrica.CreateClient().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+        var nombre = string.Join("; ", local.Sucursales);
+        var red = Conectar(tienda, Principal + ":5080");
+
+        // 1. Misma tienda (con espacios y minúsculas): GET /api/estado omite sucursales y POST /api/estado/tienda responde sí.
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", Principal, "--esta-caja", "si", "--tienda", $"  {nombre.ToLowerInvariant()}  ",
+            "--salida", Salida], _pc, _red, Plazos));
+        var misma = ArchivoDeClaves.Leer(Salida);
+        Assert.Equal(("si", "", "si"), (misma["tienda"], misma["sucursales"], misma["misma-tienda"]));
+        Assert.Contains(red.Pedidas, p => p.StartsWith($"POST http://{Principal}:5080/api/estado/tienda", StringComparison.Ordinal));
+
+        // 2. Otra tienda: misma-tienda=no.
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", Principal, "--esta-caja", "si", "--tienda", "Otra tienda", "--salida", Salida],
+            _pc, _red, Plazos));
+        var otra = ArchivoDeClaves.Leer(Salida);
+        Assert.Equal(("si", "", "no"), (otra["tienda"], otra["sucursales"], otra["misma-tienda"]));
+
+        // 3. Tienda nueva: misma-tienda queda vacío.
+        await using var nueva = await ServicioDePrueba.CrearSinTiendaAsync();
+        await using var nuevaEnRed = nueva.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.AddSingleton<IStartupFilter>(new ComoLlegaPorLaRed(EstaPc, null));
+            s.AddSingleton(new RedLocalDelServicio(() => RedDeLaTienda));
+        }));
+        var redNueva = new RedDePrueba().EsElServicio(Principal + ":5080", new Grabadora(nuevaEnRed.Server.CreateHandler()));
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", Principal, "--esta-caja", "si", "--tienda", nombre, "--salida", Salida],
+            _pc, redNueva, Plazos));
+        var deNueva = ArchivoDeClaves.Leer(Salida);
+        Assert.Equal(("no", "si", ""), (deNueva["tienda"], deNueva["tienda-nueva"], deNueva["misma-tienda"]));
+
+        // 4. Versión anterior que sí entrega sucursales: compara localmente sin POST.
+        var grabadoraVieja = new Grabadora(new Contesta("{}"));
+        var redVieja = new RedDePrueba().EsElServicio(Principal + ":5080", grabadoraVieja);
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", Principal, "--esta-caja", "si", "--tienda", "Centro; Matriz", "--salida", Salida],
+            _pc, redVieja, Plazos));
+        Assert.Equal("si", ArchivoDeClaves.Leer(Salida)["misma-tienda"]);
+        Assert.DoesNotContain(grabadoraVieja.Pedidas, p => p.StartsWith("POST ", StringComparison.Ordinal));
+
+        // 5. Servicio que omite sucursales y responde 404 a /api/estado/tienda: misma-tienda queda vacío.
+        var redSinRuta = new RedDePrueba().Contesta(Principal + ":5080", """{"servicio":"Papelería POS","version":"1","sucursales":[],"tiendaNueva":false}""");
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", Principal, "--esta-caja", "si", "--tienda", nombre, "--salida", Salida],
+            _pc, redSinRuta, Plazos));
+        Assert.Equal("", ArchivoDeClaves.Leer(Salida)["misma-tienda"]);
+    }
+
     // ── Lo mismo que hace la caja, pieza por pieza ──
 
     /// <summary>

@@ -70,6 +70,20 @@ public static partial class ApiCajas
                 eleventa.ConTurnoPropio, cifrado);
         });
 
+        // Sin llave desde la red (auditoría 2, A6-19): la mudanza pregunta si esta PC trabaja con la misma tienda sin recibir los nombres de sus sucursales.
+        api.MapPost("/estado/tienda", async (SolicitudTiendaEstado s, PosDbContext db) =>
+        {
+            var sucursales = await db.Sucursales.OrderBy(x => x.Nombre).Select(x => x.Nombre).ToListAsync();
+            if (sucursales.Count == 0 || !await db.Usuarios.AnyAsync())
+                return new TiendaEstadoDto(false);
+            var normal = string.Join(";", string.Join("; ", sucursales).Split(';').Select(p => p.Trim()).Where(p => p.Length > 0)).ToUpperInvariant();
+            if (normal.Length == 0)
+                return new TiendaEstadoDto(false);
+            var esperada = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normal)));
+            var recibida = (s.Huella ?? "").Trim().ToLowerInvariant();
+            return new TiendaEstadoDto(CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(recibida), Encoding.UTF8.GetBytes(esperada)));
+        });
+
         // Abierto, pero solo contesta con el PIN del dueño: qué sucursales y cajas hay para elegir. A quien está de baja o no tiene
         // PIN, lo mismo que a un usuario que no existe (IdentificarAsync, revisión del PR #144): sin la llave de una caja, escribiendo
         // usuarios no se sabe quién es de la tienda. Sin tienda todavía, a esperar a que se cree en la caja principal; con «La única
@@ -299,6 +313,10 @@ public static partial class ApiCajas
         http.Request.Headers[SeguridadCajas.Encabezado].ToString() is { Length: > 0 } llave
         && http.RequestServices.GetService<ConexionCaja>()?.LlaveDeLaPagina is { } propia
         && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(propia), Encoding.UTF8.GetBytes(llave));
+
+    private sealed record SolicitudTiendaEstado(string? Huella);
+
+    private sealed record TiendaEstadoDto(bool Misma);
 
     [GeneratedRegex("^[A-Z]{1,3}$")]
     private static partial Regex SerieValida();
