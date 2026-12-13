@@ -74,8 +74,10 @@ public static class BaseVivaEnOtraPc
         var deLasEncontradas = await Task.WhenAll(enOtras.Where(uri => !preguntadas.Contains(uri))
             .Select(uri => PreguntasDeLaMudanza.PreguntarAsync(uri, red, plazos.ALaPrincipal)));
         var estados = (await deLasDadas).Concat(deLasEncontradas).ToList();
+        var comprobaciones = await Task.WhenAll(estados.Select(async estado =>
+            (Estado: estado, Misma: await estado.MismaTiendaAsync(red, plazos.ALaPrincipal, nombre))));
 
-        if (estados.FirstOrDefault(estado => estado.TieneLaTienda(nombre)) is { } viva)
+        if (comprobaciones.FirstOrDefault(c => c.Misma == true) is { Estado: { } viva })
             return Salida("si", BusquedaDeLaPrincipal.Corta(viva.Direccion), EquipoDe(viva.Direccion, equipo), null);
         // Para decir que no hay que haber podido preguntar: sin red, el silencio de la PC nueva no dice nada.
         if (equipo.Ips().Count == 0)
@@ -85,6 +87,8 @@ public static class BaseVivaEnOtraPc
         // La que contestó en la red y no contestó su estado está corriendo: puede ser justo la que ya tiene la base.
         if (enOtras.FirstOrDefault(uri => estados.FirstOrDefault(estado => estado.Direccion == uri) is not { SinRespuesta: false }) is { } callada)
             return NoSeSabe($"La PC {BusquedaDeLaPrincipal.Corta(callada)} contestó en la red como Papelería POS, pero no dijo qué tienda tiene.");
+        if (comprobaciones.FirstOrDefault(c => c.Misma is null) is { Estado: { } sinTienda })
+            return NoSeSabe($"La PC {BusquedaDeLaPrincipal.Corta(sinTienda.Direccion)} contestó en la red como Papelería POS, pero no dijo qué tienda tiene.");
         return Salida("no", null, null, null);
     }
 

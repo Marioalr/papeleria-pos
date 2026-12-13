@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -27,6 +28,16 @@ public static class NombreDeLaTienda
 
     private static string Normal(string? texto) =>
         string.Join(";", (texto ?? "").Split(';').Select(parte => parte.Trim()).Where(parte => parte.Length > 0));
+
+    /// <summary>
+    /// La huella SHA-256 en hexadecimal del nombre normalizado de esa tienda (en mayúsculas invariantes, sin espacios de sobra); vacío si
+    /// no tiene sucursales. Sirve para preguntar a otra PC por la red (<c>POST api/estado/tienda</c>) sin que esa PC entregue sus
+    /// sucursales sin llave (auditoría 2, A6-19).
+    /// </summary>
+    public static string? Huella(string? tienda) =>
+        Normal(tienda) is { Length: > 0 } nombre
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nombre.ToUpperInvariant())))
+            : null;
 }
 
 /// <summary>Las versiones del programa («1.0.57», «0.0.0-local»), para saber cuál es más nueva sin depender de cómo se escriban.</summary>

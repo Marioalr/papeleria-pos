@@ -149,7 +149,9 @@ public static class RevisionDeLaMudanza
 
             // 2. La PC de donde salió no volvió a trabajar con su base (allá se canceló la mudanza): serían dos bases vivas de la misma tienda.
             var vivas = await PreguntasDeLaMudanza.AOtrasPcAsync(resumen.Ips, resumen.Puerto, equipo, red, plazos.AOtraPc);
-            if (vivas.FirstOrDefault(e => e.TieneLaTienda(resumen.Tienda)) is { } viva)
+            var comprobaciones = await Task.WhenAll(vivas.Select(async e =>
+                (Estado: e, Misma: await e.MismaTiendaAsync(red, plazos.AOtraPc, resumen.Tienda))));
+            if (comprobaciones.FirstOrDefault(c => c.Misma == true) is { Estado: { } viva })
                 return NoSePuede($"{resumen.Equipo} ({viva.Direccion.Host}) volvió a trabajar con su base: la mudanza se canceló allá y este paquete ya no sirve. "
                     + "Sácalo otra vez.", "mudanza-paquete");
 
@@ -179,7 +181,7 @@ public static class RevisionDeLaMudanza
                 // Con la nota ya está, conteste o no el servicio (eso lo dice la revisión del final). Salvo que conteste que no tiene tienda
                 // (entonces se trae) o que tiene OTRA: esa no es la base del paquete, y sobre ella no se escribe su puente; se decide como
                 // si la nota no existiera.
-                if (yaSePuso && (!deAqui.Contesta || deAqui.TieneLaTienda(resumen.Tienda)))
+                if (yaSePuso && (!deAqui.Contesta || await deAqui.MismaTiendaAsync(red, plazos.CadaIntento, resumen.Tienda) == true))
                     yaEstaba = true;
                 else if (!deAqui.Contesta)
                     return NoSePuede("El servicio de esta PC no contesta: no se sabe qué base tiene. Espera a que termine de arrancar (o arráncalo) y vuelve a "

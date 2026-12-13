@@ -20,8 +20,8 @@ namespace PapeleriaPos.Instalacion;
 /// mudanza-revisar --paquete carpeta --respuestas archivo --version la-del-instalador     si se puede traer a esta PC, antes de cambiar nada
 ///                 --salida archivo [--datos carpeta]
 /// revisar | escribir … --mudanza carpeta                                                 además, el puente con eleventa como estaba allá
-/// probar --direccion IP --esta-caja si --salida archivo [--datos carpeta]                además, si esa PC ya tiene tienda y si reconoce la
-///                                                                                        llave de la caja de esta PC (IdentidadDeLaPrincipal)
+/// probar --direccion IP --esta-caja si [--tienda nombre] --salida archivo [--datos carpeta]  además, si esa PC ya tiene tienda, si es la
+///                                                                                        misma y si reconoce la llave de la caja de esta PC (IdentidadDeLaPrincipal)
 /// escribir … --mudada-a IP [--llave-del-servicio llave] [--alta otra-vez]                además, la caja de esta PC queda hablándole a esa PC
 /// mudanza-viva --tienda nombre [--direcciones ip;ip] [--puerto 5080] --salida archivo    si otra PC ya trabaja con esa tienda (BaseVivaEnOtraPc)
 /// </code>
@@ -76,7 +76,8 @@ public static class Ayudante
                     return 0;
                 case "probar" when EsSi(opciones.GetValueOrDefault("esta-caja")):
                     // Para terminar una mudanza: además, si esa PC reconoce la llave de la caja de esta. Sale con 0: decide quien lo lee.
-                    (await ProbarConEstaCajaAsync(opciones.GetValueOrDefault("direccion"), equipo, red, plazos.ALaPrincipal)).Guardar(salida);
+                    (await ProbarConEstaCajaAsync(opciones.GetValueOrDefault("direccion"), equipo, red, plazos.ALaPrincipal,
+                        opciones.GetValueOrDefault("tienda"))).Guardar(salida);
                     return 0;
                 case "probar":
                     (await ProbarAsync(opciones.GetValueOrDefault("direccion"), red)).Guardar(salida);
@@ -186,20 +187,36 @@ public static class Ayudante
         (await PreguntarAsync(direccion, red, null, ", ")).Salida;
 
     /// <summary>
-    /// <c>probar --esta-caja si</c>, para terminar una mudanza en la PC de donde salió la base: lo mismo que <c>probar</c> y, además,
-    /// «tienda» (si esa PC ya tiene una: no es una base nueva), sus «sucursales» unidas con «; » (como dice «tienda» la marca de la
-    /// mudanza, para compararlas) y «conoce»: si reconoce la llave de la caja de esta PC (<see cref="IdentidadDeLaPrincipal"/>: si, no,
-    /// no-se o sin-alta), con su porqué en «conoce-motivo». Con «si», «llave-del-servicio» es la llave pública que presentó, como la
+    /// <c>probar --esta-caja si [--tienda nombre]</c>, para terminar una mudanza en la PC de donde salió la base: lo mismo que
+    /// <c>probar</c> y, además, «tienda» (si esa PC ya tiene una: no es una base nueva), sus «sucursales» unidas con «; » (como dice
+    /// «tienda» la marca de la mudanza, para compararlas; vacío desde la red sin llave, A6-19), «misma-tienda» (si se dio <c>--tienda</c>:
+    /// si, no o vacío si no se pudo saber) y «conoce»: si reconoce la llave de la caja de esta PC (<see cref="IdentidadDeLaPrincipal"/>: si,
+    /// no, no-se o sin-alta), con su porqué en «conoce-motivo». Con «si», «llave-del-servicio» es la llave pública que presentó, como la
     /// guarda la caja. La llave de la caja nunca sale de aquí.
     /// </summary>
-    public static async Task<ArchivoDeClaves> ProbarConEstaCajaAsync(string? direccion, IEquipo equipo, HttpMessageHandler? red = null, TimeSpan? espera = null)
+    public static async Task<ArchivoDeClaves> ProbarConEstaCajaAsync(string? direccion, IEquipo equipo, HttpMessageHandler? red = null, TimeSpan? espera = null,
+        string? tienda = null)
     {
+        var tiempo = espera ?? PlazosDeLaMudanza.DeLaTienda.ALaPrincipal;
         var (salida, estado) = await PreguntarAsync(direccion, red, espera, "; ");
-        var prueba = await IdentidadDeLaPrincipal.ProbarAsync(estado, equipo, red, espera ?? PlazosDeLaMudanza.DeLaTienda.ALaPrincipal);
-        return salida.Poner("tienda", estado is { Contesta: true, TiendaNueva: false })
+        var prueba = await IdentidadDeLaPrincipal.ProbarAsync(estado, equipo, red, tiempo);
+        salida.Poner("tienda", estado is { Contesta: true, TiendaNueva: false })
             .Poner("conoce", prueba.Nombre)
             .Poner("conoce-motivo", prueba.Motivo)
             .Poner("llave-del-servicio", prueba.LlaveDelServicio);
+        if (!string.IsNullOrWhiteSpace(tienda))
+        {
+            var misma = estado is { Contesta: true, TiendaNueva: false }
+                ? await estado.MismaTiendaAsync(red, tiempo, tienda) switch
+                {
+                    true => "si",
+                    false => "no",
+                    null => null,
+                }
+                : null;
+            salida.Poner("misma-tienda", misma);
+        }
+        return salida;
     }
 
     /// <summary>Lo que contesta esa dirección en su api/estado, ya como va en la salida; sin estado si no es una dirección.</summary>
