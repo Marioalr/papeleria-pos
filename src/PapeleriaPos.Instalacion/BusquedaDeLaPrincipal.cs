@@ -23,6 +23,9 @@ public sealed record EstadoDeLaPrincipal(Uri Direccion, bool Contesta, string? V
     /// </summary>
     public bool SinRespuesta { get; init; }
 
+    /// <summary>La dirección exacta que contestó (puede ser el puerto cifrado 5082 en lugar del 5080).</summary>
+    internal Uri? DireccionQueContesto { get; init; }
+
     /// <summary>Por qué esta caja todavía no se puede dar de alta con esa caja principal; vacío si sí se puede (o si no contestó).</summary>
     public string? Aviso => !Contesta
         ? null
@@ -44,6 +47,22 @@ public sealed record EstadoDeLaPrincipal(Uri Direccion, bool Contesta, string? V
     /// Es lo único con que la mudanza reconoce una base desde fuera (api/estado no tiene un identificador de la base que dure).
     /// </summary>
     public bool TieneLaTienda(string? tienda) => Contesta && !TiendaNueva && NombreDeLaTienda.EsElMismo(NombreDeLaTienda.De(Sucursales), tienda);
+
+    /// <summary>
+    /// Si esa PC contesta con esa tienda (<see cref="NombreDeLaTienda"/>): si entregó <see cref="Sucursales"/>, las compara aquí; si no las
+    /// entregó por venir sin llave desde la red (auditoría 2, A6-19), pregunta a <c>POST api/estado/tienda</c> con la huella de la tienda.
+    /// Vacío (<c>null</c>) si esa PC contestó 404 (versión anterior) o no se pudo saber.
+    /// </summary>
+    public Task<bool?> MismaTiendaAsync(HttpMessageHandler? red, TimeSpan espera, string? tienda, CancellationToken ct = default)
+    {
+        if (!Contesta || TiendaNueva)
+            return Task.FromResult<bool?>(false);
+        if (Sucursales.Count > 0)
+            return Task.FromResult<bool?>(TieneLaTienda(tienda));
+        if (NombreDeLaTienda.Huella(tienda) is not { } huella)
+            return Task.FromResult<bool?>(false);
+        return BusquedaDeLaPrincipal.EsLaMismaTiendaAsync(DireccionQueContesto ?? Direccion, huella, red, espera, ct);
+    }
 }
 
 /// <summary>
@@ -250,6 +269,7 @@ public static class BusquedaDeLaPrincipal
             {
                 UnaSolaCaja = Json.SiNo(Json.Valor(json, "unaSolaCaja")),
                 TiendaNueva = Json.SiNo(Json.Valor(json, "tiendaNueva")),
+                DireccionQueContesto = donde,
             };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -259,6 +279,32 @@ public static class BusquedaDeLaPrincipal
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return new EstadoDeLaPrincipal(direccion, false, null, [], NoContesto);
+        }
+    }
+
+    /// <summary>
+    /// Pregunta a <c>POST api/estado/tienda</c> si ese servicio tiene esa tienda (por su huella SHA-256), cuando <c>GET api/estado</c>
+    /// omitió las sucursales por venir sin llave desde la red (auditoría 2, A6-19). Vacío si contesta 404 (versión anterior) o falla.
+    /// </summary>
+    internal static async Task<bool?> EsLaMismaTiendaAsync(Uri donde, string huella, HttpMessageHandler? red, TimeSpan espera, CancellationToken ct = default)
+    {
+        using var cliente = red is null && donde.Scheme == Uri.UriSchemeHttps ? ClienteCifrado(espera) : Cliente(red, espera);
+        try
+        {
+            var cuerpo = new JsonObject { ["huella"] = huella }.ToJsonString();
+            using var contenido = new StringContent(cuerpo, Encoding.UTF8, "application/json");
+            using var respuesta = await cliente.PostAsync(new Uri(donde, "api/estado/tienda"), contenido, ct);
+            if (!respuesta.IsSuccessStatusCode)
+                return null;
+            if (JsonNode.Parse(await respuesta.Content.ReadAsByteArrayAsync(ct)) is not JsonObject json)
+                return null;
+            return Json.Valor(json, "misma") is JsonValue valor && valor.GetValueKind() is JsonValueKind.True or JsonValueKind.False
+                ? valor.GetValueKind() == JsonValueKind.True
+                : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            return null;
         }
     }
 

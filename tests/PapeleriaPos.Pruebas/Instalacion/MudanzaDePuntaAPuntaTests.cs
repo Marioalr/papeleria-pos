@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -232,7 +233,8 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
     // ── La principal: su servicio y lo que hacen ahí los scripts ─────────────
 
     /// <summary>
-    /// El servicio de verdad de la principal, con su base en sus datos (pos.db y respaldos\, como en la tienda). Lo que le llega viene de la
+    /// El servicio de verdad de la principal, con su base en sus datos (pos.db y respaldos\, como en la tienda). Lo que llega a
+    /// <c>localhost</c> simula al instalador corriendo en esta misma PC (<see cref="SeguridadCajas.DesdeEstaPc"/>); lo demás llega desde la
     /// caja 2 por la red de la tienda, a la IP de la principal (la prueba de identidad se firma con esa dirección).
     /// </summary>
     private static FabricaDePrueba ServicioDeLaPrincipal(string datos) => new(b =>
@@ -241,10 +243,33 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
             .UseSetting("Telegram:Activo", "false");
         b.ConfigureServices(s =>
         {
-            s.AddSingleton<IStartupFilter>(new EnLaRedDeLaTienda(IpDeLaCaja2, IpDeLaPrincipal));
+            s.AddSingleton<IStartupFilter, ComoLlegaALaPrincipal>();
             s.AddSingleton(new RedLocalDelServicio(() => RedDeLaTienda));
         });
     });
+
+    private sealed class ComoLlegaALaPrincipal : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> siguiente) => app =>
+        {
+            app.Use((contexto, resto) =>
+            {
+                if (contexto.Request.Host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+                {
+                    contexto.Connection.RemoteIpAddress = IPAddress.Loopback;
+                    contexto.Connection.LocalIpAddress = IPAddress.Loopback;
+                }
+                else
+                {
+                    contexto.Connection.RemoteIpAddress = IPAddress.Parse(IpDeLaCaja2);
+                    contexto.Connection.LocalIpAddress = IPAddress.Parse(IpDeLaPrincipal);
+                }
+                contexto.Connection.LocalPort = BusquedaDeLaPrincipal.PuertoDelServicio;
+                return resto(contexto);
+            });
+            siguiente(app);
+        };
+    }
 
     /// <summary>Mueve un archivo con unos intentos, como los scripts: el antivirus (o un hilo del servicio que se detiene) puede tenerlo abierto.</summary>
     private static void Mover(string de, string a)
@@ -703,9 +728,9 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
         var identidad = await Leer<IdentidadServicioDto>(await new HttpClient(desdeLaCaja2, disposeHandler: false)
             .GetAsync($"http://{EnLaPrincipal}/api/identidad?caja={caja.Id}&reto={reto}"));
         var alProbar = conoce == "si" ? desdeLaCaja2 : new RedDePrueba().EsElServicio(EnLaPrincipal, new SinLaPruebaDeIdentidad(nueva.Server.CreateHandler()));
-        var dijo = await BienAsync(pcDeLaCaja2, alProbar, "probar", "--direccion", IpDeLaPrincipal, "--esta-caja", "si");
-        Assert.Equal(("si", "si", conoce), (dijo["contesta"], dijo["tienda"], dijo["conoce"]));
-        Assert.Equal(marca.Tienda, dijo["sucursales"]);
+        var dijo = await BienAsync(pcDeLaCaja2, alProbar, "probar", "--direccion", IpDeLaPrincipal, "--esta-caja", "si", "--tienda", marca.Tienda);
+        Assert.Equal(("si", "si", "si", conoce), (dijo["contesta"], dijo["tienda"], dijo["misma-tienda"], dijo["conoce"]));
+        Assert.Equal("", dijo["sucursales"]);
         if (conoce == "si")
         {
             // La llave pública que entrega es la del servicio de la principal (pos.llave no se muda: no es la que la caja recordaba).
@@ -840,7 +865,11 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
         // «Cancelar la mudanza» en la caja 2: la marca cambia de nombre y su servicio vuelve a atender con su base.
         var marca = caja2.Ruta + ".mudada";
         File.Move(marca, marca + ".cancelada");
-        caja2.Arrancar();
+        caja2.Arrancar(s =>
+        {
+            s.AddSingleton<IStartupFilter>(new EnLaRedDeLaTienda(IpDeLaPrincipal, IpDeLaCaja2));
+            s.AddSingleton(new RedLocalDelServicio(() => RedDeLaTienda));
+        });
         desdeLaPrincipal.EsElServicio($"{IpDeLaCaja2}:5080", caja2.EnMarcha!.Server.CreateHandler());
 
         Assert.Equal("bien", (await BienAsync(principal, desdeLaPrincipal, "mudanza-ver", "--paquete", Usb, "--version", claves["version"]))["paquete"]);

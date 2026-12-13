@@ -324,8 +324,10 @@ public sealed class ContratoDelInstaladorTests
         Assert.Matches(@"foreach \(\$carpeta in \$carpetas\) \{\s+if \(Trae-Su-Base \$carpeta \$marca\.Paquete\)", terminar);
 
         // 1. probar --esta-caja: sin alta y sin nadie en la red, con todas sus claves.
-        Assert.Contains("Ayudante @('probar', '--direccion', $direccion, '--esta-caja', 'si')", terminar);
-        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", "192.0.2.50", "--esta-caja", "si", "--salida", salida], pc, RedDePrueba.SinNadie()));
+        Assert.Contains("$argumentos = @('probar', '--direccion', $direccion, '--esta-caja', 'si')", terminar);
+        Assert.Contains("$argumentos += @('--tienda', $marca.Tienda)", terminar);
+        Assert.Contains("$probado = Ayudante $argumentos", terminar);
+        Assert.Equal(0, await Ayudante.CorrerAsync(["probar", "--direccion", "192.0.2.50", "--esta-caja", "si", "--tienda", "Matriz", "--salida", salida], pc, RedDePrueba.SinNadie()));
         var probado = ArchivoDeClaves.Leer(salida);
         Assert.Equal("sin-alta", probado["conoce"]);
         LeeLoQueDice(terminar, @"\$dijo\['([a-z-]+)'\]", Nombres(probado));
