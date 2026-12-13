@@ -148,6 +148,42 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.ToTable("Cuadres", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.CuentaDelPanel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ContrasenaCambiadaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreadaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HuellaContrasena")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HuellaTemporal")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("TemporalVenceUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Nombre")
+                        .IsUnique();
+
+                    b.ToTable("Cuentas", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Datos.Central.EpocaApartada", b =>
                 {
                     b.Property<Guid>("SucursalId")
@@ -200,6 +236,54 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.ToTable("FilasQuitadas", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.PermisoDelPanel", b =>
+                {
+                    b.Property<int>("CuentaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("VerCostosYGanancia")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("VerSucursal")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("CuentaId", "SucursalId");
+
+                    b.ToTable("PermisosDelPanel", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.RastroDelPanel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Cuenta")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CuentaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Direccion")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FechaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CuentaId");
+
+                    b.HasIndex("FechaUtc");
+
+                    b.ToTable("RastroDelPanel", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Datos.Central.SucursalEnlazada", b =>
                 {
                     b.Property<Guid>("Id")
@@ -243,6 +327,15 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .IsUnique();
 
                     b.ToTable("Sucursales", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.PermisoDelPanel", b =>
+                {
+                    b.HasOne("PapeleriaPos.Datos.Central.CuentaDelPanel", null)
+                        .WithMany()
+                        .HasForeignKey("CuentaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

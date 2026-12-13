@@ -45,6 +45,21 @@ public static class ModoCentral
     public const string Tienda = "Tienda";
 
     /// <summary>
+    /// El ajuste que enciende el panel mínimo de solo consulta (docs/propuestas/central-panel.md, «Apagado de fábrica»).
+    /// Sin él (o en <c>false</c>), el panel no existe.
+    /// </summary>
+    public const string ClavePanel = "Central:Panel";
+
+    /// <summary>Si el panel del central está encendido (<see cref="ClavePanel"/>). Apagado de fábrica.</summary>
+    public static bool PanelActivo(IConfiguration configuracion) => configuracion[ClavePanel] switch
+    {
+        null or "" => false,
+        var valor when bool.TryParse(valor, out var activo) => activo,
+        var valor => throw new InvalidOperationException(
+            $"«{ClavePanel}» dice «{valor}»: solo puede ser true o false (o no estar); así no arranca."),
+    };
+
+    /// <summary>
     /// Si <see cref="Clave"/> es «Central». Sin ella, o con «Tienda», es la tienda, como siempre. Cualquier otro valor («Centrl») no
     /// arranca (revisión del PR #263): un central con su modo mal escrito arrancaría como tienda, con su base, el 5080 abierto a toda la
     /// red y la confianza local. Por lo mismo, el servicio del sistema del central (paso 8) pone <c>PapeleriaPos__Modo=Central</c> en su

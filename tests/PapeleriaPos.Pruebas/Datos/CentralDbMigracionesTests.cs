@@ -16,6 +16,8 @@ public sealed class CentralDbMigracionesTests : IDisposable
 {
     private const string Inicial = "CentralInicial";
     private const string ConCuadres = "CuadresDelCentral";
+    private const string ConDiaDelCuadre = "DiaDelCuadre";
+    private static readonly string[] TablasDelPanel = ["Cuentas", "PermisosDelPanel", "RastroDelPanel"];
 
     private readonly string _carpeta = Path.Combine(Path.GetTempPath(), $"pos-central-migra-{Guid.NewGuid():N}");
 
@@ -93,10 +95,12 @@ public sealed class CentralDbMigracionesTests : IDisposable
         // Lo que hace el central al arrancar con el programa nuevo.
         await CentralDbContext.PrepararAsync(_carpeta);
 
-        // Todo lo que había sigue igual, fila por fila; lo único nuevo es la tabla de los cuadres, vacía.
+        // Todo lo que había sigue igual, fila por fila; las tablas nuevas (Cuadres y las del panel) llegan vacías.
         var despues = await TodoAsync();
         Assert.Empty(despues["Cuadres"]);
-        Assert.Equal(antes.Keys.Append("Cuadres").Order(StringComparer.Ordinal), despues.Keys);
+        foreach (var tabla in TablasDelPanel)
+            Assert.Empty(despues[tabla]);
+        Assert.Equal(antes.Keys.Append("Cuadres").Concat(TablasDelPanel).Order(StringComparer.Ordinal), despues.Keys);
         foreach (var (tabla, filas) in antes)
             Assert.Equal(filas, despues[tabla]);
         // Las llaves de las dos sucursales siguen sirviendo, y ya se puede guardar un cuadre.
@@ -149,9 +153,11 @@ public sealed class CentralDbMigracionesTests : IDisposable
 
         await CentralDbContext.PrepararAsync(_carpeta);
 
-        // Las mismas tablas y las mismas filas; cada cuadre de antes, con sus dos columnas nuevas vacías.
+        // Las mismas filas; cada cuadre de antes, con sus dos columnas nuevas vacías, y las tablas del panel vacías.
         var despues = await TodoAsync();
-        Assert.Equal(antes.Keys, despues.Keys);
+        foreach (var tabla in TablasDelPanel)
+            Assert.Empty(despues[tabla]);
+        Assert.Equal(antes.Keys.Concat(TablasDelPanel).Order(StringComparer.Ordinal), despues.Keys);
         foreach (var (tabla, filas) in antes.Where(t => t.Key != "Cuadres"))
             Assert.Equal(filas, despues[tabla]);
         Assert.Equal(antes["Cuadres"].Select(fila => fila + " | Dias=nulo | DiasComparados=nulo"), despues["Cuadres"]);
@@ -174,5 +180,63 @@ public sealed class CentralDbMigracionesTests : IDisposable
             var dia = Assert.Single(CuadreDelCentral.DiasDistintos(nuevo.Dias));
             Assert.Equal((new DateOnly(2026, 3, 10), "cobros.efectivo"), (dia.Fecha, Assert.Single(dia.Partidas)));
         }
+    }
+
+    /// <summary>
+    /// La migración de P1a (<c>CuentasDelPanel</c>): un central que ya trabajaba con cuadre y día del cuadre conserva todas sus
+    /// filas intactas y gana las tablas <c>Cuentas</c>, <c>PermisosDelPanel</c> y <c>RastroDelPanel</c> vacías.
+    /// </summary>
+    [Fact]
+    public async Task Un_central_del_dia_del_cuadre_pasa_a_la_del_panel_sin_perder_nada()
+    {
+        await using (var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta)))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(ConDiaDelCuadre);
+            Assert.EndsWith(ConDiaDelCuadre, (await db.Database.GetAppliedMigrationsAsync()).Last(), StringComparison.Ordinal);
+            Assert.True((await db.Database.GetPendingMigrationsAsync()).Any(), "Ya no hay una migración después de la del día del cuadre: esta prueba no prueba nada.");
+        }
+
+        var reloj = RelojDePrueba.AlMediodia();
+        var enlace = new EnlaceDeSucursales(_carpeta, reloj);
+        var (matriz, epoca) = (Guid.NewGuid(), Guid.NewGuid());
+        var llave = Assert.IsType<ResultadoDelEnlace.Enlazada>(
+            await enlace.EnlazarAsync((await enlace.GenerarCodigoAsync()).Codigo, matriz, "Matriz")).Llave;
+        await using (var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta)))
+        {
+            db.Avisos.Add(new AvisoDelCentral { SucursalId = matriz, FechaUtc = reloj.AhoraUtc, UltimaUtc = reloj.AhoraUtc, Texto = "Aviso previo", Motivo = MotivosDeAviso.CuadreDia });
+            db.Cuadres.Add(new CuadreDeSucursal
+            {
+                SucursalId = matriz, Epoca = epoca, Hasta = 15, FechaUtc = reloj.AhoraUtc, Resultado = "cuadra", DiasComparados = 4,
+                Dias = "[]",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var antes = await TodoAsync();
+        Assert.DoesNotContain("Cuentas", antes.Keys);
+        Assert.DoesNotContain("PermisosDelPanel", antes.Keys);
+        Assert.DoesNotContain("RastroDelPanel", antes.Keys);
+
+        await CentralDbContext.PrepararAsync(_carpeta);
+
+        var despues = await TodoAsync();
+        Assert.Equal(antes.Keys.Concat(TablasDelPanel).Order(StringComparer.Ordinal), despues.Keys);
+        foreach (var (tabla, filas) in antes)
+            Assert.Equal(filas, despues[tabla]);
+        foreach (var tabla in TablasDelPanel)
+            Assert.Empty(despues[tabla]);
+        Assert.Equal(matriz, await enlace.SucursalDeLaLlaveAsync(llave));
+
+        await using (var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta)))
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+
+        var cuentas = new CuentasDelPanel(_carpeta, reloj);
+        var emitida = await cuentas.CrearCuentaAsync("encargado");
+        Assert.IsType<ResultadoCambioContrasena.Cambiada>(
+            await cuentas.EstablecerContrasenaConTemporalAsync("encargado", emitida.Temporal, "clave-propia-de-prueba"));
+        await cuentas.EstablecerPermisosAsync("encargado", matriz, verSucursal: true, verCostosYGanancia: false);
+        await cuentas.RegistrarEntradaAsync(emitida.CuentaId, "100.64.0.20");
+        Assert.NotNull(await cuentas.ArmarPaseAsync(emitida.CuentaId, matriz));
+        Assert.Single(await cuentas.LeerRastroAsync());
     }
 }
