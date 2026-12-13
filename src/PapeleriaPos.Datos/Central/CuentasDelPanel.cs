@@ -26,6 +26,8 @@ public sealed class CuentasDelPanel
     public const int LargoMaximoDireccion = 64;
     public const int DiasDeRastro = 90;
     public static readonly TimeSpan VigenciaTemporal = TimeSpan.FromHours(72);
+    public static readonly TimeSpan InactividadMaxima = TimeSpan.FromMinutes(30);
+    public static readonly TimeSpan DuracionMaximaSesion = TimeSpan.FromHours(12);
 
     /// <summary>Respuesta única cuando falla la entrada o el cambio con contraseña temporal, exista o no la cuenta.</summary>
     public const string MensajeAccesoRechazado = "Nombre o contraseña incorrectos.";
@@ -199,6 +201,7 @@ public sealed class CuentasDelPanel
         cuenta.HuellaTemporal = huella;
         cuenta.TemporalVenceUtc = vence;
         await db.SaveChangesAsync(ct);
+        await db.SesionesDelPanel.Where(s => s.CuentaId == cuenta.Id).ExecuteDeleteAsync(ct);
         _registro.LogInformation("Se emitió una contraseña de un solo uso para la cuenta del panel «{Cuenta}».", cuenta.Nombre);
         return new ContrasenaTemporalEmitida(cuenta.Id, cuenta.Nombre, temporal, vence);
     }
@@ -283,13 +286,22 @@ public sealed class CuentasDelPanel
         cuenta.TemporalVenceUtc = null;
         cuenta.ContrasenaCambiadaUtc = ahora;
         await db.SaveChangesAsync(ct);
+        await db.SesionesDelPanel.Where(s => s.CuentaId == cuenta.Id).ExecuteDeleteAsync(ct);
         _registro.LogInformation("La cuenta del panel «{Cuenta}» puso su contraseña propia.", cuenta.Nombre);
         return new ResultadoCambioContrasena.Cambiada(cuenta.Id, cuenta.Nombre);
     }
 
-    /// <summary>Cambia la contraseña propia verificando primero la contraseña actual en trabajo constante.</summary>
+    /// <summary>Cambia la contraseña propia verificando primero la contraseña actual en trabajo constante y cierra todas las sesiones.</summary>
+    public Task<ResultadoCambioContrasena> CambiarContrasenaAsync(int cuentaId, string actual, string nuevaContrasena,
+        CancellationToken ct = default) =>
+        CambiarContrasenaAsync(cuentaId, actual, nuevaContrasena, conservarSesionId: null, ct);
+
+    /// <summary>
+    /// Cambia la contraseña propia verificando primero la contraseña actual en trabajo constante y cierra las demás sesiones
+    /// de esa cuenta (conservando únicamente <paramref name="conservarSesionId"/> si se indica).
+    /// </summary>
     public async Task<ResultadoCambioContrasena> CambiarContrasenaAsync(int cuentaId, string actual, string nuevaContrasena,
-        CancellationToken ct = default)
+        Guid? conservarSesionId, CancellationToken ct = default)
     {
         var ahora = _reloj.GetUtcNow().UtcDateTime;
         await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
@@ -305,6 +317,10 @@ public sealed class CuentasDelPanel
         cuenta.HuellaContrasena = HashContrasena(nuevaContrasena);
         cuenta.ContrasenaCambiadaUtc = ahora;
         await db.SaveChangesAsync(ct);
+        var porCerrar = db.SesionesDelPanel.Where(s => s.CuentaId == cuenta.Id);
+        if (conservarSesionId is { } conservar)
+            porCerrar = porCerrar.Where(s => s.Id != conservar);
+        await porCerrar.ExecuteDeleteAsync(ct);
         _registro.LogInformation("La cuenta del panel «{Cuenta}» cambió su contraseña.", cuenta.Nombre);
         return new ResultadoCambioContrasena.Cambiada(cuenta.Id, cuenta.Nombre);
     }
@@ -346,7 +362,127 @@ public sealed class CuentasDelPanel
             ?? throw new InvalidOperationException($"No existe ninguna cuenta del panel llamada «{normalizado}».");
         cuenta.Activa = activa;
         await db.SaveChangesAsync(ct);
+        if (!activa)
+            await db.SesionesDelPanel.Where(s => s.CuentaId == cuenta.Id).ExecuteDeleteAsync(ct);
         _registro.LogInformation("Cuenta del panel «{Cuenta}» {Estado}.", cuenta.Nombre, activa ? "encendida" : "apagada");
+    }
+
+    /// <summary>
+    /// Crea una sesión activa en <c>central.db</c> para la cuenta indicada (activa y con contraseña propia),
+    /// limpiando de paso las sesiones ya vencidas. Nunca escribe el identificador de sesión en los registros.
+    /// </summary>
+    public async Task<SesionPanelActiva?> CrearSesionAsync(int cuentaId, string? direccion = null, CancellationToken ct = default)
+    {
+        var ahora = _reloj.GetUtcNow().UtcDateTime;
+        var origen = SanitizarDireccion(direccion);
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        var cuenta = await db.Cuentas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cuentaId, ct);
+        if (cuenta is null || !cuenta.Activa || cuenta.HuellaContrasena is null)
+            return null;
+
+        var limiteInactividad = ahora - InactividadMaxima;
+        await db.SesionesDelPanel
+            .Where(s => s.VenceAbsolutoUtc <= ahora || s.UltimaActividadUtc <= limiteInactividad)
+            .ExecuteDeleteAsync(ct);
+
+        var sesion = new SesionDelPanel
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuenta.Id,
+            CreadaUtc = ahora,
+            UltimaActividadUtc = ahora,
+            VenceAbsolutoUtc = ahora + DuracionMaximaSesion,
+            Direccion = origen,
+        };
+        db.SesionesDelPanel.Add(sesion);
+        await db.SaveChangesAsync(ct);
+        return new SesionPanelActiva(sesion.Id, cuenta.Id, cuenta.Nombre, sesion.CreadaUtc, sesion.VenceAbsolutoUtc);
+    }
+
+    /// <summary>
+    /// Verifica que la sesión exista en <c>central.db</c>, siga vigente (menos de 30 min sin uso y menos de 12 h desde que abrió)
+    /// y la cuenta siga activa y con contraseña propia. Si sigue vigente y <paramref name="actualizarActividad"/> es verdadero,
+    /// renueva <see cref="SesionDelPanel.UltimaActividadUtc"/>.
+    /// </summary>
+    public async Task<SesionPanelActiva?> ValidarYRefrescarSesionAsync(int cuentaId, Guid sesionId, bool actualizarActividad = true,
+        CancellationToken ct = default)
+    {
+        if (sesionId == Guid.Empty)
+            return null;
+        var ahora = _reloj.GetUtcNow().UtcDateTime;
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        var sesion = await db.SesionesDelPanel.AsNoTracking().SingleOrDefaultAsync(s => s.Id == sesionId, ct);
+        if (sesion is null || sesion.CuentaId != cuentaId)
+            return null;
+
+        var cuenta = await db.Cuentas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cuentaId, ct);
+        if (cuenta is null || !cuenta.Activa || cuenta.HuellaContrasena is null
+            || ahora >= sesion.VenceAbsolutoUtc
+            || ahora - sesion.UltimaActividadUtc >= InactividadMaxima)
+        {
+            await db.SesionesDelPanel.Where(s => s.Id == sesionId).ExecuteDeleteAsync(ct);
+            return null;
+        }
+
+        if (actualizarActividad)
+        {
+            var actualizada = await db.SesionesDelPanel
+                .Where(s => s.Id == sesionId)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.UltimaActividadUtc, ahora), ct);
+            if (actualizada == 0)
+                return null;
+        }
+        return new SesionPanelActiva(sesion.Id, cuenta.Id, cuenta.Nombre, sesion.CreadaUtc, sesion.VenceAbsolutoUtc);
+    }
+
+    /// <summary>Cierra una sesión concreta del panel (por ejemplo al oprimir «Salir»).</summary>
+    public async Task<bool> CerrarSesionAsync(Guid sesionId, CancellationToken ct = default)
+    {
+        if (sesionId == Guid.Empty)
+            return false;
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        return await db.SesionesDelPanel.Where(s => s.Id == sesionId).ExecuteDeleteAsync(ct) > 0;
+    }
+
+    /// <summary>Cierra todas las sesiones activas de una cuenta (desde <c>central-cuenta</c>).</summary>
+    public async Task<int> CerrarSesionesDeCuentaAsync(string nombreCuenta, CancellationToken ct = default)
+    {
+        var normalizado = NormalizarNombre(nombreCuenta);
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        var cuenta = await db.Cuentas.AsNoTracking().SingleOrDefaultAsync(c => c.Nombre == normalizado, ct)
+            ?? throw new InvalidOperationException($"No existe ninguna cuenta del panel llamada «{normalizado}».");
+        var cerradas = await db.SesionesDelPanel.Where(s => s.CuentaId == cuenta.Id).ExecuteDeleteAsync(ct);
+        _registro.LogInformation("Se cerraron {Cantidad} sesiones del panel para la cuenta «{Cuenta}».", cerradas, cuenta.Nombre);
+        return cerradas;
+    }
+
+    /// <summary>Cuenta las sesiones vigentes de una cuenta (o de todas).</summary>
+    public async Task<int> ContarSesionesActivasAsync(string? nombreCuenta = null, CancellationToken ct = default)
+    {
+        var ahora = _reloj.GetUtcNow().UtcDateTime;
+        var limiteInactividad = ahora - InactividadMaxima;
+        var normalizado = nombreCuenta is null ? null : NormalizarNombre(nombreCuenta);
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        var consulta =
+            from s in db.SesionesDelPanel.AsNoTracking()
+            join c in db.Cuentas.AsNoTracking() on s.CuentaId equals c.Id
+            where c.Activa && c.HuellaContrasena != null
+                && s.VenceAbsolutoUtc > ahora && s.UltimaActividadUtc > limiteInactividad
+                && (normalizado == null || c.Nombre == normalizado)
+            select s.Id;
+        return await consulta.CountAsync(ct);
+    }
+
+    /// <summary>Devuelve el nombre normalizado si la cuenta existe en <c>central.db</c>, o <c>null</c> si no existe (sin repetir nombres inexistentes).</summary>
+    public async Task<string?> CuentaExistenteAsync(string? nombre, CancellationToken ct = default)
+    {
+        if (IntentarNormalizarNombre(nombre) is not { } normalizado)
+            return null;
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        return await db.Cuentas.AsNoTracking()
+            .Where(c => c.Nombre == normalizado)
+            .Select(c => c.Nombre)
+            .SingleOrDefaultAsync(ct);
     }
 
     /// <summary>
@@ -483,6 +619,8 @@ public sealed class PaseDelPanel
 }
 
 public sealed record ContrasenaTemporalEmitida(int CuentaId, string Nombre, string Temporal, DateTime VenceUtc);
+
+public sealed record SesionPanelActiva(Guid SesionId, int CuentaId, string Nombre, DateTime CreadaUtc, DateTime VenceAbsolutoUtc);
 
 public sealed record PermisoDeSucursalPanel(Guid SucursalId, bool VerSucursal, bool VerCostosYGanancia);
 

@@ -28,6 +28,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<CuentaDelPanel> Cuentas => Set<CuentaDelPanel>();
     public DbSet<PermisoDelPanel> PermisosDelPanel => Set<PermisoDelPanel>();
     public DbSet<RastroDelPanel> RastroDelPanel => Set<RastroDelPanel>();
+    public DbSet<SesionDelPanel> SesionesDelPanel => Set<SesionDelPanel>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -126,6 +127,16 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             e.Property(r => r.Direccion).IsRequired();
             e.HasIndex(r => r.FechaUtc);
             e.HasIndex(r => r.CuentaId);
+        });
+        modelBuilder.Entity<SesionDelPanel>(e =>
+        {
+            e.ToTable("SesionesDelPanel");
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Direccion).IsRequired();
+            e.HasIndex(s => s.CuentaId);
+            e.HasIndex(s => s.VenceAbsolutoUtc);
+            e.HasOne<CuentaDelPanel>().WithMany().HasForeignKey(s => s.CuentaId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
@@ -422,6 +433,27 @@ public class RastroDelPanel
     public DateTime FechaUtc { get; set; }
 
     /// <summary>La dirección desde la que entró (p. ej. IP de NetBird).</summary>
+    public required string Direccion { get; set; }
+}
+
+/// <summary>
+/// Una sesión activa del panel mínimo de solo consulta en <c>central.db</c> (paso P1b): vence a los 30 minutos sin uso y a las
+/// 12 horas aunque se use; se borra al salir, al cambiar la contraseña (las demás sesiones), al apagar/reiniciar la cuenta o desde
+/// <c>central-cuenta</c>.
+/// </summary>
+public class SesionDelPanel
+{
+    public Guid Id { get; set; }
+
+    public int CuentaId { get; set; }
+
+    public DateTime CreadaUtc { get; set; }
+
+    public DateTime UltimaActividadUtc { get; set; }
+
+    public DateTime VenceAbsolutoUtc { get; set; }
+
+    /// <summary>La dirección desde la que se abrió la sesión (p. ej. IP de NetBird).</summary>
     public required string Direccion { get; set; }
 }
 

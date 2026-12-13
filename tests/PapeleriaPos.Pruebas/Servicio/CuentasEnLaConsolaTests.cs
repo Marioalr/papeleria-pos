@@ -203,4 +203,31 @@ public sealed partial class CuentasEnLaConsolaTests : IAsyncLifetime
         var sinSucursal = await CorrerAsync("--permiso", "encargado", "--sucursal", "NoExiste", "--ver", "puede");
         Assert.Equal(1, sinSucursal.Codigo);
     }
+
+    [Fact]
+    public async Task Cerrar_sesion_desde_la_consola_cierra_todas_las_sesiones_activas_de_la_cuenta()
+    {
+        var crear = await CorrerAsync("--crear", "encargado");
+        Assert.Equal(0, crear.Codigo);
+        var temporal = PatronTemporal().Match(crear.Salida).Value;
+        var cuentas = new CuentasDelPanel(_central.Carpeta, _central.Reloj);
+        var cambiada = Assert.IsType<ResultadoCambioContrasena.Cambiada>(
+            await cuentas.EstablecerContrasenaConTemporalAsync("encargado", temporal, "ClaveConsolaSegura#1"));
+
+        var s1 = (await cuentas.CrearSesionAsync(cambiada.CuentaId, "100.64.0.20"))!;
+        var s2 = (await cuentas.CrearSesionAsync(cambiada.CuentaId, "100.64.0.21"))!;
+
+        var cerrar = await CorrerAsync("--cerrar-sesion", "encargado");
+        Assert.Equal((0, ""), (cerrar.Codigo, cerrar.Errores));
+        Assert.Contains("2 sesiones", cerrar.Salida, StringComparison.Ordinal);
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(cambiada.CuentaId, s1.SesionId));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(cambiada.CuentaId, s2.SesionId));
+
+        var sinSesiones = await CorrerAsync("--cerrar-sesion", "encargado");
+        Assert.Equal((0, ""), (sinSesiones.Codigo, sinSesiones.Errores));
+        Assert.Contains("no tenía sesiones activas", sinSesiones.Salida, StringComparison.Ordinal);
+
+        var noExiste = await CorrerAsync("--cerrar-sesion", "inexistente");
+        Assert.Equal(1, noExiste.Codigo);
+    }
 }

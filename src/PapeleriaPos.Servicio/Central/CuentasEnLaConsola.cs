@@ -16,6 +16,7 @@ namespace PapeleriaPos.Servicio.Central;
 /// PapeleriaPos.Servicio central-cuenta --reiniciar &lt;nombre&gt;
 /// PapeleriaPos.Servicio central-cuenta --permiso &lt;nombre&gt; --sucursal &lt;id o nombre&gt; [--ver puede|no] [--costos puede|no]
 /// PapeleriaPos.Servicio central-cuenta --apagar &lt;nombre&gt; | --encender &lt;nombre&gt;
+/// PapeleriaPos.Servicio central-cuenta --cerrar-sesion &lt;nombre&gt;
 /// PapeleriaPos.Servicio central-cuenta --rastro [&lt;nombre&gt;]
 /// </code>
 /// </summary>
@@ -30,6 +31,7 @@ public static class CuentasEnLaConsola
     public const string OpcionCostos = "--costos";
     public const string OpcionApagar = "--apagar";
     public const string OpcionEncender = "--encender";
+    public const string OpcionCerrarSesion = "--cerrar-sesion";
     public const string OpcionRastro = "--rastro";
 
     public static async Task<int> CorrerAsync(IConfiguration configuracion, string[] argumentos, TextWriter salida, TextWriter errores,
@@ -72,6 +74,18 @@ public static class CuentasEnLaConsola
                     await cuentas.CambiarEstadoAsync(nombre, activa);
                     await salida.WriteLineAsync($"Cuenta «{CuentasDelPanel.NormalizarNombre(nombre)}» {(activa ? "encendida" : "apagada")}.");
                     return 0;
+                case Accion.CerrarSesion(var nombre):
+                {
+                    var normalizado = CuentasDelPanel.NormalizarNombre(nombre);
+                    var cerradas = await cuentas.CerrarSesionesDeCuentaAsync(normalizado);
+                    await salida.WriteLineAsync(cerradas switch
+                    {
+                        0 => $"La cuenta «{normalizado}» no tenía sesiones activas.",
+                        1 => $"Se cerró 1 sesión activa de «{normalizado}».",
+                        _ => $"Se cerraron {cerradas} sesiones activas de «{normalizado}».",
+                    });
+                    return 0;
+                }
                 case Accion.Rastro(var nombre):
                     return await MostrarRastroAsync(cuentas, nombre, salida);
                 default:
@@ -184,7 +198,7 @@ public static class CuentasEnLaConsola
         error = "";
         var uso = $"Uso: {Verbo} | {OpcionCrear} <nombre> | {OpcionReiniciar} <nombre> | "
             + $"{OpcionPermiso} <nombre> {OpcionSucursal} <sucursal> [{OpcionVer} puede|no] [{OpcionCostos} puede|no] | "
-            + $"{OpcionApagar} <nombre> | {OpcionEncender} <nombre> | {OpcionRastro} [<nombre>]";
+            + $"{OpcionApagar} <nombre> | {OpcionEncender} <nombre> | {OpcionCerrarSesion} <nombre> | {OpcionRastro} [<nombre>]";
 
         switch (args)
         {
@@ -202,6 +216,9 @@ public static class CuentasEnLaConsola
                 return true;
             case [OpcionEncender, var nombre]:
                 accion = new Accion.Estado(nombre, true);
+                return true;
+            case [OpcionCerrarSesion, var nombre]:
+                accion = new Accion.CerrarSesion(nombre);
                 return true;
             case [OpcionRastro]:
                 accion = new Accion.Rastro(null);
@@ -273,6 +290,7 @@ public static class CuentasEnLaConsola
         public sealed record Reiniciar(string Nombre) : Accion;
         public sealed record Permiso(string Nombre, string Sucursal, bool? Ver, bool? Costos) : Accion;
         public sealed record Estado(string Nombre, bool Activa) : Accion;
+        public sealed record CerrarSesion(string Nombre) : Accion;
         public sealed record Rastro(string? Nombre) : Accion;
     }
 }
