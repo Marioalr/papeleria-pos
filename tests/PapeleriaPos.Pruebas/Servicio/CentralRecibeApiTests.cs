@@ -222,6 +222,44 @@ public sealed partial class CentralRecibeApiTests : IDisposable
     }
 
     [Fact]
+    public async Task El_tope_de_los_lotes_es_por_sucursal_llegue_como_llegue_su_llave()
+    {
+        await using var fabrica = Central(("Central:LotesPorMinuto", "2"));
+        using var cliente = fabrica.CreateClient();
+        var (sucursal, otra) = (Guid.NewGuid(), Guid.NewGuid());
+        var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
+        var llaveDeOtra = await LlaveAsync(cliente, await CodigoAsync(), otra);
+        var cuerpo = ContratoDeSubida.Comprimir(Lote(sucursal, Guid.NewGuid(), 0, 1, "Papelería"));
+        var cuerpoDeOtra = ContratoDeSubida.Comprimir(Lote(otra, Guid.NewGuid(), 0, 1, "Papelería"));
+
+        // La misma llave escrita de dos formas es la misma sucursal: comparte el tope.
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, $"Bearer {llave}", cuerpo)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, $"bearer  {llave}", cuerpo)).StatusCode);
+        foreach (var forma in new[] { $"Bearer {llave}", $"bearer  {llave}" })
+        {
+            var demasiados = await MandarAsync(cliente, forma, cuerpo);
+            Assert.Equal(HttpStatusCode.TooManyRequests, demasiados.StatusCode);
+            Assert.Equal("60", demasiados.Headers.RetryAfter?.ToString());
+        }
+
+        // Una llave que no sirve no gasta el tope de ninguna sucursal, y otra sucursal tiene el suyo.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await MandarAsync(cliente, "Bearer no-es-de-nadie", cuerpo)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, $"Bearer {llaveDeOtra}", cuerpoDeOtra)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, $"Bearer {llaveDeOtra}", cuerpoDeOtra)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await MandarAsync(cliente, $"Bearer {llaveDeOtra}", cuerpoDeOtra)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    public async Task Con_el_tope_de_lotes_en_cero_o_menos_el_central_no_arranca(string tope)
+    {
+        await using var fabrica = Central(("Central:LotesPorMinuto", tope));
+        var error = Assert.ThrowsAny<Exception>(() => fabrica.CreateClient());
+        Assert.Contains("Central:LotesPorMinuto", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Muchas_llaves_que_no_sirven_desde_una_direccion_contestan_429()
     {
         // El tope por llave no alcanza a quien prueba una distinta cada vez: por dirección, las que no sirven.

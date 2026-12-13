@@ -308,6 +308,10 @@ else
                                 }
                             </tbody>
                         </table>
+                        @if (Estado.Periodo == PeriodoReporte.Hoy || r.FormasDePago.Count > 0 || r.Actual.Devoluciones > 0)
+                        {
+                            <p class="vn-rep-nota-tabla" id="rep-formas-nota">@("Ya con las devoluciones restadas; el efectivo, sin el redondeo.")</p>
+                        }
                         @if (d is { TransferenciasRechazadas: > 0 })
                         {
                             @* Las que se rechazaron ese día, de ventas o abonos de ese día o de antes (auditoría 2, A13-05): sus días no cambian. *@

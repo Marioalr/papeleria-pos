@@ -504,8 +504,13 @@
                 <h3>Venta de hoy · @(d.Piloto ? "solo lo de la caja 2" : "todas las cajas")</h3>
                 <div class="vn-corte-linea suma"><span>Vendido hoy · @d.Tickets @(d.Tickets == 1 ? "ticket" : "tickets")</span><strong>@Formato.Dinero(d.VendidoCentavos)</strong></div>
                 <div class="vn-corte-linea"><span>Efectivo</span><strong>@Formato.Dinero(d.EfectivoCentavos)</strong></div>
+                @if (d.RedondeoCentavos != 0)
+                {
+                    <div class="vn-corte-linea"><span>Redondeo de las impresiones</span><strong>@Formato.ConSigno(-d.RedondeoCentavos)</strong></div>
+                }
                 <div class="vn-corte-linea"><span>Tarjeta</span><strong>@Formato.Dinero(d.TarjetaCentavos)</strong></div>
                 <div class="vn-corte-linea"><span>Transferencia@(porVerificar > 0 ? $" ({porVerificar} por verificar)" : "")</span><strong>@Formato.Dinero(d.TransferenciaCentavos)</strong></div>
+                <div class="vn-corte-linea"><span>Fiado</span><strong>@Formato.Dinero(d.FiadoCentavos)</strong></div>
                 @if (d.Utilidad is { } u)
                 {
                     <div class="vn-corte-linea restringido"><span>Utilidad bruta@(u.MargenCentesimas is { } m ? $" · margen {Margen.Texto(m)}" : "")</span><strong>@Formato.Dinero(u.UtilidadCentavos)</strong></div>

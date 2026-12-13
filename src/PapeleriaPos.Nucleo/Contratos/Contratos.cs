@@ -409,13 +409,16 @@ public sealed record CorteInformativoDto(
 /// día del rechazo). Las ventas y los abonos siguen en su día, en lo vendido, en «Transferencia» y en «Abonos» (un día cortado no
 /// cambia), así que esto dice cuánto de eso no llegó.
 /// </param>
+/// <param name="RedondeoCentavos">
+/// El redondeo en efectivo de las ventas del día: <see cref="EfectivoCentavos"/> lo incluye y <see cref="VendidoCentavos"/> no.
+/// </param>
 public sealed record CorteDelDiaDto(
     DateOnly Fecha, IReadOnlyList<TurnoDelDiaDto> Turnos, long VendidoCentavos, int Tickets, long EfectivoCentavos, long TarjetaCentavos,
     long TransferenciaCentavos, long FiadoCentavos, int TransferenciasPorVerificar, IReadOnlyList<SalidaDelDiaDto> Salidas, long EntradasCentavos,
     int Devoluciones, long DevolucionesCentavos, int Cancelaciones, long CancelacionesCentavos, int Abonos, long AbonosCentavos,
     long ImpresionesCentavos, IReadOnlyList<string> PorQueNoSeCierra, IReadOnlyList<string> Avisos, bool Piloto, CierreDelDiaDto? Cierre,
     UtilidadDelDiaDto? Utilidad = null, bool DeOtroDia = false, VentasPorDepartamentoDto? PorDepartamento = null,
-    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null);
+    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null, long RedondeoCentavos = 0);
 
 /// <param name="Tickets">Los de ese día (de un turno que viene de otro día, solo los de hoy), como lo vendido y las formas de pago.</param>
 /// <param name="EsperadoCentavos">El efectivo que debería haber en todo el turno: el de su corte o, si sigue abierto, el de ahora. Vacío en el piloto.</param>
