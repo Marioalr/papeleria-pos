@@ -43,11 +43,16 @@ public static class ErroresApi
                 // Lo que la caja reconoce por su código, sin leer el mensaje (la tienda nueva, «La única caja»; 2026-10-31).
                 return Results.Json(new ErrorDto(ex.Message, ex.Codigo), statusCode: ex.Estado);
             }
+            catch (InterruptorApagado ex)
+            {
+                // No se guardó: el interruptor con eleventa ya no está prendido. La pantalla ofrece prenderlo otra vez (terminar el puente, M8).
+                return Results.Json(new ErrorDto(ex.Message, TextosDelInterruptor.CodigoApagado), statusCode: StatusCodes.Status409Conflict);
+            }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException)
             {
                 return Results.BadRequest(new ErrorDto(ParaLaCaja(ex, contexto.HttpContext.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("PapeleriaPos.Servicio.Errores"))));
             }
-        });
+        }).AddEndpointFilterFactory(SesionEnLasRutas.Fabrica); // Quien hace la acción es quien entró (auditoría 2, 2G).
 
     /// <summary>
     /// Lo que la cajera lee de un error. Los nuestros son reglas de la tienda: tal cual, sin el « (Parameter …)» que les agrega
@@ -100,9 +105,10 @@ public static class ApiControl
                 ? Results.Ok(await new ServicioControl(db).QuienesPuedenAsync(sucursalId, a))
                 : Results.BadRequest(new ErrorDto($"No hay un permiso «{accion}».")));
 
-        api.MapPost("/autorizaciones", async (SolicitudAutorizacion s, PosDbContext db) =>
+        api.MapPost("/autorizaciones", async (SolicitudAutorizacion s, PosDbContext db, HttpContext http) =>
         {
-            var autorizacion = await new ServicioControl(db).AutorizarAsync(s.Accion, s.SucursalId, s.CajaId, s.SolicitanteId, s.Usuario, s.Pin, s.MontoCentavos, s.Detalle);
+            var autorizacion = await new ServicioControl(db).AutorizarAsync(s.Accion, s.SucursalId, s.CajaId, s.SolicitanteId, s.Usuario, s.Pin, s.MontoCentavos, s.Detalle,
+                sinPinDeAntes: !SeguridadCajas.SinDireccionDeLasPruebas(http), porElHttpDeLaRed: SeguridadCajas.PorElHttpDeLaRed(http));
             var nombre = await db.Usuarios.Where(u => u.Id == autorizacion.AutorizadorId).Select(u => u.Nombre).SingleAsync();
             return new AutorizacionDto(autorizacion.Id, autorizacion.VenceUtc, nombre);
         });

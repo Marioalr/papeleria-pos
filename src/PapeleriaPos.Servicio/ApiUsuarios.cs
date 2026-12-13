@@ -35,28 +35,38 @@ public static class ApiUsuarios
             return await new RegistroUsuarios(db).CambiarAsync(cajaId, null, s);
         });
 
-        api.MapPut("/{id:guid}", async (Guid cajaId, Guid id, SolicitudPermisoUsuario s, PosDbContext db) =>
+        // Un permiso de quien administra (A6-18) a quien entró con un PIN de cajero le cierra la sesión en la siguiente petición: al entrar
+        // otra vez, la caja le pide el de 6 cifras (SesionesDeLaTienda.RevisarLosPinAsync).
+        api.MapPut("/{id:guid}", async (Guid cajaId, Guid id, SolicitudPermisoUsuario s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).CambiarAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).CambiarAsync(cajaId, id, s);
+            sesiones.RevisarEnLaSiguiente();
+            return lista;
         });
 
-        api.MapPost("/{id:guid}/copiar", async (Guid cajaId, Guid id, SolicitudCopiarPermisos s, PosDbContext db) =>
+        api.MapPost("/{id:guid}/copiar", async (Guid cajaId, Guid id, SolicitudCopiarPermisos s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).CopiarAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).CopiarAsync(cajaId, id, s);
+            sesiones.RevisarEnLaSiguiente();
+            return lista;
         });
 
-        api.MapPost("/{id:guid}/todos", async (Guid cajaId, Guid id, SolicitudUsuarios s, PosDbContext db) =>
+        api.MapPost("/{id:guid}/todos", async (Guid cajaId, Guid id, SolicitudUsuarios s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).TodosAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).TodosAsync(cajaId, id, s);
+            sesiones.RevisarEnLaSiguiente();
+            return lista;
         });
 
-        api.MapPost("/{id:guid}/defecto", async (Guid cajaId, Guid id, SolicitudUsuarios s, PosDbContext db) =>
+        api.MapPost("/{id:guid}/defecto", async (Guid cajaId, Guid id, SolicitudUsuarios s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).DeDefectoAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).DeDefectoAsync(cajaId, id, s);
+            sesiones.RevisarEnLaSiguiente();
+            return lista;
         });
 
         api.MapPost("/usuarios", async (Guid cajaId, SolicitudNuevoUsuario s, PosDbContext db) =>
@@ -65,16 +75,22 @@ public static class ApiUsuarios
             return await new RegistroUsuarios(db).NuevoAsync(cajaId, s);
         });
 
-        api.MapPut("/{id:guid}/pin", async (Guid cajaId, Guid id, SolicitudPinUsuario s, PosDbContext db) =>
+        // Cambiarle el PIN a alguien, o darlo de baja, cierra sus sesiones al momento (auditoría 2, 2G); la de quien lo hace, no.
+        api.MapPut("/{id:guid}/pin", async (Guid cajaId, Guid id, SolicitudPinUsuario s, PosDbContext db, SesionesDeLaTienda sesiones, HttpContext http) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).CambiarPinAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).CambiarPinAsync(cajaId, id, s);
+            sesiones.CerrarDe(id, excepto: http.Request.Headers[SesionesDeLaTienda.Encabezado].ToString());
+            return lista;
         });
 
-        api.MapPut("/{id:guid}/activo", async (Guid cajaId, Guid id, SolicitudActivarUsuario s, PosDbContext db) =>
+        api.MapPut("/{id:guid}/activo", async (Guid cajaId, Guid id, SolicitudActivarUsuario s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).ActivarAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).ActivarAsync(cajaId, id, s);
+            if (!s.Activo)
+                sesiones.CerrarDe(id);
+            return lista;
         });
     }
 

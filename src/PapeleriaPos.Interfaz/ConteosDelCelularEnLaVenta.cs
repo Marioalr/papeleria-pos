@@ -12,7 +12,8 @@ public sealed class ConteosDelCelularEnLaVenta(HttpClient fondo, ConexionCaja co
     /// <summary>Cada cuánto pregunta la venta abierta (no corre prisa: la lista ya está guardada en la caja principal).</summary>
     public static readonly TimeSpan CadaPorDefecto = TimeSpan.FromSeconds(10);
 
-    private readonly Transporte _http = new(fondo, conexion);
+    // Sin sesión: pregunta la caja, por su red de fondo, lo que mandaron los celulares; no es de quien entró.
+    private readonly Transporte _http = new(fondo, conexion, sesion: null);
 
     public TimeSpan Cada { get; } = cada ?? CadaPorDefecto;
 

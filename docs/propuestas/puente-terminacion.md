@@ -10,6 +10,19 @@
 >   fusiona al revisar el modelo, *por revisar* con el dueño: lo que decía antes no podía pasar.
 > - **2026-12-11, los textos de la trastienda del piloto** (sección 10). Son textos de la pantalla, no un documento: cambian con
 >   el código que cambia lo que dicen, los nombres en el PR 1 y el interruptor en el PR 3.
+> - **2026-12-11, lo que ya existe solo en el POS** (sección 3.2). Su alta va con su existencia inicial (3.4), en el PR 5: en el PR 2 solo
+>   recibe su alta lo que se crea. Si no, el alta entraría allá en cero y la lectura siguiente borraría lo que solo estaba aquí. Lo
+>   decidió la sesión que fusiona al revisar el PR 2, *por revisar*.
+> - **2026-12-11, la regla de la sección 7, al programarla** (PR 2): para qué envíos vale, el «nombre en eleventa» de lo protegido y un
+>   límite conocido. Lo decidió la sesión que fusiona, *por revisar*.
+> - **2026-12-11, agrupar dentro del mismo tipo** (sección 2). «Los dos llevan inventario, o ninguno» dejaba pasar un servicio a un
+>   cobro de terceros, que tampoco lleva inventario. Se mueve solo a un producto del mismo tipo (`TipoProducto`). Lo pidió la revisión
+>   del PR 1 (F2), y la sesión que fusiona dijo que sigue cumpliendo el diseño. Se corrige aquí con el PR 2.
+> - **2026-12-11, el interruptor al programarlo** (sección 6, PR 3). Qué sostiene «Terminando de mandar» se acota (N2): los cambios de
+>   lo que eleventa ya tiene, las recepciones (y las aperturas, con el PR 4) y las altas que esas esperan; un alta sola ya no lo
+>   sostiene. También lo que el diseño no decía: qué baja a eleventa en cada estado, cuándo cuenta que alguien salió de sus
+>   pantallas, las dos columnas de antes, la bitácora, una lectura que se cruza con un cambio de estado, y que las herramientas de
+>   golpe siguen cerradas aunque esté prendido. Lo decidió la sesión que fusiona al contestar las dudas del PR 3, *por revisar*.
 
 - **Estado:** segunda versión, 2026-12-04.
   - La primera la aprobó el dueño («Aprobada»).
@@ -90,7 +103,8 @@
 
 Es una operación nueva en la ficha: **«Mover a otro producto…»**.
 - **Cómo se elige el destino:** con el buscador de siempre, todo con el teclado. Solo se puede mover a un producto del mismo
-  tipo: los dos llevan inventario, o ninguno.
+  tipo, el mismo `TipoProducto`: mercancía con mercancía, servicio con servicio, kit con kit, y cobro de terceros con cobro de
+  terceros (2026-12-11).
 - **La descripción:** el POS propone la de la variante dentro de su nuevo producto. Enter la acepta y Esc cancela.
 - **Lo que se queda con la variante:** precio, códigos, existencia y presentaciones, y también lo que cuelga de ella (abajo).
 - **Lo que toma del producto de destino:** marca, departamento, impuesto y clave SAT. La marca sale en el nombre. Si algo de
@@ -110,9 +124,9 @@ Es una operación nueva en la ficha: **«Mover a otro producto…»**.
   - la confirmación propone el nombre del producto nuevo, que se puede cambiar, y enseña la marca, el departamento, el
     impuesto y la clave SAT, copiados del producto de origen. Un solo Enter.
 - **Con cambios sin guardar en la ficha,** «Mover…» pide guardar primero.
-- **En eleventa** no cambia nada. Hasta que entre el PR 2 («departamentos solo en altas»), con «El POS manda en el catálogo»
-  prendido, el departamento nuevo sí baja a eleventa, como cualquier cambio de departamento, y la confirmación lo dice
-  (2026-12-11). El PR 2 quita esa frase.
+- **En eleventa** no cambia nada, ni el departamento: desde el PR 2 («departamentos solo en altas»), un cambio de departamento ya
+  no baja a eleventa. Mientras el PR 2 no entraba, con «El POS manda en el catálogo» prendido el departamento nuevo sí bajaba, y la
+  confirmación lo decía; el PR 2 quitó esa frase (2026-12-11).
 - **Quién:** quien tiene «Productos, precios y etiquetas».
 
 ## 3. Altas en eleventa desde el POS
@@ -141,7 +155,9 @@ En la ficha, en cada variante que todavía no está en eleventa:
 
 - **Lo nuevo se da de alta aunque el interruptor esté apagado.** Hace falta que esta PC tenga permitido escribirle a
   eleventa.
-- **Lo que hoy ya está solo en el POS** se da de alta cuando se reciba o se edite, uno por uno, no todo de golpe.
+- **Lo que hoy ya está solo en el POS** se da de alta cuando se reciba o se edite, uno por uno, no todo de golpe. Va con su existencia
+  inicial (3.4), en el PR 5 (2026-12-11). Mientras tanto, en el PR 2, solo recibe su alta lo que se crea, y la recepción de lo que ya
+  existía solo aquí se queda solo aquí.
 - **Lo creado con «Darlo de alta aquí»:** esa función de Ventas se quita (respuesta del dueño). Lo que hoy esté «por
   completar» espera a que alguien lo complete en Productos (F3).
 - **Dónde se decide si es un alta o un cambio (M6):**
@@ -366,9 +382,12 @@ de «Recibir con factura» y de «Abrir un paquete». Son seis.
 **Tres estados:**
 - **Prendido.**
 - **Terminando de mandar:**
-  - **qué lo sostiene (N2):** solo los envíos que siguen reintentando solos y que nacieron con el interruptor prendido.
-    Son los cambios, las recepciones, las aperturas y sus altas. *Decidido por mí, por revisar.*
-    - Un alta hecha con el interruptor apagado no lo sostiene y no pone el «!».
+  - **qué lo sostiene (N2):** ~~solo los envíos que siguen reintentando solos y que nacieron con el interruptor prendido.
+    Son los cambios, las recepciones, las aperturas y sus altas.~~ **Acotado el 2026-12-11** (la sesión que fusiona, al
+    contestar las dudas del PR 3; *por revisar*): los envíos que siguen reintentando solos de tres clases. Son los cambios de
+    lo que eleventa ya tiene, las recepciones (y, con el PR 4, las aperturas) y las altas que esas esperan.
+    - Un alta sola no lo sostiene ni pone el «!», haya nacido con el interruptor prendido o apagado: lo nuevo se da de alta
+      en cualquier estado (3.2). Solo cuenta si una recepción la espera.
     - Lo «por revisar» tampoco lo sostiene. A esa variante la protege la regla de la sección 7: se ve en la bandeja, y le
       avisa a quien puede destrabarla, sin el texto de «no modifiques nada».
     - Una baja que espera a una venta en pantalla de eleventa tampoco lo sostiene, porque puede durar días con un ticket
@@ -385,10 +404,14 @@ de «Recibir con factura» y de «Abrir un paquete». Son seis.
 - **al arrancar,** si queda en la bandeja algo de lo que sostiene «Terminando de mandar» (arriba), el estado es ese, no
   «Apagado»;
 - **el «!» se recalcula al arrancar:** se quita, o se pone con la hora correcta. Es un renglón de la base: si no se
-  recalcula, diría una hora vieja.
+  recalcula, diría una hora vieja. **Al programarlo (2026-12-11):** no se guarda. Se calcula cada vez que se piden los
+  avisos, con la hora que el servicio de verdad aplicará (respuesta 5 de la sesión que fusiona), así que nunca dice una hora
+  vieja, tampoco después de un reinicio.
 
 **Cada cambio de estado deja su renglón en la bitácora:** quién, cuándo y por qué (lo prendió, lo apagó a mano, se venció o
-se reinició el servicio). La bitácora sí viaja al central.
+se reinició el servicio). La bitácora sí viaja al central. **2026-12-11** (respuesta 9 de la sesión que fusiona): también al
+pasar a «terminando de mandar» y a «apagado» cuando termina de mandar, con la sucursal y la caja donde se prendió. El central
+rearma el estado con esos renglones.
 
 **Si se apaga a media captura (M8):**
 - **quién lo revisa:** el servicio, al guardar, en la misma operación. No la pantalla;
@@ -409,7 +432,8 @@ se reinició el servicio). La bitácora sí viaja al central.
 En las PC de eleventa no sale nada: ahí solo cuenta lo que se le diga a quien atiende.
 
 **Las herramientas de golpe siguen bloqueadas en el piloto,** como hoy: «Cambiar precios de varios», «Productos en Excel» y
-Temporadas.
+Temporadas. **2026-12-11** (respuesta 7 de la sesión que fusiona, *por revisar con el dueño*): con el interruptor en
+cualquier estado, también prendido. Con «El POS manda en el catálogo» se abrían: eso deja de poderse.
 
 **Permisos, solo Puede/No (M9):**
 
@@ -419,12 +443,55 @@ Temporadas.
 | «Apagar ahora» | Quien puede prenderlo. Si otra caja está capturando en una de esas pantallas, lo avisa y pide confirmación. *Por revisar* |
 | Destrabar un envío por revisar | Como hoy: «Configuración de la tienda», y para recepciones, «Recibir con factura: modificar lo que llegó». El cajero que lo prendió no puede: el «!» le dice que avise |
 
+**Al programarlo (2026-12-11, PR 3).** Lo decidió la sesión que fusiona al contestar las dudas del PR 3, *por revisar*, salvo
+lo que dice otra cosa:
+- **Qué baja a eleventa en cada estado** (respuesta 1):
+  - el alta de lo que se crea aquí entra a la bandeja con el interruptor en cualquier estado, y un alta en camino se
+    reintenta en cualquier estado;
+  - los cambios de lo que eleventa ya tiene entran solo con el interruptor prendido;
+  - lo que ya existía solo en el POS espera al PR 5 (3.4);
+  - un envío que nació como alta y resulta ser un cambio (eleventa ya tenía ese código y no es su alta, M6) se escribe solo
+    prendido o terminando de mandar. Apagado, solo se empareja. **Límite conocido:** lo que no lleva inventario no deja el
+    recibo «Alta inicial», así que de un alta suya que ya había entrado no se sabe que es suya: apagado, solo se empareja.
+- **Cinco pantallas en el PR 3** (respuesta 6): «Abrir un paquete», con su franja y su Alt+E, llega con el PR 4. Mientras
+  tanto, su tarjeta sigue cerrada en el piloto.
+- **«Leyendo eleventa…»** (respuesta 4) es la lectura completa, la de cada pocos minutos. Esc no lo prende. Si eleventa no
+  contesta en la espera de siempre de su lectura, se prende con aviso (M7). El ensayo en seco de «Quién manda en el catálogo»
+  se va con esa pantalla.
+- **Cuándo cuenta que alguien salió** (respuesta 5): cada pantalla abierta manda un latido cada 30 segundos y avisa al
+  cerrarse o al dejarse; los 5 minutos cuentan desde ahí. Una caja que desaparece sin avisar (se apagó o perdió la red) cuenta
+  como salida 70 segundos después de su último latido.
+- **Las dos columnas de antes** (respuesta 3): `ElPosMandaEnElCatalogo` y `RecibirEnElPos` se quedan en la base, en falso, y
+  ya no se leen. El primer arranque con el PR 3 las pone en falso si alguna estaba prendida, con su renglón en la bitácora. Se
+  quitan con la entrega 6.2 del central.
+- **Dónde vive** (respuesta 8): en la memoria del servicio de la caja principal. Fuera de él (la herramienta
+  `sincronizar-eleventa`) está apagado: `sincronizar-eleventa` no se corre mientras el servicio lo tiene prendido o
+  terminando de mandar.
+- **Una lectura que se cruza con un cambio de estado** (E2): manda el estado al guardar la lectura, no al empezar. Prendido o
+  terminando de mandar, de esa lectura solo se aplica la existencia, y lo del catálogo se descarta.
+- **La lectura con el interruptor prendido o terminando de mandar** ya no regresa a la bandeja el precio ni la baja que
+  cambiaron en eleventa (E1 de la revisión del PR 2). Lo distinto allá se queda así mientras dure, con el aviso de no tocar
+  nada en eleventa; ya apagado, manda eleventa (sección 7). Eso cierra A11-03.
+- **Prenderlo pide** en la caja principal el puente escribiendo y la opción de la PC del catálogo desde el POS, también para
+  recibir: son los requisitos que pedía «El POS manda en el catálogo», y el interruptor es uno solo. *Al programarlo; lo
+  revisa la sesión que fusiona con el PR 3.*
+- **Sin migración,** y nada nuevo que observar en eleventa (sección 8).
+
 ## 7. Qué se queda cuando el interruptor se apaga (M5)
 
 Al apagarse, eleventa vuelve a mandar, y lo que el POS ya escribió allá ya está allá.
 
 **Regla:** la lectura no pisa ningún dato de una variante que tenga un envío pendiente o por revisar, hasta que se
 resuelva.
+
+**Al programarla (2026-12-11, PR 2; la sesión que fusiona, *por revisar*):**
+- La regla es para los envíos del catálogo (de producto). La existencia se aplica siempre: la de eleventa más lo que todavía no llega.
+- Tampoco se mueve su «nombre en eleventa»: si se guardara sin seguir el nombre del POS, la lectura siguiente creería que aquí se
+  renombró.
+- Cuando un envío entra, el puente escribe el «nombre en eleventa» solo en un alta, o si estaba vacío. Uno ya guardado solo lo mueve la
+  lectura: si el envío lo moviera, la lectura siguiente tomaría la variante como renombrada aquí.
+- **Límite conocido:** un nombre que se cambia en eleventa mientras el POS manda queda como «renombrado aquí», y el POS deja de
+  seguirlo. Se arregla renombrándolo aquí.
 
 | Dato | Mientras está prendido | Al apagarse |
 |---|---|---|
@@ -551,6 +618,8 @@ servicio lo corra poco a poco.
 - «Apagar ahora» lo puede usar quien puede prenderlo.
 - Qué sostiene «Terminando de mandar» y el «!» (N2): solo lo que nació con el interruptor prendido y sigue reintentando. Un
   alta con el interruptor apagado, lo «por revisar» y una baja que espera no ponen el «!». Va en las maquetas para el dueño.
+  Acotado el 2026-12-11 por la sesión que fusiona (sección 6): los cambios de lo que eleventa ya tiene, las recepciones y las
+  altas que esas esperan; un alta sola no.
 - ~~Al agrupar, lo que cuelga del producto que queda vacío se queda con él, desactivado.~~ Al agrupar, lo que cuelga de la
   variante se va con ella y el producto vacío se desactiva sin nada (2026-12-11, la sesión que fusiona).
 - Los borradores de factura con la caja oculta pasan a la variante nueva, con aviso.

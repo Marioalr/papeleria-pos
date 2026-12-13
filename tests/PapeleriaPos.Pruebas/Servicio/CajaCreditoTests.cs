@@ -40,7 +40,7 @@ public sealed class CajaCreditoTests(ServicioDePrueba servicio) : IClassFixture<
             new ClienteRegistradoDto(Guid.Empty, "Caja: Arq. Ramírez", 0, null, true)));
         await cliente.GuardarCondicionesAsync(registrado.Id, new SolicitudCreditoCliente(dueno.UsuarioId, caja.SucursalId, 100000, 30));
         // El turno puede traer lo de otras pruebas de esta clase: se cuenta desde aquí.
-        var inicio = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var inicio = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
 
         SolicitudCobro Venta(long total, params CobroSolicitado[] cobros) => new(caja.Id, turno.Id, cajero.UsuarioId,
             [new LineaSolicitada(null, null, 1000, "Mercancía", total)], cobros, Ids.Nuevo(), ClienteId: registrado.Id);
@@ -67,7 +67,7 @@ public sealed class CajaCreditoTests(ServicioDePrueba servicio) : IClassFixture<
         await contingencia.LatidoAsync();
         var corteLocal = await cliente.CorteXAsync(turno.Id, (await cliente.EntrarAsync("dueno", "3333")).UsuarioId);
         interruptor.Caido = false;
-        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
 
         Assert.Equal(3745, fiado.CreditoCentavos);
         Assert.Equal((745L, 0L, 0L), (liquida.MontoCentavos, liquida.RedondeoCentavos, liquida.SaldoCentavos));

@@ -103,12 +103,40 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
             Assert.Contains("Costo", await TextoDeAsync(p, "ipp-por-pc"));
             Assert.Contains("Salió mal", await TextoDeAsync(p, "ipp-no-vendidas"));
             Assert.Contains(TextosDeImpresionesPorPeriodo.ComoCuentaElCosto, await TextoDeAsync(p, "ipp-notas"));
+            // Cómo cuadra con el corte (auditoría 2, A8-07): de lo cobrado por el día en que se imprimió a lo del corte.
+            var cuadre = deHoy.Cuadre!;
+            Assert.Contains($"Cobrado de lo impreso en estos días {Formato.Dinero(cuadre.CobradoDeLoImpreso)}", await TextoDeAsync(p, "ipp-cuadre"));
+            Assert.Contains(Formato.Dinero(cuadre.EnElCorte), await TextoDeAsync(p, "ipp-cuadre-corte"));
+            Assert.Equal(TextosDeImpresionesPorPeriodo.ComoCuadra, await TextoDeAsync(p, "ipp-cuadre-nota"));
+
+            // Solo teclado en ImpresionesPorPeriodo: ← pasa a Ayer, → vuelve a Hoy, Esc regresa al resumen.
+            await p.TeclaAsync("impresiones-periodo", "ArrowLeft");
+            var ayer = Hoy.AddDays(-1);
+            await EsperarTextoAsync(p, "ipp-titulo", t => t == TextosDeReportes.Periodo(ayer, ayer, Hoy), "ayer");
+            Assert.Contains("on", (await p.PorIdAsync("ipp-Ayer")).Clase);
+            await p.TeclaAsync("impresiones-periodo", "ArrowRight");
+            await EsperarTextoAsync(p, "ipp-titulo", t => t == TextosDeReportes.Periodo(Hoy, Hoy, Hoy), "hoy");
+            Assert.Contains("on", (await p.PorIdAsync("ipp-Hoy")).Clase);
 
             // Esc regresa al resumen, con el cursor en su botón.
             Assert.True(await p.Dispatcher.InvokeAsync(() => reportes.CerrarAsync()));
             await p.EsperarElementoAsync("rep-kpi-venta");
             Assert.False(await p.Dispatcher.InvokeAsync(() => reportes.CerrarAsync()));
             Assert.Empty(p.Errores);
+        }
+    }
+
+    private static async Task EsperarTextoAsync(PantallaSinNavegador p, string id, Func<string, bool> condicion, string que)
+    {
+        var limite = DateTime.UtcNow.AddSeconds(20);
+        while (true)
+        {
+            if ((await p.LeerAsync()).Elementos.FirstOrDefault(e => e.Id == id) is { } elemento && PantallaSinNavegador.Limpio(elemento.Texto) is var texto
+                && condicion(texto) && !(await p.TextoAsync()).Contains("Cargando…"))
+                return;
+            if (DateTime.UtcNow > limite)
+                throw new Xunit.Sdk.XunitException($"No llegó {que}:\n{await p.TextoAsync()}");
+            await Task.Delay(20);
         }
     }
 
@@ -129,7 +157,7 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
         Assert.Equal(($"Impresiones {Hoy:yyyy-MM-dd}.xlsx", ArchivosDeReportes.TipoExcel), (archivo.Nombre, archivo.Tipo));
         using var libro = new XLWorkbook(new MemoryStream(archivo.Datos));
         Assert.Equal(["Resumen", "Por día", "Por quién atendió", "Por PC", "Por impresora", "No vendidas", "Hojas que faltaron", "Precios cambiados",
-            "Impresiones", "Servicios", "Servicios por tipo", "Servicios reconocidos"],
+            "Cuadre con el corte", "Impresiones", "Servicios", "Servicios por tipo", "Servicios reconocidos"],
             libro.Worksheets.Select(h => h.Name));
         var impresiones = libro.Worksheet("Impresiones").Table("TablaImpresiones");
         Assert.Contains("Costo", impresiones.Fields.Select(f => f.Name));

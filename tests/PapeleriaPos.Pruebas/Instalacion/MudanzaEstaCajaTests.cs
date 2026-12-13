@@ -16,6 +16,7 @@ using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Pruebas.Interfaz;
 using PapeleriaPos.Servicio;
+using LlaveDeAntes = PapeleriaPos.Pruebas.Servicio.LlaveDeAntes;
 using ServicioDePrueba = PapeleriaPos.Pruebas.Servicio.ServicioDePrueba;
 
 namespace PapeleriaPos.Pruebas.Instalacion;
@@ -102,9 +103,13 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         var solicitud = caja is null
             ? new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, "CAJA2")
             : new SolicitudAltaCaja("dueno", "3333", sucursal, caja, null, null, "OTRA-PC");
-        var respuesta = await tienda.CreateClient().PostAsJsonAsync("api/alta", solicitud);
+        // El alta ya no va por el HTTP de la red (auditoría 2, 2G): aquí, desde el mismo proceso, como desde la misma PC.
+        var respuesta = await _servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja", solicitud);
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
-        return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
+        await LlaveDeAntes.PonerAsync(tienda, alta.Caja.Id, alta.Llave);
+        return alta;
     }
 
     /// <summary>La llave pública de otro servicio: en la PC de donde salió la base, la del servicio que tenía (pos.llave no se muda).</summary>
@@ -306,7 +311,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         foreach (var texto in red.Pedidas.Append(File.ReadAllText(Salida)))
         {
             Assert.DoesNotContain(llave, texto, StringComparison.Ordinal);
-            Assert.DoesNotContain(LlaveCaja.Huella(llave), texto, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(LlaveCaja.HuellaDeAntes(llave), texto, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(protegida, texto, StringComparison.Ordinal);
             Assert.DoesNotContain(ClienteCaja.EncabezadoLlave, texto, StringComparison.OrdinalIgnoreCase);
         }
@@ -405,6 +410,28 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         Assert.Equal("si", dice["tienda"]);
         Assert.Equal("sin-alta", dice["conoce"]);
         Assert.StartsWith("La caja de esta PC no tiene alta", dice["conoce-motivo"]);
+        Assert.Equal("", dice["llave-del-servicio"]);
+        Assert.StartsWith($"GET http://{Principal}:5080/api/estado", Assert.Single(red.Pedidas));
+        Assert.Equal(0, _pc.Abiertas);
+    }
+
+    /// <summary>
+    /// La caja ya es de una cuenta de Windows (auditoría 2, A6-13): en el caja.json común ya no está su alta, sino la marca, y el perfil
+    /// de esa cuenta el instalador no lo lee. «no-se», sin pedir la prueba: la hace la caja al abrirla (si la PC nueva no la reconoce,
+    /// pide su alta).
+    /// </summary>
+    [Fact]
+    public async Task La_caja_de_una_cuenta_de_Windows_dice_no_se_y_no_pide_la_prueba()
+    {
+        await using var tienda = EnLaTienda();
+        _pc.Archivo(Path.Combine("Caja", "caja.json"), """{ "Servicio": "http://localhost:5080/", "Impresora": "", "EnUnaCuenta": true }""");
+        var red = Conectar(tienda, Principal + ":5080");
+
+        var dice = await ProbarAsync();
+
+        Assert.Equal("si", dice["contesta"]);
+        Assert.Equal("no-se", dice["conoce"]);
+        Assert.StartsWith("La caja de esta PC es de su cuenta de Windows", dice["conoce-motivo"]);
         Assert.Equal("", dice["llave-del-servicio"]);
         Assert.StartsWith($"GET http://{Principal}:5080/api/estado", Assert.Single(red.Pedidas));
         Assert.Equal(0, _pc.Abiertas);
@@ -835,7 +862,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         for (var i = 0; i < 20; i++)
         {
             var llave = LlaveCaja.Nueva();
-            var huella = LlaveCaja.Huella(llave);
+            var huella = LlaveCaja.HuellaDeAntes(llave);
             Assert.Equal(huella, IdentidadDeLaPrincipal.Huella(Encoding.UTF8.GetBytes(llave)));
             var caja = Guid.NewGuid();
             var reto = IdentidadDeLaPrincipal.NuevoReto();
@@ -890,7 +917,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         var guardada = ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine);
 
         Assert.Equal(llave, Encoding.UTF8.GetString(equipo.AbrirLoDeEstaPc(guardada)!));
-        Assert.Equal(LlaveCaja.Huella(llave), IdentidadDeLaPrincipal.Huella(equipo.AbrirLoDeEstaPc(guardada)));
+        Assert.Equal(LlaveCaja.HuellaDeAntes(llave), IdentidadDeLaPrincipal.Huella(equipo.AbrirLoDeEstaPc(guardada)));
 
         guardada[^1] ^= 0xFF;
         Assert.Null(equipo.AbrirLoDeEstaPc(guardada));

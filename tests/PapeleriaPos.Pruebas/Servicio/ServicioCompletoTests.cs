@@ -73,7 +73,7 @@ public sealed class ServicioCompletoTests
     private static async Task<Celular> CelularAsync(ServicioDePrueba servicio, Caja c)
     {
         var http = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", c.Datos.SucursalId, null, "Celular de prueba", "CEL", "Pixel 8")));
         http.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         return new Celular(http, alta.Caja.Id, c.Datos, c.Encargado);

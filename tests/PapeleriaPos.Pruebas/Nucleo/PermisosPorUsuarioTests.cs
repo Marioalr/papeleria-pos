@@ -140,16 +140,17 @@ public class PermisosPorUsuarioTests
     [Fact]
     public void La_regla_de_la_sucursal_gana_sobre_la_general_y_los_de_defecto_solo_toman_la_general()
     {
+        // Una acción con ventana para autorizar: desde la auditoría 2 (A9-05), «Con autorización» solo vale en esas.
         var otra = Ids.Nuevo();
         ReglaPermiso[] reglas =
         [
-            new() { Accion = AccionControlada.Reimprimir, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion },
-            new() { Accion = AccionControlada.Reimprimir, Rol = Rol.Cajero, SucursalId = Matriz, Nivel = NivelPermiso.NoPermitido },
+            new() { Accion = AccionControlada.Descuento, Rol = Rol.Cajero, Nivel = NivelPermiso.RequiereAutorizacion },
+            new() { Accion = AccionControlada.Descuento, Rol = Rol.Cajero, SucursalId = Matriz, Nivel = NivelPermiso.NoPermitido },
         ];
 
-        Assert.Equal(NivelPermiso.NoPermitido, new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, reglas, Matriz)).De(AccionControlada.Reimprimir).Nivel);
-        Assert.Equal(NivelPermiso.RequiereAutorizacion, new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, reglas, otra)).De(AccionControlada.Reimprimir).Nivel);
-        Assert.Equal(NivelPermiso.RequiereAutorizacion, new PermisosDeUsuario(PermisosDeRoles.PorDefecto(reglas)).De(AccionControlada.Reimprimir).Nivel);
+        Assert.Equal(NivelPermiso.NoPermitido, new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, reglas, Matriz)).De(AccionControlada.Descuento).Nivel);
+        Assert.Equal(NivelPermiso.RequiereAutorizacion, new PermisosDeUsuario(PermisosDeRoles.De(Rol.Cajero, reglas, otra)).De(AccionControlada.Descuento).Nivel);
+        Assert.Equal(NivelPermiso.RequiereAutorizacion, new PermisosDeUsuario(PermisosDeRoles.PorDefecto(reglas)).De(AccionControlada.Descuento).Nivel);
     }
 
     [Fact]
@@ -206,11 +207,19 @@ public class PermisosPorUsuarioTests
 
         // «Cobrar sin imprimir el ticket» (2026-11-21), tampoco.
         Assert.Equal(NivelPermiso.NoPermitido, cajero.De(AccionControlada.CobrarSinTicket).Nivel);
-        // Ni los dos de los traspasos (2026-11-26): quien no puede modificar lo que llegó lo marca para revisión.
+        // Desde la auditoría 2 (A9-05), «Con autorización» solo donde la caja tiene la ventana para pedirla: las once de abajo. Todo lo demás
+        // es «Puede» o «No», Administración, «Agregar inventario», los traspasos y recibir con factura incluidos.
         Assert.Equal(
-            administracion.Append(AccionControlada.AgregarInventario).Append(AccionControlada.CobrarSinTicket).Append(AccionControlada.Traspaso)
-                .Append(AccionControlada.ModificarTraspaso).Append(AccionControlada.RecibirConFactura).Append(AccionControlada.ModificarRecepcionConFactura).Order(),
-            Permisos.Acciones.Where(Permisos.SoloPuedeONo).Order());
+            new[]
+            {
+                AccionControlada.Devolucion, AccionControlada.CancelarTicket, AccionControlada.Descuento, AccionControlada.CambiarPrecio,
+                AccionControlada.VenderBajoCosto, AccionControlada.ExcederLimiteCredito, AccionControlada.CancelarAbono,
+                AccionControlada.DevolverSaldoAFavor, AccionControlada.CancelarMovimiento, AccionControlada.Merma, AccionControlada.AjustarInventario,
+            }.Order(),
+            Permisos.Acciones.Where(a => !Permisos.SoloPuedeONo(a)).Order());
+        Assert.All(administracion.Append(AccionControlada.AgregarInventario).Append(AccionControlada.CobrarSinTicket).Append(AccionControlada.Traspaso)
+                .Append(AccionControlada.ModificarTraspaso).Append(AccionControlada.RecibirConFactura).Append(AccionControlada.ModificarRecepcionConFactura),
+            a => Assert.True(Permisos.SoloPuedeONo(a)));
         Assert.Equal(NivelPermiso.NoPermitido, Permisos.Evaluar(cajero, AccionControlada.ConfigurarTicket).Nivel);
         Assert.Equal(NivelPermiso.NoPermitido, cajero.De(AccionControlada.ConfigurarTicket).Nivel);
         Assert.Equal(NivelPermiso.NoPermitido, cajero.De(AccionControlada.AgregarInventario).Nivel);

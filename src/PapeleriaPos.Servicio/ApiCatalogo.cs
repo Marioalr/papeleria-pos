@@ -37,9 +37,8 @@ public static class ApiCatalogo
         return ExcelDeProductos.Leer(datos, s.Archivo);
     }
 
-    /// <summary>Agrupar y separar, con lo que sabe del piloto: si hay lectura de eleventa y si el POS manda en el catálogo de esta sucursal.</summary>
-    private static async Task<RegistroAgrupar> AgruparAsync(PosDbContext db, OpcionesEleventa eleventa) =>
-        new(db, eleventa.Activo, eleventa.Activo && await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db));
+    /// <summary>Agrupar y separar, con lo que sabe del piloto: si hay lectura de eleventa.</summary>
+    private static RegistroAgrupar Agrupar(PosDbContext db, OpcionesEleventa eleventa) => new(db, eleventa.Activo);
 
     public static void MapearApiCatalogo(this IEndpointRouteBuilder app)
     {
@@ -61,13 +60,11 @@ public static class ApiCatalogo
             return await new RegistroCatalogo(db).CostoDelPapelAsync(varianteId, sucursalId);
         });
 
-        // El piloto con eleventa (su lectura prendida): lo que dicen Productos e Inventario; vacíos, fuera del piloto.
-        // Lo de Productos depende de la sucursal (central-catalogo-unico.md, decisión 2): sin candado cuando el POS manda en el
-        // catálogo. Sin decir la sucursal (una caja de antes), como siempre.
-        // Recibir (recibir-mercancia-con-eleventa.md, R2) se abre con «Recibir mercancía en el POS» y el puente escribiendo.
+        // El piloto con eleventa (su lectura prendida): lo que dicen Productos e Inventario; vacíos, fuera del piloto. Lo de Productos y recibir
+        // se abre con el «Interruptor con eleventa» prendido (terminar el puente, sección 6).
         api.MapGet("/piloto", async (Guid? sucursalId, PosDbContext db, OpcionesEleventa eleventa) => eleventa.Activo
             ? new TrastiendaEnElPilotoDto(
-                sucursalId is { } id && !await eleventa.CatalogoEnEleventaAsync(db, id) ? null : TrastiendaEnElPiloto.ProductosEnEleventa,
+                !await eleventa.CatalogoEnEleventaAsync(db) ? null : TrastiendaEnElPiloto.ProductosEnEleventa,
                 TrastiendaEnElPiloto.InventarioEnEleventa, await RecibirConEleventa.PorQueNoAsync(db, lecturaDeEleventa: true, eleventa.Escribir) is null)
             : new TrastiendaEnElPilotoDto(null, null));
 
@@ -98,7 +95,7 @@ public static class ApiCatalogo
         // la lectura en los productos de eleventa: eso no se cambia aquí (TrastiendaEnElPiloto).
         api.MapGet("/productos/{productoId:guid}", async (Guid productoId, Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, sucursalId), eleventa.Escribir);
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db), eleventa.Escribir);
             return await registro.FichaAsync(productoId, sucursalId, await registro.VeCostosAsync(usuarioId)) is { } ficha
                 ? Results.Ok(ficha)
                 : Results.NotFound(new ErrorDto("El producto ya no existe."));
@@ -126,13 +123,13 @@ public static class ApiCatalogo
 
         api.MapPost("/productos", async (SolicitudGuardarProducto s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId), eleventa.Escribir);
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db), eleventa.Escribir);
             var id = await registro.GuardarAsync(s);
-            // «¿Cuántas hay?» con «Recibir mercancía en el POS»: su recepción va a eleventa; la vuelta, ya.
-            if (s.Producto.Variantes.Any(v => v.HayMilesimas is { } h && h != 0))
-                envios.Despertar();
+            // Lo que entró a la bandeja (un alta, un cambio, «¿Cuántas hay?» con el interruptor prendido): la vuelta, ya.
+            envios.Despertar();
             return await registro.FichaAsync(id, s.SucursalId, await registro.VeCostosAsync(s.UsuarioId));
-        });
+        })
+            .RecorreElInterruptor();
 
         api.MapPost("/codigo-interno", async (PosDbContext db) => new { Codigo = await new RegistroCatalogo(db).CodigoInternoAsync() });
 
@@ -149,10 +146,10 @@ public static class ApiCatalogo
         // va para quien ve la utilidad. Al aplicar se vuelve a calcular: si algo cambió desde la vista, no se aplica. En el
         // piloto con eleventa, el menudeo y las promociones de los productos de eleventa no cambian aquí.
         api.MapPost("/precios-de-varios/vista", async (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await new RegistroPreciosDeVarios(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).VistaAsync(s));
+            await new RegistroPreciosDeVarios(db, eleventa.Activo).VistaAsync(s));
 
         api.MapPost("/precios-de-varios", async (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await new RegistroPreciosDeVarios(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).AplicarAsync(s));
+            await new RegistroPreciosDeVarios(db, eleventa.Activo).AplicarAsync(s));
 
         // ── Productos en Excel (2026-10-22): exportar la lista con sus filtros, e importarla ya cambiada ──
 
@@ -175,11 +172,11 @@ public static class ApiCatalogo
         // no se importa (las altas y los precios se hacen allá).
         // El cuerpo no pasa de lo que ocupa en base64 el Excel más grande que se acepta (como las fotos).
         api.MapPost("/importar/vista", async (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await new RegistroProductosEnExcel(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).VistaAsync(s, () => LibroDe(s)))
+            await new RegistroProductosEnExcel(db, eleventa.Activo).VistaAsync(s, () => LibroDe(s)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
 
         api.MapPost("/importar", async (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await new RegistroProductosEnExcel(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).AplicarAsync(s, () => LibroDe(s)))
+            await new RegistroProductosEnExcel(db, eleventa.Activo).AplicarAsync(s, () => LibroDe(s)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
 
         // ── Depuración ───────────────────────────────────────────────────────
@@ -206,15 +203,15 @@ public static class ApiCatalogo
 
         // «Mover a otro producto…» de la ficha (terminar el puente, docs/propuestas/puente-terminacion.md, sección 2): a qué producto (con la
         // búsqueda de siempre, solo los del mismo tipo), la confirmación y moverlo o separarlo. En el piloto la confirmación dice qué pasa en
-        // eleventa; con el POS mandando en el catálogo, que un departamento nuevo todavía baja allá.
+        // eleventa (allá no cambia nada: el departamento solo se crea allá dentro de un alta).
         api.MapGet("/mover/destinos", async (Guid varianteId, string q, Guid sucursalId, PosDbContext db, CatalogoEnMemoria catalogo) =>
             await new RegistroAgrupar(db).DestinosAsync(varianteId, await catalogo.BuscarAsync(db, q, sucursalId, 30)));
 
         api.MapPost("/mover/vista", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await (await AgruparAsync(db, eleventa)).VistaAsync(s));
+            await Agrupar(db, eleventa).VistaAsync(s));
 
         api.MapPost("/mover", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await (await AgruparAsync(db, eleventa)).MoverAsync(s));
+            await Agrupar(db, eleventa).MoverAsync(s));
 
         // El mayoreo de eleventa que la importación no pudo pasar a escala (fase 3): se captura o se descarta.
         api.MapGet("/depuracion/mayoreo", (PosDbContext db) => new RegistroDepuracion(db).MayoreoPorRevisarAsync());

@@ -64,7 +64,12 @@
         try
         {
             do
-                await InvokeAsync(RevisarAsync);
+                await InvokeAsync(async () =>
+                {
+                    // De fondo: si la sesión ya no vale, no levanta el PIN a media captura (revisión C1 del #365).
+                    using var deFondo = SesionDelCircuito.DeFondo();
+                    await RevisarAsync();
+                });
             while (await reloj.WaitForNextTickAsync(_fin.Token));
         }
         catch (OperationCanceledException)

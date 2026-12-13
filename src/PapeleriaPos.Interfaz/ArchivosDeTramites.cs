@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace PapeleriaPos.Interfaz;
 
 /// <summary>
@@ -50,6 +52,57 @@ public sealed class ArchivosDeTramites(string carpeta)
         File.Copy(descargado, ruta, overwrite: true);
         SinSoloLectura(ruta);
         return ruta;
+    }
+
+    /// <summary>
+    /// En la carpeta del trámite, cuál PDF de Descargas se eligió en Edge (el plan B): su ruta, su tamaño y su hora. Se borra de Descargas al
+    /// entregarlo; si la caja se cierra antes, nadie lo borraba (auditoría 2, A6-19): al abrirla, <see cref="LimpiarAlArrancar"/> lo borra con
+    /// lo demás del trámite, si sigue siendo ese archivo. Al terminar el trámite sin entregarlo se olvida (<see cref="OlvidarDescargado"/>):
+    /// Esc lo deja donde estaba.
+    /// </summary>
+    public const string ArchivoDelDescargado = "descargado.txt";
+
+    /// <summary>Anota cuál PDF de Descargas eligió el trámite (<see cref="ArchivoDelDescargado"/>).</summary>
+    public void AnotarDescargado(string folio, string descargado)
+    {
+        var info = new FileInfo(descargado);
+        Directory.CreateDirectory(CarpetaDe(folio));
+        File.WriteAllLines(Path.Combine(CarpetaDe(folio), ArchivoDelDescargado),
+        [
+            info.FullName, info.Length.ToString(CultureInfo.InvariantCulture), info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture),
+        ]);
+    }
+
+    /// <summary>El trámite terminó: lo de Descargas se queda como lo dejó (entregado ya se borró; sin entregar, se queda donde estaba).</summary>
+    public void OlvidarDescargado(string folio)
+    {
+        try
+        {
+            File.Delete(Path.Combine(CarpetaDe(folio), ArchivoDelDescargado));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Se va con la carpeta.
+        }
+    }
+
+    /// <summary>El PDF de Descargas que anotó el trámite de esa carpeta, si sigue siendo el mismo (ruta, tamaño y hora): se borra. Devuelve si lo borró.</summary>
+    private static bool BorrarElDescargadoDe(string carpetaDelTramite)
+    {
+        try
+        {
+            var nota = Path.Combine(carpetaDelTramite, ArchivoDelDescargado);
+            if (!File.Exists(nota) || File.ReadAllLines(nota) is not [var ruta, var tamano, var hora, ..]
+                || !long.TryParse(tamano, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)
+                || !long.TryParse(hora, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks))
+                return false;
+            var info = new FileInfo(ruta);
+            return info.Exists && info.Length == bytes && info.LastWriteTimeUtc.Ticks == ticks && BorrarDescargado(info.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -146,6 +199,8 @@ public sealed class ArchivosDeTramites(string carpeta)
         var borrados = 0;
         foreach (var dentro in Directory.EnumerateDirectories(Carpeta))
         {
+            // Primero el PDF que el trámite eligió en Descargas y no alcanzó a entregar: la nota de cuál era va en la carpeta.
+            BorrarElDescargadoDe(dentro);
             if (BorrarCarpeta(dentro))
                 borrados++;
             else

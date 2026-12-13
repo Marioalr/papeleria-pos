@@ -343,7 +343,7 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
         Assert.Equal(2, (await VentaConCopia.RenglonesAsync(v.Pantalla)).Count);
         await Tecla(v, "Enter-cobro");
         Assert.Contains("cobrada", await Texto(v));
-        var venta = Assert.Single(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        var venta = Assert.Single((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
         Assert.Equal(a.Precios[0].PrecioCentavos + b.Precios[0].PrecioCentavos, venta.TotalCentavos);
     }
 
@@ -535,7 +535,7 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
             await VentaConCopia.EsperarAsync(() => otra.Contingencia.TicketsEnEspera().Count == 0, "la espera vacía");
             await Task.Delay(1300);
             Assert.Empty(otra.Contingencia.TicketsEnEspera());
-            Assert.Contains(await otra.Cliente.VentasDelDiaAsync(otra.Caja.Id), x => x.Id == ventaId);
+            Assert.Contains((await otra.Cliente.VentasDeUnDiaAsync(otra.Caja.Id, otra.Cajero.UsuarioId, null, otra.Caja.Id, null)).Ventas, x => x.Id == ventaId);
         }
     }
 
@@ -1120,7 +1120,7 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
 
         await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(v.Pantalla).Result.Count == 2, "lo escrito en el ticket");
         Assert.Null(pagina.EnLaCaptura);
-        Assert.Empty(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        Assert.Empty((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
     }
 
     /// <summary>Con un clic en «Pagó con» lo escrito se queda en el cuadro: Enter ahí no cobra sin ello, y el panel enseña el total nuevo.</summary>
@@ -1135,11 +1135,11 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
         await Tecla(v, "Enter-cobro", b.Codigo);
 
         await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(v.Pantalla).Result.Count == 2, "lo escrito en el ticket");
-        Assert.Empty(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        Assert.Empty((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
 
         // Sin nada escrito, Enter cobra lo que se ve, sin más pasos.
         await Tecla(v, "Enter-cobro");
-        var venta = Assert.Single(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        var venta = Assert.Single((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
         Assert.Equal(a.Precios[0].PrecioCentavos + b.Precios[0].PrecioCentavos, venta.TotalCentavos);
     }
 
@@ -1156,10 +1156,10 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
         await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto"));
 
         await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(v.Pantalla).Result.Count == 2, "lo escrito en el ticket");
-        Assert.Empty(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        Assert.Empty((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
 
         await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto"));
-        var venta = Assert.Single(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        var venta = Assert.Single((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
         Assert.Equal(a.Precios[0].PrecioCentavos + b.Precios[0].PrecioCentavos, venta.TotalCentavos);
     }
 
@@ -1238,7 +1238,7 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
 
         Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Atributos.GetValueOrDefault("class") is string c && c.Contains("vn-resultados"));
         Assert.Contains("cuader", await Texto(v));
-        Assert.Empty(await v.Cliente.VentasDelDiaAsync(v.Caja.Id));
+        Assert.Empty((await v.Cliente.VentasDeUnDiaAsync(v.Caja.Id, v.Cajero.UsuarioId, null, v.Caja.Id, null)).Ventas);
     }
 
     [Fact]

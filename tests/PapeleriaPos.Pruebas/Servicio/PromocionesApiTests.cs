@@ -160,6 +160,125 @@ public sealed class PromocionesApiTests(ServicioDePrueba servicio) : IClassFixtu
         Assert.Equal(2, (await BitacoraAsync(servicio, $"Promoción «{nombre}»")).Count);
     }
 
+    /// <summary>
+    /// D13 del dueño (auditoría 2, A13-02): al devolver una parte de un 3×2 se regresa lo cobrado menos lo que vale lo que el cliente se
+    /// queda; la ventana recibe la promoción para calcular igual, y una promoción cambiada después del cobro deja la línea en proporción.
+    /// </summary>
+    [Fact]
+    public async Task Devolver_una_parte_de_un_tres_por_dos_regresa_lo_que_no_vale_lo_que_se_queda()
+    {
+        var c = await CajaAsync(servicio.Fabrica.CreateClient());
+        var ficha = Ficha();
+        var departamento = await DepartamentoAsync(c, $"Cuadernos {ficha}");
+        var cuaderno = await ProductoAsync(c, $"Cuaderno {ficha}", departamento, 4500);
+        var guardada = await Leer<PromocionFichaDto>(await GuardarAsync(c, Promocion(c, c.Encargado, $"3×2 {ficha}", TipoPromocion.LlevaNPagaM,
+            [new(VarianteId: cuaderno.Variante)], lleva: 3, paga: 2)));
+        await servicio.CatalogoAlDiaAsync();
+        var ticket = await Leer<TicketDto>(await CobrarAsync(c, [new LineaSolicitada(cuaderno.Variante, null, 3000, PromocionId: guardada.Id,
+            AhorroPromocionCentavos: 4500)], HoyEnLaPc));
+        Assert.Equal(9000, ticket.TotalCentavos);
+
+        async Task<VentaParaDevolverDto> VentaAsync() =>
+            (await c.Http.GetFromJsonAsync<VentaParaDevolverDto>($"api/sucursales/{c.Sucursal}/ventas/folio/{ticket.Folio}"))!;
+        async Task<ComprobanteDevolucionDto> DevolverUnaAsync(VentaParaDevolverDto venta) =>
+            await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{venta.Id}/devoluciones", new SolicitudDevolucion(c.Cajero.UsuarioId,
+                c.Datos.Id, "No le sirvió", [new LineaDevolucionSolicitada(venta.Lineas.Single().LineaId, 1000)], null, Ids.Nuevo())));
+
+        // La ventana recibe la promoción de la línea, para calcular igual.
+        var venta = await VentaAsync();
+        var promocion = Assert.IsType<PromocionPorGrupos>(venta.Lineas.Single().Promocion);
+        Assert.Equal((TipoPromocion.LlevaNPagaM, 3, 2, (long?)0), (promocion.Tipo, promocion.Lleva, promocion.Paga, venta.Lineas.Single().YaDevueltoCentavos));
+        Assert.Equal(0, promocion.Parte(9000, Cantidad.Piezas(3), Cantidad.Cero, Cantidad.Piezas(1), 0));
+
+        // La primera es la que iba gratis: con dos ya no alcanza el 3×2 y valen lo que se cobró.
+        var primera = await DevolverUnaAsync(venta);
+        Assert.Equal((0L, 0L), (primera.TotalCentavos, primera.ReembolsoEfectivoCentavos));
+        venta = await VentaAsync();
+        Assert.Equal((long?)0, venta.Lineas.Single().YaDevueltoCentavos);
+        var segunda = await DevolverUnaAsync(venta);
+        Assert.Equal((4500L, 4500L), (segunda.TotalCentavos, segunda.ReembolsoEfectivoCentavos));
+        Assert.Equal((long?)4500, (await VentaAsync()).Lineas.Single().YaDevueltoCentavos);
+
+        // Cambiada después del cobro, la promoción ya no dice cuánto valía lo que se queda: la última va en proporción, y la bitácora lo dice.
+        await Leer<PromocionFichaDto>(await GuardarAsync(c, Promocion(c, c.Encargado, $"3×2 {ficha}", TipoPromocion.LlevaNPagaM,
+            [new(VarianteId: cuaderno.Variante)], lleva: 4, paga: 3, id: guardada.Id)));
+        venta = await VentaAsync();
+        Assert.Null(venta.Lineas.Single().Promocion);
+        var ultima = await DevolverUnaAsync(venta);
+        Assert.Equal(4500, ultima.TotalCentavos);
+        Assert.Contains(await BitacoraAsync(servicio, $"Devolución del ticket {ticket.Folio}"),
+            b => b.Detalle.Contains($"en proporción: «3×2 {ficha}» cambió después del cobro", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// D13 del dueño (auditoría 2, A13-02): el permiso del cajero (umbral $200) se revisa con el monto recalculado ($0.00 al devolver
+    /// una de un 3×2 de $250, aunque después pida autorización al pasar de $200); una promoción terminada después del cobro sigue
+    /// recalculando; el segundo a mitad y el mayoreo conviven en el mismo ticket; y la misma devolución repetida no se registra dos veces.
+    /// </summary>
+    [Fact]
+    public async Task El_permiso_del_cajero_la_promocion_terminada_el_mayoreo_y_la_repeticion_cuadran_con_d13()
+    {
+        var c = await CajaAsync(servicio.Fabrica.CreateClient());
+        var ficha = Ficha();
+        var departamento = await DepartamentoAsync(c, $"Escolar {ficha}");
+        var caro = await ProductoAsync(c, $"Juego {ficha}", departamento, 25000);
+        var segundoProducto = await ProductoAsync(c, $"Marcador {ficha}", departamento, 2000);
+        var mayoreo = await ProductoAsync(c, $"Pliego {ficha}", departamento, 2000, desde12: 1500);
+
+        var promoTresPorDos = await Leer<PromocionFichaDto>(await GuardarAsync(c, Promocion(c, c.Encargado, $"3×2 {ficha}", TipoPromocion.LlevaNPagaM,
+            [new(VarianteId: caro.Variante)], lleva: 3, paga: 2)));
+        var promoSegundo = await Leer<PromocionFichaDto>(await GuardarAsync(c, Promocion(c, c.Encargado, $"2do mitad {ficha}", TipoPromocion.SegundoAMitad,
+            [new(VarianteId: segundoProducto.Variante)])));
+        await servicio.CatalogoAlDiaAsync();
+
+        // Ticket 1: 3×2 de $250 ($500) con promoción luego terminada.
+        var ticket1 = await Leer<TicketDto>(await CobrarAsync(c, [new LineaSolicitada(caro.Variante, null, 3000, PromocionId: promoTresPorDos.Id,
+            AhorroPromocionCentavos: 25000)], HoyEnLaPc));
+        await Leer<PromocionFichaDto>(await c.Http.PostAsJsonAsync($"api/promociones/{promoTresPorDos.Id}/terminar",
+            new SolicitudTerminarPromocion(c.Encargado.UsuarioId, c.Sucursal, c.Datos.Id)));
+        await servicio.CatalogoAlDiaAsync();
+
+        var venta1 = (await c.Http.GetFromJsonAsync<VentaParaDevolverDto>($"api/sucursales/{c.Sucursal}/ventas/folio/{ticket1.Folio}"))!;
+        Assert.NotNull(venta1.Lineas.Single().Promocion);
+
+        // El cajero devuelve la primera sin autorización ($0.00 <= $200.00), y repetir el mismo Id regresa el mismo comprobante.
+        var idRepetido = Ids.Nuevo();
+        var solicitudUno = new SolicitudDevolucion(c.Cajero.UsuarioId, c.Datos.Id, "No le sirvió",
+            [new LineaDevolucionSolicitada(venta1.Lineas.Single().LineaId, 1000)], null, idRepetido);
+        var primera = await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{venta1.Id}/devoluciones", solicitudUno));
+        var repetida = await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{venta1.Id}/devoluciones", solicitudUno));
+        Assert.Equal((0L, 0L), (primera.TotalCentavos, repetida.TotalCentavos));
+
+        // La segunda vale $250.00 (> $200.00): pide autorización del encargado por ese monto y, al dársela, la registra.
+        var solicitudDos = new SolicitudDevolucion(c.Cajero.UsuarioId, c.Datos.Id, "No le sirvió",
+            [new LineaDevolucionSolicitada(venta1.Lineas.Single().LineaId, 1000)], null, Ids.Nuevo());
+        var sinPermiso = await RechazoAsync(await c.Http.PostAsJsonAsync($"api/ventas/{venta1.Id}/devoluciones", solicitudDos));
+        Assert.Equal("requiere-autorizacion", sinPermiso.Codigo);
+        var autorizacion = await Leer<AutorizacionDto>(await c.Http.PostAsJsonAsync("api/autorizaciones",
+            new SolicitudAutorizacion(AccionControlada.Devolucion, c.Sucursal, c.Datos.Id, c.Cajero.UsuarioId, "encargado", "2222", 25000, "Devolver segunda")));
+        var segunda = await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{venta1.Id}/devoluciones",
+            solicitudDos with { AutorizacionId = autorizacion.Id }));
+        Assert.Equal(25000, segunda.TotalCentavos);
+
+        // Ticket 2: segundo a mitad ($40 -> $30) + mayoreo (12 a $15 = $180) en la misma venta.
+        var ticket2 = await Leer<TicketDto>(await CobrarAsync(c, [
+            new LineaSolicitada(segundoProducto.Variante, null, 2000, PromocionId: promoSegundo.Id, AhorroPromocionCentavos: 1000),
+            new LineaSolicitada(mayoreo.Variante, null, 12000),
+        ], HoyEnLaPc));
+        var venta2 = (await c.Http.GetFromJsonAsync<VentaParaDevolverDto>($"api/sucursales/{c.Sucursal}/ventas/folio/{ticket2.Folio}"))!;
+        var lineaPromo = venta2.Lineas.Single(l => l.Descripcion.Contains($"Marcador {ficha}", StringComparison.Ordinal));
+        var lineaMayoreo = venta2.Lineas.Single(l => l.Descripcion.Contains($"Pliego {ficha}", StringComparison.Ordinal));
+        Assert.NotNull(lineaPromo.Promocion);
+        Assert.Null(lineaMayoreo.Promocion);
+        var parcial = await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{venta2.Id}/devoluciones",
+            new SolicitudDevolucion(c.Cajero.UsuarioId, c.Datos.Id, "Cambio", [
+                new LineaDevolucionSolicitada(lineaPromo.LineaId, 1000),
+                new LineaDevolucionSolicitada(lineaMayoreo.LineaId, 1000),
+            ], null, Ids.Nuevo())));
+        // Segundo a mitad (2 -> 1): $10.00; mayoreo (12 -> 11): $15.00.
+        Assert.Equal(2500, parcial.TotalCentavos);
+    }
+
     [Fact]
     public async Task Quien_no_tiene_productos_precios_y_etiquetas_no_las_ve_ni_las_cambia()
     {

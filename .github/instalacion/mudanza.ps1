@@ -32,6 +32,8 @@ $ServicioDeEstaPc = 'http://localhost:5080'
 $ExeDelSuelto = Join-Path $env:GITHUB_WORKSPACE 'paquete\servicio\PapeleriaPos.Servicio.exe'
 $CarpetaDelSuelto = Join-Path $env:RUNNER_TEMP 'servicio-suelto'
 $PuertoDelSuelto = 5090
+# El de la red cifrada (Red:PuertoCifrado): el de siempre, el que guarda caja.json sin decir otro.
+$PuertoCifrado = 5082
 $ReglaDelSuelto = 'Papeleria POS - servicio suelto de la prueba'
 # eleventa de mentiras: una base que no existe y, para traer, un gbak que solo tiene que estar ahi (vacio y sin version: asi el asistente
 # no pregunta si es el de Firebird 2.0).
@@ -183,10 +185,15 @@ function Parametros-De-Traer([switch]$SinEleventa) {
 
 # Lo comun de un pedido a un servicio: directo, sin el proxy que tuviera la PC (como los scripts de instalacion/), tambien cuando se le
 # habla por la IP de red de esta misma PC; con la llave de una caja en su encabezado si se da.
-function Pedido([string]$url, [int]$segundos, [string]$llave = '') {
-    $parametros = @{ Uri = $url; UseBasicParsing = $true; TimeoutSec = $segundos }
+function Pedido([string]$url, [int]$segundos, [string]$llave = '', [string]$sesion = '') {
+    $parametros = @{ Uri = $url; UseBasicParsing = $true; TimeoutSec = $segundos; Headers = @{} }
     if ($PSVersionTable.PSVersion.Major -ge 6) { $parametros.NoProxy = $true }
-    if ($llave) { $parametros.Headers = @{ 'X-Caja-Llave' = $llave } }
+    # Por la red cifrada (auditoria 2, 2G): aqui solo se revisa que conteste; fijar la llave del servicio lo hacen la caja y el instalador,
+    # y lo prueban sus pruebas de C#.
+    if ($url.StartsWith('https://') -and $PSVersionTable.PSVersion.Major -ge 6) { $parametros.SkipCertificateCheck = $true }
+    if ($llave) { $parametros.Headers['X-Caja-Llave'] = $llave }
+    # La sesión de quien entró (auditoría 2, 2G): va en lo que se hace a su nombre, con la misma llave con que entró.
+    if ($sesion) { $parametros.Headers['X-Sesion'] = $sesion }
     $parametros
 }
 
@@ -198,15 +205,21 @@ function Estado-De([string]$servicio) {
 # Una llamada a la API, en JSON; con la llave de una caja si se da. Como Api (ayudas.ps1), pero a cualquier direccion y con cuerpos de mas
 # niveles (una venta lleva sus renglones y sus cobros). Si el servicio la rechaza, dice con que estado y que contesto, y nunca lo que se
 # le mando (el alta lleva el PIN) ni lo que contesta cuando sale bien (el alta contesta la llave).
-function Api-En([string]$servicio, [string]$ruta, $cuerpo = $null, [string]$llave = '') {
-    $parametros = Pedido "$servicio/api/$ruta" 60 $llave
+# Con -ConSesion, a lo que contesta se le agrega «xSesion», la que el servicio manda en la cabecera X-Sesion al entrar (POST sesion, o la
+# tienda nueva, que deja dentro al dueño).
+function Api-En([string]$servicio, [string]$ruta, $cuerpo = $null, [string]$llave = '', [string]$sesion = '', [switch]$ConSesion) {
+    $parametros = Pedido "$servicio/api/$ruta" 60 $llave $sesion
     if ($null -ne $cuerpo) {
         $parametros.Method = 'Post'
         $parametros.ContentType = 'application/json; charset=utf-8'
         $parametros.Body = [Text.Encoding]::UTF8.GetBytes(($cuerpo | ConvertTo-Json -Compress -Depth 8))
     }
     try {
-        Invoke-RestMethod @parametros
+        if (-not $ConSesion) { return Invoke-RestMethod @parametros }
+        $respuesta = Invoke-WebRequest @parametros
+        $contesto = $respuesta.Content | ConvertFrom-Json
+        $contesto | Add-Member -NotePropertyName xSesion -NotePropertyValue ([string](@($respuesta.Headers['X-Sesion'])[0])) -Force
+        $contesto
     } catch {
         $estado = 'sin respuesta'
         if ($_.Exception.Response) { $estado = [int]$_.Exception.Response.StatusCode }
@@ -287,6 +300,8 @@ function Guardar-Alta-Como-La-Caja([string]$cajaId, [string]$llave, [string]$lla
         Red = $null
         Lector = $null
         ColasImpresion = $null
+        # La llave del alta ya es de la forma nueva (auditoria 2, 2G): la caja lo guarda asi, y el instalador pregunta por la red cifrada.
+        LlaveNueva = $true
     }
     [IO.File]::WriteAllText($CajaJson, ($nueva | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding $false))
 }
@@ -533,10 +548,12 @@ function Arrancar-Servicio-Suelto([string]$baseDelPaquete) {
     [IO.File]::WriteAllText($suConfiguracion, "{`r`n}`r`n", (New-Object System.Text.UTF8Encoding $false))
     # En la tienda el instalador abre el 5080 de la principal para la red local. Al suelto, que no se instala, se le abre aqui su puerto
     # igual (solo para la red local), por si el firewall de este Windows no dejara pasar lo que la misma PC le manda a su IP de red.
-    netsh advfirewall firewall add rule name="$ReglaDelSuelto" dir=in action=allow protocol=TCP localport=$PuertoDelSuelto remoteip=localsubnet profile=any | Out-Null
+    netsh advfirewall firewall add rule name="$ReglaDelSuelto" dir=in action=allow protocol=TCP localport="$PuertoDelSuelto,$PuertoCifrado" remoteip=localsubnet profile=any | Out-Null
     $global:LASTEXITCODE = 0
     $argumentos = @(
         "--Urls=http://*:$PuertoDelSuelto",
+        # La red cifrada, en su puerto de siempre: el servicio de esta PC ya esta detenido (auditoria 2, 2G).
+        "--Red:PuertoCifrado=$PuertoCifrado",
         (Argumento "--ConnectionStrings:Pos=Data Source=$suBase"),
         (Argumento "--ConfiguracionDeLaPc=$suConfiguracion"),
         '--Descubrimiento:Activo=false'

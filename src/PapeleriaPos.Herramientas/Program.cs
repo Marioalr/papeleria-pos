@@ -367,7 +367,7 @@ static async Task<int> ImportarEleventaAsync(string[] args)
     // El PIN del dueño, antes de escribir nada: si no se pudo, no queda una base a medias.
     var nombreDuenio = UsuariosDeEleventa.NombreEnElPos(delDuenio!);
     Console.WriteLine($"El dueño será {nombreDuenio} (número {delDuenio!.Id} en eleventa), con todos los permisos. Escribe su PIN de "
-        + $"{PapeleriaPos.Nucleo.Usuarios.FichasEntrada.CifrasPin} cifras: con él entra a la caja y da de alta las PC.");
+        + $"{PapeleriaPos.Nucleo.Usuarios.PinDeQuienAdministra.Cifras} cifras: con él entra a la caja y da de alta las PC.");
     if (PinDelDuenio(nombreDuenio) is not { } pin)
         return 1;
     if (!PrepararSalida(salida, reemplazar))
@@ -437,7 +437,7 @@ static async Task<bool> TieneDuenioAsync(string ruta)
 }
 
 /// <summary>El PIN del dueño, dos veces y sin que se vea (o de la variable POS_PIN, solo para pruebas o para automatizar).</summary>
-static string? PinDelDuenio(string nombre) => PinUsuario.PedirPin(nombre, PinUsuario.Leer, Console.Error, PinUsuario.Intentos);
+static string? PinDelDuenio(string nombre) => PinUsuario.PedirPin(nombre, PinUsuario.Leer, Console.Error, PinUsuario.Intentos, administra: true);
 
 /// <summary>
 /// pin-usuario: le pone (o le cambia) el PIN a un usuario, al instalar o si se le olvidó (el piloto alfa, 2026-10-25), desde la PC

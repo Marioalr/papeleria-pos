@@ -218,15 +218,22 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return (porCobrar.Count, firma);
     }
 
+    /// <summary>
+    /// La marca «no vendida». Se guarda solo si sigue por cobrar (auditoría 2, A8-01): otra caja pudo cobrarla entre leerla y guardar, y la
+    /// marca se escribía sobre la impresión ya cobrada. Con ella se guarda lo que quien llama agregó al contexto (su renglón en la bitácora).
+    /// </summary>
     public async Task<TrabajoImpresion> NoVendidaAsync(Guid trabajoId, SolicitudNoVendida s, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
         trabajo.MarcarNoVendida(s.Motivo, s.Nota, s.UsuarioId, Ahora);
-        await db.SaveChangesAsync(ct);
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
     }
 
-    /// <summary>Con un atasco o una cancelación: se cobra solo lo que contó la impresora.</summary>
+    /// <summary>
+    /// Con un atasco o una cancelación: se cobra solo lo que contó la impresora. Se guarda solo si sigue por cobrar (A8-01), como la marca
+    /// «no vendida».
+    /// </summary>
     public async Task<TrabajoImpresion> SoloLoQueSalioAsync(Guid trabajoId, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
@@ -236,7 +243,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         // La nota del mínimo por página, con las páginas que salieron (segunda revisión del #283).
         if (precio is not null)
             trabajo.Nota = ConNotaDelMinimo(trabajo.Nota, minimoPorPagina, costos);
-        await db.SaveChangesAsync(ct);
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
     }
 
@@ -391,7 +398,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// <summary>
     /// Guarda lo cambiado en <paramref name="trabajos"/> solo si todas siguen por cobrar (revisión del PR #257: otra caja pudo cobrarlas entre
     /// leerlas y guardar, y el cambio se escribía igual). Primero las aparta con una escritura condicionada: en SQLite nadie más escribe hasta
-    /// terminar, así que el cobro de otra caja espera o ya pasó. Si alguna ya no está por cobrar, no se guarda nada y lo dice.
+    /// terminar, así que el cobro de otra caja espera o ya pasó. Si alguna ya no está por cobrar (o ya no existe), no se guarda nada y lo dice
+    /// con <see cref="ImpresionesYaNoPorCobrar"/>. Todo lo que cambia una impresión por cobrar guarda por aquí (auditoría 2, A8-01): F2 (el papel,
+    /// el precio, «no vendida», «solo lo que salió», lo cotizado, los servicios, partir una tarjeta) y la vigilancia de las tarjetas.
     /// </summary>
     public static async Task GuardarSiSiguenPorCobrarAsync(DbContext db, IEnumerable<TrabajoImpresion> trabajos, CancellationToken ct = default)
     {
@@ -403,10 +412,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.Cobro, t => t.Cobro), ct);
             if (siguen != ids.Count)
             {
-                var cual = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro != EstadoCobroImpresion.PorCobrar)
-                    .Select(t => t.Documento).FirstOrDefaultAsync(ct);
-                throw new InvalidOperationException($"«{cual ?? "Una de ellas"}» ya no está por cobrar (se cobró en otra caja o se marcó no vendida): "
-                    + "no se cambió nada.");
+                var porCobrar = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)
+                    .Select(t => t.Id).ToListAsync(ct);
+                var yaNo = ids.Except(porCobrar).ToList();
+                var cual = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => yaNo.Contains(t.Id)).Select(t => t.Documento).FirstOrDefaultAsync(ct);
+                throw new ImpresionesYaNoPorCobrar($"«{(string.IsNullOrEmpty(cual) ? "Una de ellas" : cual)}» ya no está por cobrar (se cobró en otra caja o se "
+                    + "marcó no vendida): no se cambió nada.", yaNo);
             }
             await db.SaveChangesAsync(ct);
             if (propia is not null)

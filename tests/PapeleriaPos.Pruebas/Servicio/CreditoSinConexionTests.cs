@@ -48,7 +48,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
     {
         var cajas = (await Local.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!;
         var caja = cajas.FirstOrDefault(c => c.Serie == serie)
-            ?? (await (await Local.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", cajas[0].SucursalId, null, $"Caja {serie}", serie, $"PC-{serie}")))
+            ?? (await (await Local.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", cajas[0].SucursalId, null, $"Caja {serie}", serie, $"PC-{serie}")))
                 .Content.ReadFromJsonAsync<AltaCajaDto>())!.Caja;
         var ruta = Path.Combine(Path.GetTempPath(), $"credito-sin-conexion-{Guid.NewGuid():N}.db");
         _bases.Add(ruta);
@@ -124,7 +124,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         await p.Cliente.CobrarAsync(p.Venta(cliente.Id, 13745, new CobroSolicitado(FormaPago.Credito, 13745)));
         await p.Contingencia.LatidoAsync();
         Assert.Empty(p.Almacen.CuentaPropia(cliente.Id));
-        var inicio = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
+        var inicio = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen?usuarioId={p.Dueno.UsuarioId}"))!;
         await SinConexionAsync(p);
 
         // Liquidar en efectivo, exacto (2026-12-05): se cobra lo que debe, con sus centavos.
@@ -161,7 +161,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         Assert.Equal((abono.MontoCentavos, abono.SaldoAnteriorCentavos, abono.SaldoCentavos, true),
             (comprobante!.MontoCentavos, comprobante.SaldoAnteriorCentavos, comprobante.SaldoCentavos, comprobante.Estimado));
         // El corte de la caja sin conexión dice lo mismo que el del servicio.
-        var resumen = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
+        var resumen = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen?usuarioId={p.Dueno.UsuarioId}"))!;
         Assert.Equal((resumen.EsperadoCentavos, resumen.CreditoCentavos, resumen.Abonos, resumen.AbonosEfectivoCentavos, resumen.RedondeoCentavos),
             (corteLocal.EsperadoCentavos, corteLocal.CreditoCentavos, corteLocal.Abonos, corteLocal.AbonosEfectivoCentavos, corteLocal.RedondeoCentavos));
         Assert.Equal((110000L, 1, 13745L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,

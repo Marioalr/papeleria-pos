@@ -27,8 +27,9 @@ namespace PapeleriaPos.Datos;
 /// En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>), los precios de lo de eleventa se cambian allá y llegan
 /// con su lectura (aquí solo se confirman como están), y lo que sobró no se cuenta aquí: el inventario se lleva en eleventa.
 /// El resumen sí: lo que bajó la existencia con la lectura de eleventa cuenta como vendido en la caja principal. Lo de los precios
-/// es el candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta cuando el POS manda
-/// en el catálogo; lo de contar sigue con la lectura.
+/// es el candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): una herramienta de golpe, así que sigue
+/// cerrada en el piloto aunque el «Interruptor con eleventa» esté prendido (respuesta 7 de la revisora del PR 3 del puente); lo de contar
+/// sigue con la lectura.
 /// </summary>
 /// <param name="reloj">La hora de la tienda para saber qué temporada sigue (la del servicio; las pruebas la fijan). Sin él, la de la base.</param>
 public sealed class RegistroTemporadas(PosDbContext db, bool lecturaDeEleventa = false, TimeProvider? reloj = null, bool? catalogoDeEleventa = null)

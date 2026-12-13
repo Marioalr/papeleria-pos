@@ -24,8 +24,18 @@ public sealed class BaseEnMemoria : IAsyncDisposable
 
     /// <summary>Un contexto nuevo sobre la misma base, como lo haría cada operación del servicio.</summary>
     /// <param name="interceptores">Para ver lo que manda a la base (qué lee y si ya tiene la transacción abierta).</param>
+    /// <summary>
+    /// El «Interruptor con eleventa» que llevan los contextos de <see cref="Contexto"/> (terminar el puente, sección 6). Vacío, como en las
+    /// herramientas: apagado y sin dar de alta nada, así no se encola nada del catálogo.
+    /// </summary>
+    public IInterruptorConEleventa? Interruptor { get; set; }
+
     public PosDbContext Contexto(params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptores) =>
-        new(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(_conexion).AddInterceptors(interceptores).Options) { Reloj = Reloj };
+        new(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(_conexion).AddInterceptors(interceptores).Options) { Reloj = Reloj, Interruptor = Interruptor };
+
+    /// <summary>Uno con el «Interruptor con eleventa» que dice la prueba (sin él, apagado y sin dar de alta nada: no encola nada del catálogo).</summary>
+    public PosDbContext ContextoCon(IInterruptorConEleventa interruptor) =>
+        new(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(_conexion).Options) { Reloj = Reloj, Interruptor = interruptor };
 
     public async ValueTask DisposeAsync() => await _conexion.DisposeAsync();
 }

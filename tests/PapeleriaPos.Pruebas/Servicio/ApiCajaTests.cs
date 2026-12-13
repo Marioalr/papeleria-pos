@@ -27,7 +27,11 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// Ese servicio seguía corriendo hasta el final de la corrida, y su vigilancia de la impresora volvía a abrir la base ya
 /// borrada (se quedaba vacía en la carpeta temporal).
 /// </summary>
-internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebApplicationFactory<Program>
+/// <param name="sinLaMarca">
+/// Sin <see cref="PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas"/>: como el servicio de verdad, una llamada sin dirección (las de dentro del proceso) no se salta
+/// nada. Solo para las pruebas de eso.
+/// </param>
+internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar, bool sinLaMarca = false) : WebApplicationFactory<Program>
 {
     /// <summary>
     /// Las pruebas no leen la configuración de la PC donde corren (servicio.json, en ProgramData): en una caja de verdad traería el
@@ -39,6 +43,16 @@ internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebA
         // Ni su registro en archivos (registros\servicio-….log): iría junto a la base, en la carpeta temporal que comparten todas.
         // La prueba que lo revisa lo prende con su propia carpeta (RegistroDelServicioTests).
         builder.UseSetting("Registro:Activo", "false");
+        // Ni la transición a la red cifrada al arrancar (auditoría 2, 2G): una base de prueba sin llaves de antes la cerraría, y luego no
+        // servirían las que preparan las pruebas. Las de la transición la llaman directo.
+        builder.UseSetting("Red:Transicion:Activa", "false");
+        // Ni el calentamiento del saludo TLS (2G): el servidor en memoria trae la dirección TLS configurada aunque nadie escuche ahí, y
+        // cada servicio de prueba se conectaba a un puerto cerrado. En Linux eso falla al instante; en Windows tarda segundos y el
+        // servicio espera a que termine al detenerse (en el CI, casi el doble de tiempo). Con Kestrel de verdad sí escucha, y se prende.
+        builder.UseSetting("Red:CalentarElSaludo", "false");
+        // Las llamadas de las pruebas, dentro del proceso, no traen dirección: con la marca, como desde esta PC (auditoría 2, 2G).
+        if (!sinLaMarca)
+            builder.ConfigureTestServices(s => s.AddSingleton<PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas>());
         configurar(builder);
     }
 
@@ -74,6 +88,16 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// <summary>La base como la deja el servicio la primera vez en una PC nueva: sin sucursal, sin usuarios y sin cajas (2026-10-31).</summary>
     private bool _sinTienda;
 
+    private bool _sinLaMarca;
+
+    /// <summary>Uno propio sin <see cref="PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas"/>: como el servicio de verdad, sin dirección no se salta nada.</summary>
+    public static async Task<ServicioDePrueba> CrearSinLaMarcaAsync()
+    {
+        var servicio = new ServicioDePrueba([]) { _sinLaMarca = true };
+        await servicio.InitializeAsync();
+        return servicio;
+    }
+
     /// <summary>Uno propio con una base nueva, sin tienda: la instalación desde cero (la tienda se crea con «Tienda nueva»).</summary>
     public static async Task<ServicioDePrueba> CrearSinTiendaAsync(params (string Clave, string Valor)[] ajustes)
     {
@@ -94,6 +118,35 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         return servicio;
     }
 
+    /// <summary>
+    /// Uno propio con Kestrel de verdad (no el servidor de pruebas en memoria): escucha en esta PC, en puertos libres, el HTTP y el TLS
+    /// (auditoría 2, A6-12). Lo que trae <see cref="Direcciones"/> es a donde se conecta la prueba.
+    /// </summary>
+    public static async Task<ServicioDePrueba> CrearConKestrelAsync(params (string Clave, string Valor)[] ajustes)
+    {
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), ("Red:CalentarElSaludo", "true"), .. ajustes]);
+        await servicio.InitializeAsync();
+        servicio.Fabrica.UseKestrel();
+        servicio.Fabrica.StartServer();
+        return servicio;
+    }
+
+    /// <summary>Como <see cref="CrearConKestrelAsync"/>, con su base en una carpeta suya (<c>pos.db</c>) para poner algo junto a ella antes.</summary>
+    public static async Task<ServicioDePrueba> CrearConKestrelEnCarpetaAsync(string carpeta, params (string Clave, string Valor)[] ajustes)
+    {
+        Directory.CreateDirectory(carpeta);
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), ("Red:CalentarElSaludo", "true"), .. ajustes], null,
+            Path.Combine(carpeta, "pos.db"));
+        await servicio.InitializeAsync();
+        servicio.Fabrica.UseKestrel();
+        servicio.Fabrica.StartServer();
+        return servicio;
+    }
+
+    /// <summary>Las direcciones en que escucha (con Kestrel de verdad), en su orden: primero el HTTP.</summary>
+    public IReadOnlyList<Uri> Direcciones => Fabrica.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+        .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Select(a => new Uri(a)).ToList();
+
     /// <summary>Uno propio para una prueba, con su configuración (por ejemplo, la de eleventa).</summary>
     public static async Task<ServicioDePrueba> CrearAsync(params (string Clave, string Valor)[] ajustes)
     {
@@ -112,6 +165,16 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
 
     /// <summary>La base del servicio, para preparar o revisar lo que la API no muestra.</summary>
     public PosDbContext Base() => new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"));
+
+    /// <summary>
+    /// La base con el «Interruptor con eleventa» del servicio (terminar el puente, sección 6): lo que se guarde con ella entra a la bandeja
+    /// hacia eleventa como lo que se guarda desde la caja. <see cref="Base"/> no lo lleva, como las herramientas: no encola nada.
+    /// </summary>
+    public PosDbContext BaseConInterruptor() =>
+        new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"))
+        {
+            Interruptor = Fabrica.Services.GetRequiredService<PapeleriaPos.Datos.IInterruptorConEleventa>(),
+        };
 
     /// <summary>El archivo de la base (junto a él quedan sus marcas, como la de un apagón).</summary>
     public string Ruta => _ruta;
@@ -159,7 +222,7 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
                 b.UseSetting(clave, valor);
             if (_servicios is { } servicios)
                 b.ConfigureTestServices(servicios);
-        });
+        }, _sinLaMarca);
     }
 
     ValueTask IAsyncDisposable.DisposeAsync() => new(DisposeAsync());
@@ -194,6 +257,8 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         // que se fija en su primer saludo.
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".llave"));
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".controlprint"));
+        // Y lo de la transición a la red cifrada (auditoría 2, 2G): las llaves reemplazadas y si ya se cerró.
+        ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".transicion"));
     }
 
     /// <summary>
@@ -318,10 +383,12 @@ public class ApiCajaTests(ServicioDePrueba servicio) : IClassFixture<ServicioDeP
         Assert.Equal(100000 - esperado, ticket.CambioCentavos);
         Assert.Contains(ticket.Lineas, l => l.Descripcion == "Recuerdo");
 
-        var delDia = await http.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{caja.Id}/ventas-del-dia");
-        Assert.Contains(delDia!, v => v.Folio == ticket.Folio);
-        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia!.First(v => v.Folio == ticket.Folio).Id}/ticket"));
+        var delDia = (await http.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{caja.Id}/ventas?usuarioId={sesion.UsuarioId}&caja={caja.Id}"))!.Ventas;
+        Assert.Contains(delDia, v => v.Folio == ticket.Folio);
+        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia.First(v => v.Folio == ticket.Folio).Id}/ticket"));
         Assert.Equal(ticket.TotalCentavos, reimpreso.TotalCentavos);
+        // La ruta vieja sin permisos ya no existe (auditoría 2, A9-09).
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"api/cajas/{caja.Id}/ventas-del-dia")).StatusCode);
     }
 
     [Fact]

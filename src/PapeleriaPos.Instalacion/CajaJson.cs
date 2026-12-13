@@ -14,7 +14,8 @@ namespace PapeleriaPos.Instalacion;
 /// </para>
 /// <para>
 /// La única vez que toca el alta es al terminar una mudanza de la base a otra PC (<c>escribir --mudada-a</c>,
-/// <see cref="ConversionDeLaCaja"/>): la caja de la PC de donde salió la base pasa a hablarle a la PC nueva.
+/// <see cref="ConversionDeLaCaja"/>): la caja de la PC de donde salió la base pasa a hablarle a la PC nueva. Si su alta ya es de una
+/// cuenta de Windows (<see cref="EnUnaCuenta"/>), aquí solo queda lo común, y lo mismo va en <see cref="CambioParaLaCuenta"/>.
 /// </para>
 /// </summary>
 public static class CajaJson
@@ -23,6 +24,19 @@ public static class CajaJson
     public const string ServicioLocal = "http://localhost:5080";
 
     public static string Ruta(string datos) => Path.Combine(datos, "Caja", "caja.json");
+
+    /// <summary>
+    /// La marca que deja la caja en este caja.json cuando su alta ya pasó al perfil de una cuenta de Windows (auditoría 2, A6-13;
+    /// CajaDeLaCuenta, en src/PapeleriaPos.Interfaz): aquí ya no está su llave, y lo que cambie al terminar una mudanza va además en
+    /// <see cref="CambioParaLaCuenta"/>.
+    /// </summary>
+    public const string EnUnaCuenta = "EnUnaCuenta";
+
+    /// <summary>Si la caja de esta PC ya es de una cuenta de Windows (<see cref="EnUnaCuenta"/>). Mal escrito: FormatException.</summary>
+    public static bool EstaEnUnaCuenta(string datos) =>
+        File.Exists(Ruta(datos))
+        && Json.Valor(Json.Objeto(File.ReadAllBytes(Ruta(datos)), "caja.json", comentarios: false), EnUnaCuenta) is JsonValue marca
+        && marca.GetValueKind() == System.Text.Json.JsonValueKind.True;
 
     /// <summary>Donde la guardaban las versiones de antes (ConfiguracionCaja.GuardadaAntes).</summary>
     public static string RutaDeAntes(string datos) => Path.Combine(datos, "caja.json");
@@ -82,7 +96,9 @@ public static class CajaJson
     /// la llave de un servicio); y <c>LlaveDelServicio</c>, la que presentó la PC nueva al probar quién es, o vacía para que la caja la
     /// aprenda al abrirla: la que tenía es la del servicio de esta PC, que no se muda (pos.llave), y con ella guardada la caja
     /// rechazaría a la PC nueva. <c>CajaId</c> y <c>LlaveProtegida</c> (su alta) se quedan, salvo que la PC nueva ya no reconozca esa
-    /// llave: entonces se vacían para que la caja pida su alta, en lugar de quedarse sin poder conectarse ni pedirla.
+    /// llave: entonces se vacían para que la caja pida su alta, en lugar de quedarse sin poder conectarse ni pedirla (con la llave nueva a
+    /// medio estrenar, si la había: auditoría 2, 2G). Lo de la red cifrada (<c>LlaveNueva</c>, <c>PuertoCifrado</c>) se queda: la base
+    /// mudada conoce la misma llave de la caja.
     /// </summary>
     private static void Convertir(JsonObject objetivo, ConversionDeLaCaja conversion)
     {
@@ -92,7 +108,7 @@ public static class CajaJson
         if (conversion.LlaveDelServicio is not null || Json.Valor(objetivo, "LlaveDelServicio") is not null)
             Json.Poner(objetivo, "LlaveDelServicio", conversion.LlaveDelServicio);
         if (conversion.AltaOtraVez)
-            foreach (var delAlta in new[] { "CajaId", "LlaveProtegida" })
+            foreach (var delAlta in new[] { "CajaId", "LlaveProtegida", "LlavePorEstrenarProtegida" })
                 if (Json.Valor(objetivo, delAlta) is not null)
                     Json.Poner(objetivo, delAlta, null);
     }

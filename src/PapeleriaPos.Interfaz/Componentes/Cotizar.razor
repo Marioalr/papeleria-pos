@@ -647,6 +647,9 @@ else
         var pedido = ++_pedido;
         try
         {
+            // De fondo (revisión del #365, Q1): sale sola mientras se mide. Si la sesión ya no vale, no levanta «Pon tu PIN para seguir» a
+            // media medición; lo pide la cotización completa, o lo siguiente que haga la persona.
+            using var deFondo = SesionDelCircuito.DeFondo();
             var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, a.Medidas.Select(Dto).ToList(),
                 new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, HojasDelPoster: Poster), Impresora, CajaId: Caja.Id, Parcial: true));
             if (pedido == _pedido && _midiendo == cts && _paginas is null)

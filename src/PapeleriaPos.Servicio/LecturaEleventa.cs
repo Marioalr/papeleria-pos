@@ -24,8 +24,8 @@ public sealed class OpcionesEleventa
     public bool Activo { get; set; }
 
     /// <summary>
-    /// Que esta PC deje bajar el catálogo a eleventa cuando la sucursal dice que el POS manda en él (central-catalogo-unico.md, A3): apagada
-    /// de fábrica. La bandeja no pone nada del catálogo sin ella, y la pantalla no deja prender el interruptor. Aparte del interruptor.
+    /// Que esta PC deje bajar el catálogo a eleventa (central-catalogo-unico.md, A3; terminar el puente, sección 6): apagada de fábrica. Sin
+    /// ella la bandeja no pone nada del catálogo (ni las altas) y el «Interruptor con eleventa» no se prende, así que tampoco se recibe aquí.
     /// </summary>
     public bool CatalogoDesdeElPos { get; set; }
 
@@ -90,12 +90,11 @@ public sealed class OpcionesEleventa
     public bool Piloto => Activo || Escribir;
 
     /// <summary>
-    /// El candado del catálogo en esa sucursal (docs/propuestas/central-catalogo-unico.md, decisión 2): con la lectura prendida
-    /// (<see cref="Activo"/>), mientras la sucursal no diga que el POS manda en el catálogo. Los candados del inventario siguen con
-    /// <see cref="Activo"/>. Solo para convivir con eleventa: se quita al dejarlo.
+    /// El candado del catálogo (docs/propuestas/central-catalogo-unico.md, decisión 2): con la lectura prendida (<see cref="Activo"/>), mientras
+    /// el «Interruptor con eleventa» no esté prendido (terminar el puente, sección 6). Los candados del inventario siguen con <see cref="Activo"/>,
+    /// y las herramientas de golpe, también (respuesta 7 de la revisora del PR 3). Solo para convivir con eleventa: se quita al dejarlo.
     /// </summary>
-    public Task<bool> CatalogoEnEleventaAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default) =>
-        TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, sucursalId, Activo, ct);
+    public Task<bool> CatalogoEnEleventaAsync(PosDbContext db) => TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, Activo);
 
     /// <summary>La caja de eleventa como la que vende esta caja (<c>CAJAS.ID</c>).</summary>
     public int? Caja { get; set; }
@@ -377,9 +376,37 @@ public interface ILecturaFresca
 /// <see cref="TurnosDelPiloto"/>) y revisa que siga ahí lo que escribió el puente (si no, eleventa se restauró: no se
 /// aplica nada y el puente se detiene, <see cref="RestauracionDeEleventa"/>), y lee y aplica con el candado de la bandeja.
 /// </summary>
+/// <summary>
+/// La lectura de eleventa que necesita el «Interruptor con eleventa» (terminar el puente, sección 6): la de antes de prenderlo, y si eleventa
+/// se está leyendo. La da <see cref="LecturaEleventa"/>; las pruebas ponen una de mentiras.
+/// </summary>
+public interface ILecturaParaPrender
+{
+    /// <summary>La lectura de antes de prenderlo (<see cref="LecturaEleventa.LeerParaPrenderAsync"/>).</summary>
+    Task<(ComoSeLeyo Como, string? Porque)> LeerParaPrenderAsync(CancellationToken ct);
+
+    /// <summary>Cuándo salió bien la última lectura.</summary>
+    DateTime? UltimaBuenaUtc { get; }
+
+    /// <summary>Desde cuándo no se puede leer eleventa; vacío si la última salió bien.</summary>
+    DateTime? SinLeerDesdeUtc { get; }
+}
+
+/// <summary>Cómo salió una lectura de eleventa: lo que necesita saber quien prende el interruptor (M7).</summary>
+public enum ComoSeLeyo
+{
+    Leida,
+
+    /// <summary>Eleventa no contestó (la red, la PC apagada, el tiempo, una llamada colgada): el interruptor se prende con aviso.</summary>
+    NoContesto,
+
+    /// <summary>Por otra cosa (sin tienda, el puente detenido, un error de eleventa): el interruptor no se prende.</summary>
+    NoSePudo,
+}
+
 public sealed class LecturaEleventa(
     IServiceScopeFactory alcances, OpcionesEleventa opciones, EnvioVentasEleventa envios, ServicioRespaldos respaldos, TimeProvider reloj, ILogger<LecturaEleventa> log)
-    : BackgroundService, ILecturaFresca
+    : BackgroundService, ILecturaFresca, ILecturaParaPrender
 {
     /// <summary>La bandeja no soltó el candado a tiempo: esta lectura se deja para la siguiente vuelta.</summary>
     public const string BandejaOcupada = "La bandeja de eleventa sigue ocupada con eleventa: esta lectura se deja para la siguiente vuelta.";
@@ -708,7 +735,7 @@ public sealed class LecturaEleventa(
         }
     }
 
-    private async Task<bool> UnaAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
+    private async Task<ComoSeLeyo> UnaAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
     {
         await _unaALaVez.WaitAsync(ct);
         try
@@ -731,10 +758,46 @@ public sealed class LecturaEleventa(
         if (_servidor is not { } servidor)
             return Estado.Error ?? "La lectura de eleventa no está configurada.";
         // Sin el historial: quien espera solo necesita la existencia, y el historial lo trae la vuelta siguiente.
-        return await UnaAsync(servidor, TimeSpan.FromMinutes(Math.Max(1, opciones.Minutos)), conHistorial: false, ct)
+        return await UnaAsync(servidor, TimeSpan.FromMinutes(Math.Max(1, opciones.Minutos)), conHistorial: false, ct) == ComoSeLeyo.Leida
             ? null
             : _estado?.Error ?? "Eleventa no se pudo leer.";
     }
+
+    /// <summary>
+    /// La lectura de antes de prender el «Interruptor con eleventa» (terminar el puente, sección 6; respuesta 4 de la revisora): la de siempre,
+    /// completa, pedida en ese momento con el candado de la bandeja y todavía con eleventa mandando, así lo de aquí queda al día antes de
+    /// editar. Sin el historial, que lo trae la vuelta siguiente. Si en ese momento corre la de la vuelta, espera a que termine y lee otra vez.
+    /// Si eleventa no contesta en <see cref="OpcionesEleventa.EsperaMaxima"/>, regresa <see cref="ComoSeLeyo.NoContesto"/> y la lectura
+    /// sigue sola: lo que aplique lo decide el interruptor al guardar (E2). Si quien la pidió la cancela (Esc), no se espera más.
+    /// </summary>
+    public async Task<(ComoSeLeyo Como, string? Porque)> LeerParaPrenderAsync(CancellationToken ct)
+    {
+        if (_servidor is not { } servidor)
+            return (ComoSeLeyo.NoSePudo, Estado.Error ?? "La lectura de eleventa no está configurada.");
+        var lectura = UnaAsync(servidor, TimeSpan.FromMinutes(Math.Max(1, opciones.Minutos)), conHistorial: false, ct);
+        try
+        {
+            var como = await lectura.WaitAsync(opciones.EsperaMaxima, ct);
+            return (como, como == ComoSeLeyo.Leida ? null : _estado?.Error);
+        }
+        catch (TimeoutException)
+        {
+            // Sigue sola; lo que falle después ya lo dice su registro.
+            _ = lectura.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            return (ComoSeLeyo.NoContesto, $"no contestó en {opciones.SegundosMaximos} segundos");
+        }
+        catch (OperationCanceledException)
+        {
+            _ = lectura.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>Cuándo salió bien la última lectura de este arranque.</summary>
+    public DateTime? UltimaBuenaUtc => _ultimaBuenaUtc;
+
+    /// <summary>Desde cuándo no se puede leer eleventa (desde la primera vuelta que falló); vacío si la última salió bien.</summary>
+    public DateTime? SinLeerDesdeUtc => _sinLeer?.DesdeUtc;
 
     /// <summary>Cuántas vueltas seguidas sin leer para decirlo en la pantalla (con una cada 5 minutos, unos 15).</summary>
     public const int VueltasParaAvisar = 3;
@@ -770,7 +833,7 @@ public sealed class LecturaEleventa(
     /// por qué no se leyó o no se aplicó. Lo que pasa con los turnos del piloto (adoptar el de eleventa, tomar su corte) va aparte.
     /// </summary>
     /// <param name="conHistorial">Si trae también lo cobrado en eleventa al historial (<see cref="HistorialPorTramos"/>).</param>
-    private async Task<bool> LeerAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
+    private async Task<ComoSeLeyo> LeerAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
     {
         var inicio = reloj.GetUtcNow().UtcDateTime;
         var cronometro = Stopwatch.StartNew();
@@ -783,7 +846,7 @@ public sealed class LecturaEleventa(
                 _estado = new EstadoEleventaDto(true, servidor.ToString(), HoraMexico.ALocal(inicio), false, _estado?.Resultado, SinTienda,
                     HoraMexico.ALocal(inicio + espera), _lecturas, _estado?.Avisos ?? new Dictionary<string, int>());
                 log.LogInformation("Lectura de eleventa · no se leyó: {Motivo}", SinTienda);
-                return false;
+                return ComoSeLeyo.NoSePudo;
             }
             // El piloto: la lectura y la bandeja usan el mismo candado (mientras se lee y se aplica, no se manda nada). Si la
             // bandeja lleva demasiado con eleventa (una llamada colgada), esta lectura se deja para la siguiente vuelta en lugar
@@ -795,7 +858,8 @@ public sealed class LecturaEleventa(
                     HoraMexico.ALocal(inicio + espera), _lecturas, _estado?.Avisos ?? new Dictionary<string, int>());
                 NoSeLeyo(inicio, BandejaOcupada);
                 log.LogWarning("Lectura de eleventa · no se leyó (esperó {Tardo}): {Motivo}", EnvioVentasEleventa.Segundos(cronometro.Elapsed), BandejaOcupada);
-                return false;
+                // Una llamada colgada con eleventa: como si no contestara.
+                return ComoSeLeyo.NoContesto;
             }
             // Antes de leer: si cambió la base con algo pendiente, faltarían los tickets de la otra y parecería una restauración, cuyo aviso
             // dice que se reanude (revisión de la auditoría, 2026-11-04).
@@ -809,7 +873,7 @@ public sealed class LecturaEleventa(
                     $"El puente con eleventa está detenido desde el {HoraMexico.ALocal(detenido.DetectadaUtc):dd/MM HH:mm}: no se aplica la lectura hasta reanudarlo.",
                     HoraMexico.ALocal(inicio + espera), ++_lecturas, _estado?.Avisos ?? new Dictionary<string, int>());
                 log.LogInformation("Lectura de eleventa · no se leyó: {Motivo}", _estado.Error);
-                return false;
+                return ComoSeLeyo.NoSePudo;
             }
             // Lo que la bandeja mande mientras se lee pudo entrar a eleventa sin que aquí se sepa todavía.
             using var mandados = envios.EnCurso.Vigilar();
@@ -860,7 +924,7 @@ public sealed class LecturaEleventa(
                     ++_lecturas, _estado?.Avisos ?? new Dictionary<string, int>());
                 // El renglón de la detención («Puente con eleventa · se detuvo») ya lo dejó DetenerAsync.
                 log.LogWarning("Lectura de eleventa · {Tardo} · no se aplicó: {Motivo}", EnvioVentasEleventa.Milisegundos(cronometro.Elapsed), _estado.Error);
-                return false;
+                return ComoSeLeyo.NoSePudo;
             }
             // Con turno propio (TurnoPropioEnEleventa) el turno de aquí no adopta el de eleventa ni toma su corte: lo abre y lo cierra el puente.
             var turnos = cajas is { Todas.Count: > 0 } && datos.Piloto is { } piloto && opciones.CorteEnEleventa
@@ -949,7 +1013,7 @@ public sealed class LecturaEleventa(
             }
             // Eleventa contesta: si falta su respaldo del día, que se haga antes de que haya algo que mandarle.
             envios.RespaldarSiFalta();
-            return true;
+            return ComoSeLeyo.Leida;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -961,7 +1025,7 @@ public sealed class LecturaEleventa(
             log.LogWarning(EnvioVentasEleventa.EsDeRed(ex) || ex is FirebirdSql.Data.FirebirdClient.FbException ? null : ex,
                 "Lectura de eleventa · no se pudo ({Tardo}): {Motivo}{Detalle}", EnvioVentasEleventa.Milisegundos(cronometro.Elapsed), _estado.Error,
                 LectorEleventa.DetalleParaElRegistro(ex, servidor));
-            return false;
+            return EnvioVentasEleventa.EsDeRed(ex) ? ComoSeLeyo.NoContesto : ComoSeLeyo.NoSePudo;
         }
     }
 }
@@ -1050,67 +1114,10 @@ public static class ApiEleventa
 }
 
 /// <summary>
-/// Lo que todavía falta para poder prender «el POS manda en el catálogo» (<see cref="PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender"/>):
+/// Lo que todavía falta para poder prender el «Interruptor con eleventa» (<see cref="PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender"/>):
 /// un servicio, para que las pruebas del camino de la bandeja puedan dar la lista por resuelta.
 /// </summary>
 public sealed record RequisitosDelCatalogo(IReadOnlyList<string> Faltan)
 {
     public static RequisitosDelCatalogo DelCodigo { get; } = new(PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender);
-}
-
-/// <summary>
-/// La lectura en vivo del ensayo en seco de «el POS manda en el catálogo» (Configuración): una a la vez (quien la pide mientras otra va,
-/// espera esa misma), sin pasarle a Firebird el token de la petición (con el Firebird de la tienda, cancelar truena el servicio:
-/// <see cref="PapeleriaPos.Eleventa.FirebirdSinCancelar"/>), y la hora del último ensayo que sí leyó eleventa: sin uno reciente, no se prende.
-/// </summary>
-public class EnsayoEnVivo(TimeProvider reloj)
-{
-    /// <summary>Lo que vale un ensayo leído para prender el interruptor.</summary>
-    public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(15);
-
-    /// <summary>
-    /// Cuánto se espera a una lectura que no termina antes de dejarla (sigue sola: no se cancela) y empezar otra. Sin esto, una lectura
-    /// colgada haría que todos los ensayos se unieran a ella hasta reiniciar el servicio.
-    /// </summary>
-    public static readonly TimeSpan Abandonar = TimeSpan.FromMinutes(5);
-
-    private readonly Lock _candado = new();
-    private Task<PapeleriaPos.Eleventa.DatosEleventa>? _leyendo;
-    private DateTime _empezoUtc;
-    private DateTime? _ultimoUtc;
-
-    /// <summary>Cómo se lee eleventa: el catálogo en vivo. Las pruebas ponen una lectura de mentiras.</summary>
-    public Func<PapeleriaPos.Eleventa.ServidorEleventa, CancellationToken, Task<PapeleriaPos.Eleventa.DatosEleventa>> Leer { get; init; } =
-        PapeleriaPos.Eleventa.LectorEleventa.LeerCatalogoAsync;
-
-    /// <summary>
-    /// Lee el catálogo de eleventa, o se une a la lectura que ya va. Se deja de esperar a los <paramref name="espera"/> o si se cancela la
-    /// petición, pero la lectura misma nunca se cancela: termina sola.
-    /// </summary>
-    public Task<PapeleriaPos.Eleventa.DatosEleventa> LeerAsync(PapeleriaPos.Eleventa.ServidorEleventa servidor, TimeSpan espera, CancellationToken ct)
-    {
-        Task<PapeleriaPos.Eleventa.DatosEleventa> lectura;
-        lock (_candado)
-        {
-            var ahora = reloj.GetUtcNow().UtcDateTime;
-            if (_leyendo is not { IsCompleted: false } || ahora - _empezoUtc > Abandonar)
-                (_leyendo, _empezoUtc) = (Task.Run(() => Leer(servidor, PapeleriaPos.Eleventa.FirebirdSinCancelar.Nunca), CancellationToken.None), ahora);
-            lectura = _leyendo;
-        }
-        return lectura.WaitAsync(espera, ct);
-    }
-
-    /// <summary>Un ensayo que sí leyó eleventa: desde ahora se puede prender un rato (<see cref="Vigencia"/>).</summary>
-    public void Leido()
-    {
-        lock (_candado)
-            _ultimoUtc = reloj.GetUtcNow().UtcDateTime;
-    }
-
-    /// <summary>Si hay un ensayo que leyó eleventa hace menos de <see cref="Vigencia"/>.</summary>
-    public bool Reciente()
-    {
-        lock (_candado)
-            return _ultimoUtc is { } u && reloj.GetUtcNow().UtcDateTime - u < Vigencia;
-    }
 }

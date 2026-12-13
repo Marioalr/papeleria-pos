@@ -81,7 +81,7 @@
                     <Ico Nombre="escaner" Clase="vn-captura-ico" />
                     @* Sin @bind: caja.js lo lee al Enter y lo vacía al momento (un escaneo nunca se pega al siguiente). *@
                     <input id="codigo" data-captura autocomplete="off" spellcheck="false" aria-label="Código del producto"
-                           placeholder="@MarcadorDeLaCaptura" />
+                           placeholder="@MarcadorDeLaCaptura" @onfocus="() => _entroConF12 = null" />
                     <span class="vn-captura-modo"><kbd>/</kbd> todas las acciones</span>
                 </div>
                 @if (_accionesVistas is { } acciones)
@@ -1330,6 +1330,8 @@
         if (pagina == Pagina.Reportes && antes != Pagina.Reportes)
             _paginas.Reportes.AlEntrar();
         (_pagina, _tareaInicial, _vistaPreviaDePagina) = (pagina, tarea, null);
+        if (pagina != Pagina.Venta || antes != Pagina.Venta)
+            _entroConF12 = null;
         if (pagina == antes && pagina != Pagina.Venta)
         {
             // Ya estaba ahí: la tarea que se pidió (el chip del conteo) o el cursor a su búsqueda.
@@ -1392,6 +1394,10 @@
             // «Nuevo producto» (la barra de Productos, por revisar); sin el permiso no hace nada.
             case "Alt+N" when _pagina == Pagina.Productos:
                 _productos?.NuevoProducto();
+                break;
+            // El «Interruptor con eleventa» de la pantalla abierta (terminar el puente, sección 6): lo atiende su franja.
+            case "Alt+E" when Js.AltE is { } altE:
+                await altE();
                 break;
             case "Escape" when Js.FranjaEncima:
                 // La guía de la prueba está encima: la página de abajo no se toca.
@@ -3228,6 +3234,7 @@
         if (RechazadoEnElCuadro is { } rechazado)
         {
             Avisar(CorregirAntesDeCobrar(rechazado));
+            _entroConF12 = null;
             _enfocar = "#codigo";
             return;
         }
@@ -3998,6 +4005,7 @@
                     await IrAAsync(Pagina.Venta);
                 if (_ventana != Ventanas.Ninguna)
                     await Cerrar();
+                _entroConF12 = null;
                 _enfocar = "#codigo";
             }
         }
@@ -4965,7 +4973,7 @@
         // F1 y F2 con el cursor en el cobro (el dueño, 2026-12-11): cobran solo si a ese cobro se entró con F12 en este ticket. Con el
         // cursor ahí por un clic o un Tab son las de siempre, sin lo del cuadro, como fuera del cobro. caja.js ya pasó el cursor a «Pagó
         // con» con F12-pago: se anota aquí, antes de esperar nada, para que un F1 oprimido enseguida sí cobre.
-        if (tecla == "F12-pago" && _pagina == Pagina.Venta)
+        if (tecla == "F12-pago" && _pagina == Pagina.Venta && _ventana == Ventanas.Ninguna)
             _entroConF12 = Actual;
         var cobroSinF12 = tecla is "F1-cobro" or "F2-cobro" && !EntroConF12;
         if (cobroSinF12)
@@ -8423,6 +8431,8 @@
         // Encima de otra (un botón del renglón o una pestaña con un panel abierto): la de antes se deja como al cerrarla.
         if (_ventana != ventana)
             DejarVentana();
+        if (ventana != Ventanas.Ninguna)
+            _entroConF12 = null;
         _ventana = ventana;
         _lineaDeLaVentana = linea;
         _avisoDelPanel = null;

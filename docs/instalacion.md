@@ -9,6 +9,11 @@ PC a otra ([La base de la tienda](#la-base-de-la-tienda)). Los pasos a mano de s
 - **Lo corre el administrador de la PC** (Windows pide permiso al abrirlo). Después la caja se usa con la cuenta de Windows
   de todos los días ([plan](plan.md#instalación-y-usuarios-de-windows)). Esa cuenta solo escribe en
   `C:\ProgramData\PapeleriaPos\Caja`: la base, los respaldos y los registros son del sistema y de los administradores.
+- **La caja es de esa cuenta** (auditoría 2, A6-13): la primera vez que la abre una cuenta sin permisos de administrador, su
+  alta (la llave, cifrada solo para esa cuenta) y su copia pasan a su perfil (`%LocalAppData%\PapeleriaPos\Caja`) y se quitan
+  de la carpeta común, donde queda lo que pone el instalador (la impresora, las colas, el lector, la dirección para la primera
+  vez). Otra cuenta de la PC no las lee: si abre la caja, la franja dice que es de otra cuenta y, si se da de alta ahí, queda
+  como otra caja. Una cuenta administradora sigue con la carpeta común y la franja pide abrirla desde la cuenta de la venta.
 - **Tarda unos minutos.** Si la PC ya tenía el POS, primero respalda la base.
 - **Al terminar se abre la caja,** y ahí se termina: la tienda, la cuenta del dueño y los costos de impresión.
 
@@ -720,8 +725,8 @@ dice `mudada` (detenido a propósito), no `no-contesta`, y `eleventa` y `control
   las respuestas. Corre como administrador, para todas las cuentas, en Windows de 64 bits.
 - **El trabajo lo hacen los scripts de siempre,** con `instalacion/instalar-pc.ps1`: la primera vez `instalar-servicio.ps1`
   (con `-SinBuscarEnLaRed` en «La única caja») e `instalar-caja.ps1`; si ya estaba, `actualizar.ps1`. Después, el firewall según
-  lo que es la PC: el 5080 para la red local en «Caja principal» y «La única caja», y el 5081 (buscarla en la red) solo en la
-  caja principal. Los revisa `poner-clave-eleventa.ps1` y `poner-codigo-controlprint.ps1` con `-SoloRevisar` (sin pasarles la
+  lo que es la PC: el 5080 y el 5082 (cifrado) para la red local en «Caja principal» y «La única caja», y el 5081 (buscarla en la
+  red) solo en la caja principal. Si no se puede abrir el 5082, lo dice en su registro con qué hacer y sigue. Los revisa `poner-clave-eleventa.ps1` y `poner-codigo-controlprint.ps1` con `-SoloRevisar` (sin pasarles la
   clave).
 - **`servicio.json` y `caja.json`** los lee y los escribe su ayudante, `PapeleriaPos.Instalacion.exe`
   (`src/PapeleriaPos.Instalacion`, con sus pruebas en Linux), que también busca la caja principal en la red y dice qué
@@ -735,7 +740,9 @@ dice `mudada` (detenido a propósito), no `no-contesta`, y `eleventa` y `control
   programa del servicio (`PapeleriaPos.Servicio.exe mudanza-sacar`, sin arrancar el servicio, como `pin-usuario`). El ayudante lo
   lee y lo revisa (`mudanza-ver`, `mudanza-revisar`), escribe la configuración (`escribir --mudanza` en la PC nueva y
   `escribir --mudada-a` para la caja de la PC de antes), hace la prueba de identidad con la llave de la caja (`probar --esta-caja`:
-  la abre en esa misma PC y nunca la escribe en ningún lado) y busca si esa tienda ya vive en otra PC (`mudanza-viva`). La base se
+  la abre en esa misma PC y nunca la escribe en ningún lado; si la caja ya es de una cuenta de Windows, su llave está en el perfil
+  de esa cuenta y dice «no-se»: la prueba la hace la caja al abrirla, y lo que cambia va además en
+  `C:\ProgramData\PapeleriaPos\Instalador\cambio-de-la-caja.json`, que solo escribe un administrador y la caja toma una vez) y busca si esa tienda ya vive en otra PC (`mudanza-viva`). La base se
   pone con `restaurar.ps1 -PorMudanza`. Y el orden lo lleva `instalar-pc.ps1`, para que lo que quede a medias sea siempre seguro: al
   traer, primero la base, con el puente apagado, y hasta el final la configuración que lo prende; al terminar, primero lo que se
   puede deshacer, y la marca se aparta al final, para poder repetir.

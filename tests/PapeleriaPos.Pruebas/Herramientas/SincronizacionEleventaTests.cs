@@ -78,7 +78,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
         await using (var db = _base.Contexto())
         {
             var creada = await new RegistroTiendaNueva(db).CrearAsync(new SolicitudTiendaNueva("Sucursal 2", ["PAPELERÍA"], [], "Mario Álvarez", "mario",
-                "4321", "Caja 1", "A", "PC-PRINCIPAL"));
+                "654321", "Caja 1", "A", "PC-PRINCIPAL"));
             (sucursal, dueno) = (creada.Sucursal.Id, creada.Duenio.Id);
         }
         var datos = new DatosEleventa

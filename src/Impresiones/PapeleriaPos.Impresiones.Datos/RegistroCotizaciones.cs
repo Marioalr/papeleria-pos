@@ -236,12 +236,15 @@ public sealed class RegistroCotizaciones(DbContext db, IPosParaImpresiones pos)
         return cotizacion;
     }
 
-    /// <summary>Lo que elige el cajero en F2 para una impresión cotizada: lo cotizado o lo que calculó la impresión.</summary>
+    /// <summary>
+    /// Lo que elige el cajero en F2 para una impresión cotizada: lo cotizado o lo que calculó la impresión. Se guarda solo si sigue por cobrar
+    /// (auditoría 2, A8-01): si otra caja la cobró mientras tanto, su precio ya no cambia.
+    /// </summary>
     public async Task<TrabajoImpresion> CobrarLoCotizadoAsync(Guid trabajoId, bool loCotizado, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
         trabajo.CobrarLoCotizado(loCotizado);
-        await db.SaveChangesAsync(ct);
+        await RegistroImpresiones.GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
     }
 

@@ -42,8 +42,14 @@ public sealed record PruebaDeIdentidad(ConoceALaCaja Conoce, string? Motivo, str
 }
 
 /// <summary>El alta de la caja de esta PC, como la guarda en caja.json: qué caja es y su llave, cifrada para esta PC.</summary>
-internal sealed record AltaDeLaCaja(Guid CajaId, string LlaveProtegida)
+/// <param name="LlaveNueva">
+/// La llave ya es de la forma nueva (auditoría 2, A6-12): la prueba va por TLS, con la identidad versión 2, en <paramref name="PuertoCifrado"/>.
+/// </param>
+internal sealed record AltaDeLaCaja(Guid CajaId, string LlaveProtegida, bool LlaveNueva = false, int PuertoCifrado = AltaDeLaCaja.PuertoCifradoPorOmision)
 {
+    /// <summary>El puerto TLS de siempre (ConexionCaja.PuertoCifradoPorOmision).</summary>
+    public const int PuertoCifradoPorOmision = 5082;
+
     /// <summary>
     /// La del caja.json de esta PC (el de la carpeta Caja o, si no, el de antes: el mismo que abre la caja); vacía si no tiene alta
     /// (le falta <c>CajaId</c> o <c>LlaveProtegida</c>) o no hay caja.json. Mal escrito, FormatException (la caja tampoco abriría).
@@ -57,7 +63,9 @@ internal sealed record AltaDeLaCaja(Guid CajaId, string LlaveProtegida)
     private static AltaDeLaCaja? De(JsonObject caja) =>
         Guid.TryParse(Json.Texto(Json.Valor(caja, "CajaId")), out var cajaId)
         && Json.Texto(Json.Valor(caja, "LlaveProtegida")) is { } llave && llave.Trim().Length > 0
-            ? new AltaDeLaCaja(cajaId, llave)
+            ? new AltaDeLaCaja(cajaId, llave, Json.Valor(caja, "LlaveNueva") is JsonValue nueva && nueva.GetValueKind() == JsonValueKind.True,
+                Json.Valor(caja, "PuertoCifrado") is JsonValue puerto && puerto.GetValueKind() == JsonValueKind.Number
+                && puerto.TryGetValue<int>(out var numero) && numero is > 0 and < 65536 ? numero : PuertoCifradoPorOmision)
             : null;
 
     /// <summary>
@@ -143,6 +151,10 @@ public static class IdentidadDeLaPrincipal
             {
                 return NoSe($"No se pudo leer el caja.json de esta PC: {ex.Message}");
             }
+            // Su alta ya pasó al perfil de una cuenta de Windows (A6-13): de aquí no se lee su llave, y la prueba la hace la caja al abrirla
+            // (si la PC nueva no la reconoce, pide su alta).
+            if (alta is null && CajaJson.EstaEnUnaCuenta(equipo.Datos))
+                return NoSe("La caja de esta PC es de su cuenta de Windows (su llave está en el perfil de esa cuenta): la prueba la hace la caja al abrirla.");
             if (alta is null)
                 return AltaDeLaCaja.SeQuitoAlTerminarLaMudanza(equipo.Datos)
                     ? No("La caja de esta PC ya no tiene alta: se la quitó una corrida anterior de «Terminar la mudanza», porque la caja principal ya no "
@@ -160,7 +172,7 @@ public static class IdentidadDeLaPrincipal
                 abierta = equipo.AbrirLoDeEstaPc(Convert.FromBase64String(alta.LlaveProtegida));
                 if (abierta is null)
                     return NoSe(LaLlaveNoSeAbrio);
-                huella = Huella(abierta);
+                huella = alta.LlaveNueva ? HuellaSinTipo(abierta) : Huella(abierta);
             }
             catch (FormatException)
             {
@@ -175,7 +187,9 @@ public static class IdentidadDeLaPrincipal
             var direcciones = await DireccionesAsync(principal.Direccion, espera);
             if (direcciones.Count == 0)
                 return NoSe($"No se encontró la IP de «{principal.Direccion.Host}»: la prueba de identidad va con la IP de la caja principal.");
-            var revisiones = await Task.WhenAll(direcciones.Select(direccion => RevisarAsync(direccion, alta.CajaId, huella, red, espera)));
+            var revisiones = await Task.WhenAll(direcciones.Select(direccion => alta.LlaveNueva
+                ? RevisarDosAsync(direccion, alta.CajaId, huella, alta.PuertoCifrado, espera)
+                : RevisarAsync(direccion, alta.CajaId, huella, red, espera)));
             // Por nombre puede haber varias IP (dos tarjetas): basta con que una lo pruebe; y si ninguna, pesa más un «no» que un «no sé».
             return revisiones.FirstOrDefault(r => r.Conoce == ConoceALaCaja.Si) ?? revisiones.FirstOrDefault(r => r.Conoce == ConoceALaCaja.No) ?? revisiones[0];
         }
@@ -232,6 +246,56 @@ public static class IdentidadDeLaPrincipal
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or SocketException)
         {
             return NoSe($"La caja principal ({donde}) no contestó a la prueba de identidad ({ex.GetType().Name}).");
+        }
+    }
+
+    /// <summary>
+    /// La versión 2 (auditoría 2, A6-12), para una caja con la llave nueva, como ReencuentroDeLaPrincipal.RevisarDosAsync: por TLS en el
+    /// puerto cifrado de esa IP, y la prueba cubre también la llave del certificado que se vio en el saludo y ese puerto, con la firma de esa
+    /// misma llave. El certificado no se fija (la PC nueva tiene su propia llave): se aprende, y solo cuenta si la prueba y la firma cuadran
+    /// con él. Por TLS siempre, aunque la pruebas den su propia red: sin el saludo no hay llave que revisar.
+    /// </summary>
+    private static async Task<PruebaDeIdentidad> RevisarDosAsync(Uri servicio, Guid caja, string huellaSinTipo, int puerto, TimeSpan espera)
+    {
+        var cifrada = new UriBuilder(servicio) { Scheme = Uri.UriSchemeHttps, Port = puerto, Path = "/" }.Uri;
+        var donde = cifrada.Authority;
+        if (Direccion(cifrada) is not { } direccion)
+            return NoSe($"«{servicio.Host}» no es una IP: la prueba de identidad va con la IP de la caja principal.");
+        var reto = NuevoReto();
+        using var limite = new CancellationTokenSource(espera);
+        string? vista = null;
+        try
+        {
+            using var manejador = new SocketsHttpHandler
+            {
+                UseProxy = false,
+                AllowAutoRedirect = false,
+                ConnectTimeout = espera,
+                SslOptions = { RemoteCertificateValidationCallback = (_, certificado, _, _) => (vista = LlaveDe(certificado)) is not null },
+            };
+            using var cliente = new HttpClient(manejador) { Timeout = espera, MaxResponseContentBufferSize = 1024 * 1024 };
+            using var pregunta = new HttpRequestMessage(HttpMethod.Get, new Uri(cifrada, $"{RutaIdentidadDos}?caja={caja:D}&reto={Uri.EscapeDataString(reto)}"));
+            using var respuesta = await cliente.SendAsync(pregunta, HttpCompletionOption.ResponseHeadersRead, limite.Token);
+            if (respuesta.StatusCode == HttpStatusCode.NotFound)
+                return No($"La caja principal ({donde}) dice que no conoce a esta caja: su base no trae el alta de esta PC (o allá la quitaron).");
+            if (respuesta.StatusCode == HttpStatusCode.Forbidden)
+                return NoSe($"La caja principal ({donde}) no le prueba quién es a esta PC (contestó 403): solo lo hace dentro de su red local, y esta PC "
+                    + "no está en ella. La caja de esta PC tampoco va a poder comprobarla.");
+            if (!respuesta.IsSuccessStatusCode || vista is null)
+                return NoSe($"La caja principal ({donde}) contestó con el código {(int)respuesta.StatusCode} a la prueba de identidad.");
+            if (await LeerAsync(respuesta, limite.Token) is not { } identidad || !Texto(identidad, "prueba", out var prueba)
+                || !Texto(identidad, "llaveDelServicio", out var publica) || !Texto(identidad, "firma", out var firma)
+                || Json.Valor(identidad, "puertoCifrado") is not JsonValue suyo || !suyo.TryGetValue<int>(out var puertoSuyo) || puertoSuyo != puerto
+                || publica != vista || !EsLaPrueba(prueba, PruebaDos(huellaSinTipo, caja, reto, direccion, vista, puerto)))
+                return No($"La caja principal ({donde}) contestó, pero no probó conocer la llave de esta caja: allá esta caja tiene otra llave (se dio de "
+                    + "alta otra PC como esta caja), o quien contesta no es la caja principal de esta caja.");
+            return FirmaValida(vista, MensajeFirmadoDos(caja, reto, direccion, vista, puerto, prueba!), firma) && EsLlaveDeServicio(vista)
+                ? new PruebaDeIdentidad(ConoceALaCaja.Si, null, vista)
+                : NoSe($"La caja principal ({donde}) probó conocer la llave de esta caja, pero no firmó con la llave de su certificado.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or SocketException)
+        {
+            return NoSe($"La caja principal ({donde}) no contestó cifrado a la prueba de identidad ({ex.GetType().Name}).");
         }
     }
 
@@ -306,11 +370,54 @@ public static class IdentidadDeLaPrincipal
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
-    /// La huella de la llave de una caja (SHA-256 en hexadecimal), como LlaveCaja.Huella: es lo que guarda el servicio. Recibe la llave
+    /// La huella de la llave de una caja (SHA-256 en hexadecimal), como LlaveCaja.HuellaDeAntes: es lo que guarda el servicio. Recibe la llave
     /// abierta (sus bytes en UTF-8) y la lee como la lee la caja, que la tiene como texto.
     /// </summary>
     public static string Huella(ReadOnlySpan<byte> llave) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(llave))));
+
+    /// <summary>Lo que se le pide por TLS a una caja con la llave nueva (Descubrimiento.RutaIdentidadDos).</summary>
+    public const string RutaIdentidadDos = "api/identidad/2";
+
+    private const string VersionDos = "papeleria-pos/identidad/2";
+
+    private const string VersionDeLaFirmaDos = "papeleria-pos/identidad-del-servicio/2";
+
+    /// <summary>Con qué se calcula la huella nueva de la llave de una caja (LlaveCaja, en el Núcleo).</summary>
+    private const string ContextoDeLaHuella = "papeleria-pos/llave-de-caja/2\n";
+
+    /// <summary>
+    /// La huella nueva sin el tipo (LlaveCaja.HuellaSinTipo): SHA-256 de la llave con su contexto, en base64 para URL. Recibe la llave
+    /// abierta (sus bytes en UTF-8).
+    /// </summary>
+    public static string HuellaSinTipo(ReadOnlySpan<byte> llave) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(ContextoDeLaHuella + Encoding.UTF8.GetString(llave))))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>La prueba de la versión 2, como Descubrimiento.PruebaDos.</summary>
+    public static string PruebaDos(string huellaSinTipo, Guid cajaId, string reto, string direccion, string llaveDelCertificado, int puerto) =>
+        Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(huellaSinTipo),
+            Encoding.UTF8.GetBytes($"{VersionDos}\n{cajaId:D}\n{reto}\n{direccion}\n{llaveDelCertificado}\n{puerto}")));
+
+    /// <summary>Lo que el servicio firma en la versión 2 (Descubrimiento.MensajeFirmadoDos).</summary>
+    public static byte[] MensajeFirmadoDos(Guid cajaId, string reto, string direccion, string llaveDelCertificado, int puerto, string prueba) =>
+        Encoding.UTF8.GetBytes($"{VersionDeLaFirmaDos}\n{cajaId:D}\n{reto}\n{direccion}\n{llaveDelCertificado}\n{puerto}\n{prueba}");
+
+    /// <summary>La llave pública de un certificado como la guarda la caja (LlaveFijada.LlaveDe); vacía si no se lee.</summary>
+    public static string? LlaveDe(System.Security.Cryptography.X509Certificates.X509Certificate? certificado)
+    {
+        if (certificado is null)
+            return null;
+        try
+        {
+            using var leido = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(certificado.GetRawCertData());
+            return Convert.ToBase64String(leido.PublicKey.ExportSubjectPublicKeyInfo());
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// La dirección con que se firma: la IP y el puerto a los que se le habla («192.168.0.10:5080»), como Descubrimiento.Direccion.

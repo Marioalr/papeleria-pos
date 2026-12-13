@@ -5,18 +5,20 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Configuracion;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Datos;
+using PapeleriaPos.Pruebas.Servicio;
 
 namespace PapeleriaPos.Pruebas.Eleventa;
 
 /// <summary>
-/// Lo que une el catálogo del POS con el puente cuando el POS manda en él (central-catalogo-unico.md, paso A3): qué entra a la bandeja
-/// (por la versión del catálogo y los costos capturados, uno pendiente por variante), cómo se arma lo que se le manda a eleventa y qué se
-/// guarda al entrar. Sin Firebird: lo de eleventa está en <see cref="ProductoEnEleventaTests"/>.
+/// Lo que une el catálogo del POS con el puente cuando el POS manda en él (central-catalogo-unico.md, paso A3; terminar el puente, sección 5):
+/// qué entra a la bandeja (lo que se guarda, en el mismo guardado, uno pendiente por variante), cómo se arma lo que se le manda a eleventa
+/// y qué se guarda al entrar. Sin Firebird: lo de eleventa está en <see cref="ProductoEnEleventaTests"/>.
 /// </summary>
 public class CatalogoParaEleventaTests
 {
@@ -25,6 +27,7 @@ public class CatalogoParaEleventaTests
     /// <summary>Quien captura los costos.</summary>
     private static readonly Usuario Encargado = new() { Nombre = "Luis", NombreUsuario = "luis" };
 
+    /// <param name="posManda">El «Interruptor con eleventa» prendido (si no, apagado). Esta PC le escribe a eleventa lo del catálogo.</param>
     private static async Task<(BaseEnMemoria Base, CatalogoMinimo Catalogo)> TiendaAsync(bool posManda = true)
     {
         var b = await BaseEnMemoria.CrearAsync();
@@ -33,9 +36,11 @@ public class CatalogoParaEleventaTests
         c.Agregar(db);
         db.Precios.AddRange(new Precio { VarianteId = c.Azul.Id, PrecioCentavos = 1200 },
             new Precio { VarianteId = c.Azul.Id, CantidadMinima = Cantidad.Piezas(12), PrecioCentavos = 1000 });
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = c.Matriz.Id, ElPosMandaEnElCatalogo = posManda });
+        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = c.Matriz.Id });
         db.Usuarios.Add(new Usuario { Id = Encargado.Id, Nombre = Encargado.Nombre, NombreUsuario = Encargado.NombreUsuario });
         await db.SaveChangesAsync();
+        // Ya sembrado (lo de antes no se manda): desde aquí, los contextos con el interruptor.
+        b.Interruptor = new InterruptorDePrueba(posManda ? EstadoDelInterruptor.Prendido : EstadoDelInterruptor.Apagado);
         return (b, c);
     }
 
@@ -43,52 +48,160 @@ public class CatalogoParaEleventaTests
         db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.Producto).ToListAsync();
 
     [Fact]
-    public async Task La_primera_vez_entran_todas_y_luego_solo_lo_que_cambio()
+    public async Task Lo_que_se_guarda_con_el_interruptor_prendido_entra_a_la_bandeja_en_el_mismo_guardado()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         Guid otra;
         await using (var db = b.Contexto())
         {
-            // Una segunda variante y un servicio, que no va a eleventa.
+            // La azul ya está en eleventa. Prenderlo no pone nada: ni lo de antes ni «todo la primera vez» (terminar el puente, sección 5).
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id });
+            await db.SaveChangesAsync();
+            Assert.Empty(await BandejaAsync(db));
+            // Una segunda variante, nueva (su alta), y un servicio, que no va a eleventa: entra solo la variante, al guardarla.
             var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
             var engargolado = new Producto { Nombre = "Engargolado", DepartamentoId = c.Escritura.Id, Tipo = TipoProducto.Servicio };
             db.AddRange(roja, engargolado, new Variante { ProductoId = engargolado.Id });
             await db.SaveChangesAsync();
             otra = roja.Id;
         }
-
-        await using (var db = b.Contexto())
-            Assert.Equal(2, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
         await using (var db = b.Contexto())
         {
-            Assert.Equal(new[] { c.Azul.Id, otra }.Order(), (await BandejaAsync(db)).Select(e => e.VarianteId!.Value).Order());
-            // Sin cambios no entra nada; y lo que ya espera no entra dos veces.
-            Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+            Assert.Equal([otra], (await BandejaAsync(db)).Select(e => e.VarianteId!.Value));
+            // Un cambio de precio pone la suya; otro cambio mientras espera no la pone dos veces.
             (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
             await db.SaveChangesAsync();
-            Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1350;
+            await db.SaveChangesAsync();
+            Assert.Equal(new[] { c.Azul.Id, otra }.Order(), (await BandejaAsync(db)).Select(e => e.VarianteId!.Value).Order());
         }
 
-        // Ya entraron: un cambio de precio pone otra vez solo esa variante, y un costo capturado también.
+        // Ya llegaron (la roja ya está en eleventa): otro cambio de precio pone otra vez solo esa variante, y un costo capturado solo, también.
+        await using (var db = b.Contexto())
+        {
+            foreach (var e in await db.EnviosAEleventa.ToListAsync())
+                e.Estado = EstadoEnvioEleventa.Enviada;
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "346", IdNuevo = otra });
+            await db.SaveChangesAsync();
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1400;
+            await db.SaveChangesAsync();
+            Assert.Equal(c.Azul.Id, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
+
+            (await db.EnviosAEleventa.SingleAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente)).Estado = EstadoEnvioEleventa.Enviada;
+            await db.SaveChangesAsync();
+            db.CostosCapturados.Add(new CostoCapturado { VarianteId = otra, CostoUnitarioCentavos = 500, UsuarioId = Encargado.Id, FechaUtc = Ahora.AddMinutes(1) });
+            await db.SaveChangesAsync();
+            Assert.Equal(otra, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
+        }
+
+        // Lo que viene de eleventa (la lectura, la importación) no entra; con el interruptor apagado, el cambio de lo que eleventa ya tiene
+        // tampoco (respuesta 1 de la revisora del PR 3).
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
         await using (var db = b.Contexto())
         {
             foreach (var e in await db.EnviosAEleventa.ToListAsync())
                 e.Estado = EstadoEnvioEleventa.Enviada;
             await db.SaveChangesAsync();
-            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1400;
-            await db.SaveChangesAsync();
-            Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
-            Assert.Equal(c.Azul.Id, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
+            using (db.SinEncolarElCatalogo())
+            {
+                (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1500;
+                await db.SaveChangesAsync();
+            }
+            Assert.True(db.EncolarElCatalogo);
+            foreach (var estado in new[] { EstadoDelInterruptor.Apagado, EstadoDelInterruptor.TerminandoDeMandar })
+            {
+                interruptor.Estado = estado;
+                (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos += 100;
+                await db.SaveChangesAsync();
+                Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+            }
 
-            (await db.EnviosAEleventa.SingleAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente)).Estado = EstadoEnvioEleventa.Enviada;
-            // Un costo capturado a mano después de encender (los de antes no cuentan: la marca nace al encender).
-            db.CostosCapturados.Add(new CostoCapturado { VarianteId = otra, CostoUnitarioCentavos = 500, UsuarioId = Encargado.Id, FechaUtc = Ahora.AddMinutes(1) });
+            // Lo que se crea sí: su alta va en cualquier estado del interruptor (sección 3.2).
+            var verde = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Verde" };
+            db.Variantes.Add(verde);
             await db.SaveChangesAsync();
-            Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
-            Assert.Equal(otra, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
-            Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+            Assert.Equal(verde.Id, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
         }
+
+        // Sin que esta PC le escriba a eleventa lo del catálogo (sin la opción de la PC), nada entra, ni lo que se crea.
+        (interruptor.Estado, interruptor.DaDeAlta) = (EstadoDelInterruptor.Prendido, false);
+        await using (var db = b.Contexto())
+        {
+            db.Variantes.Add(new Variante { ProductoId = c.Pluma.Id, Descripcion = "Morada" });
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos += 100;
+            await db.SaveChangesAsync();
+            Assert.Single(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+        }
+    }
+
+    [Fact]
+    public async Task Lo_que_se_guarda_pidiendo_el_interruptor_no_se_guarda_si_ya_no_esta_prendido()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
+        await using (var db = b.Contexto())
+        {
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id });
+            await db.SaveChangesAsync();
+        }
+
+        // Quien guarda lo de eleventa con el interruptor prendido lo dice; si al guardar ya no lo está, no se guarda nada (M8).
+        await using (var db = b.Contexto())
+        {
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+            db.ConElInterruptor = true;
+            interruptor.Estado = EstadoDelInterruptor.Apagado;
+            await Assert.ThrowsAsync<InterruptorApagado>(() => db.SaveChangesAsync());
+            Assert.False(db.ConElInterruptor);
+        }
+        await using (var db = b.Contexto())
+        {
+            Assert.Equal(1200, (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos);
+            Assert.Empty(await BandejaAsync(db));
+
+            // Prendido, se guarda y entra a la bandeja; la marca es de un solo guardado.
+            interruptor.Estado = EstadoDelInterruptor.Prendido;
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+            db.ConElInterruptor = true;
+            await db.SaveChangesAsync();
+            Assert.False(db.ConElInterruptor);
+            Assert.Equal(c.Azul.Id, (await BandejaAsync(db)).Single().VarianteId);
+        }
+    }
+
+    [Fact]
+    public async Task Lo_que_ya_existia_solo_aqui_no_se_da_de_alta_al_editarlo_y_un_alta_por_revisar_se_vuelve_a_intentar()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // La azul solo está aquí, desde antes de mandar el POS: su alta, con su existencia inicial, es del PR 5 del puente.
+        (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
+        await db.SaveChangesAsync();
+        Assert.Empty(await BandejaAsync(db));
+
+        // Una nueva sí va (al crearla). Si su alta queda por revisar, un cambio la vuelve a intentar, como antes.
+        var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+        db.Variantes.Add(roja);
+        await db.SaveChangesAsync();
+        var alta = (await BandejaAsync(db)).Single();
+        Assert.Equal(roja.Id, alta.VarianteId);
+        (await db.EnviosAEleventa.SingleAsync(e => e.Id == alta.Id)).Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
+        db.Precios.Add(new Precio { VarianteId = roja.Id, PrecioCentavos = 1200 });
+        await db.SaveChangesAsync();
+        Assert.Equal([roja.Id], (await BandejaAsync(db)).Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value));
+
+        // Una que el usuario dejó fuera («No va a eleventa») ya no.
+        foreach (var e in await db.EnviosAEleventa.Where(e => e.VarianteId == roja.Id).ToListAsync())
+            e.Estado = EstadoEnvioEleventa.Descartada;
+        await db.SaveChangesAsync();
+        (await db.Precios.SingleAsync(p => p.VarianteId == roja.Id)).PrecioCentavos = 1250;
+        await db.SaveChangesAsync();
+        Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
     }
 
     [Fact]
@@ -128,7 +241,7 @@ public class CatalogoParaEleventaTests
         Assert.Equal("Pluma punto fino Azul", p.Nombre);
         // El de fábrica primero: es el que lleva un alta.
         Assert.Equal(["7501234567890", "PLU-AZ"], p.Codigos);
-        Assert.Equal(new DepartamentoParaEleventa(5, "Escritura", Activo: true), p.Departamento);
+        Assert.Equal(new DepartamentoParaEleventa(5, "Escritura", [5]), p.Departamento);
         // Ya está en eleventa: el costo a mano solo va si se capturó después de lo último que se le mandó y de encender.
         Assert.Equal((false, 1, 12m, (decimal?)10m, (decimal?)6.4m, (decimal?)6.4m, true, false),
             (p.AGranel, p.Medida, p.Precio, p.Mayoreo, p.Costo, p.CostoAMano, p.UsaInventario, p.DarDeBaja));
@@ -162,6 +275,70 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
+    public async Task Un_codigo_una_presentacion_o_lo_que_se_quita_ponen_su_variante()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        Guid roja;
+        await using (var db = b.Contexto())
+        using (db.SinEncolarElCatalogo())
+        {
+            var v = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+            db.AddRange(v, new Presentacion { VarianteId = v.Id, Nombre = "Pieza", EsBase = true, Factor = Cantidad.Piezas(1) });
+            // Las dos ya están en eleventa: sus cambios van.
+            db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
+                new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "346", IdNuevo = v.Id });
+            await db.SaveChangesAsync();
+            roja = v.Id;
+        }
+        async Task<List<Guid>> EntraronAsync()
+        {
+            await using var db = b.Contexto();
+            var pendientes = await db.EnviosAEleventa.Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).ToListAsync();
+            foreach (var e in pendientes)
+                e.Estado = EstadoEnvioEleventa.Enviada;
+            await db.SaveChangesAsync();
+            return pendientes.Select(e => e.VarianteId!.Value).Order().ToList();
+        }
+
+        // Un código nuevo en la pieza de la azul (su presentación no está en memoria: se lee de la base).
+        await using (var db = b.Contexto())
+        {
+            db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([c.Azul.Id], await EntraronAsync());
+        // Una caja nueva de la roja.
+        await using (var db = b.Contexto())
+        {
+            db.Presentaciones.Add(new Presentacion { VarianteId = roja, Nombre = "Caja", Factor = Cantidad.Piezas(12) });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([roja], await EntraronAsync());
+        // Se quita el código: va la variante de la que era.
+        await using (var db = b.Contexto())
+        {
+            db.CodigosBarras.Remove(await db.CodigosBarras.SingleAsync(x => x.Codigo == "7509999999990"));
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([c.Azul.Id], await EntraronAsync());
+        // El producto (su nombre): van sus dos variantes.
+        await using (var db = b.Contexto())
+        {
+            (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).Nombre = "Pluma fina";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(new[] { c.Azul.Id, roja }.Order(), await EntraronAsync());
+        // Lo que no va en la copia ni a eleventa (su nombre en eleventa), no.
+        await using (var db = b.Contexto())
+        {
+            (await db.Variantes.SingleAsync(v => v.Id == roja)).NombreEnEleventa = "PLUMA ROJA";
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty(await EntraronAsync());
+    }
+
+    [Fact]
     public async Task Sin_precio_por_pieza_queda_por_revisar()
     {
         var (b, c) = await TiendaAsync();
@@ -178,12 +355,13 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Al_entrar_un_alta_se_guarda_su_numero_y_el_departamento_emparejado_pone_a_los_demas()
+    public async Task Al_entrar_un_alta_se_guarda_su_numero_y_el_departamento_emparejado_sin_poner_a_los_demas()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         Guid otra;
         await using (var db = b.Contexto())
+        using (db.SinEncolarElCatalogo())
         {
             var lapiz = new Producto { Nombre = "Lápiz", DepartamentoId = c.Escritura.Id };
             var hb = new Variante { ProductoId = lapiz.Id };
@@ -206,8 +384,9 @@ public class CatalogoParaEleventaTests
         {
             Assert.Equal(["3176"], await db.MapeosImportacion.Where(m => m.Entidad == nameof(Variante) && m.IdNuevo == c.Azul.Id).Select(m => m.IdOrigen).ToListAsync());
             Assert.Equal("5", await db.MapeosImportacion.Where(m => m.Entidad == nameof(Departamento) && m.IdNuevo == c.Escritura.Id).Select(m => m.IdOrigen).SingleAsync());
-            // Los demás productos de ese departamento van a la bandeja: el emparejado se les pone allá.
-            Assert.Contains(await BandejaAsync(db), e => e.VarianteId == otra && e.Estado == EstadoEnvioEleventa.Pendiente);
+            // Los demás productos de ese departamento no van a la bandeja: a lo que ya está allá no se le cambia el departamento (terminar el
+            // puente, sección 5, «Solo en altas»). El emparejado sirve para sus altas.
+            Assert.DoesNotContain(await BandejaAsync(db), e => e.VarianteId == otra);
             Assert.Equal(3176, await CatalogoParaEleventa.ProductoDeEleventaAsync(db, c.Azul.Id));
         }
     }
@@ -280,55 +459,56 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Un_departamento_emparejado_que_cambia_entra_a_la_bandeja()
+    public async Task Un_departamento_que_cambia_aqui_no_va_a_eleventa()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
-        await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        foreach (var e in await db.EnviosAEleventa.ToListAsync())
-            e.Estado = EstadoEnvioEleventa.Enviada;
+        var especial = new Departamento { Nombre = "Productos Comunes" };
+        db.Departamentos.Add(especial);
+        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id },
+            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "9", IdNuevo = especial.Id });
         await db.SaveChangesAsync();
 
+        // Ni su nombre, ni desactivarlo, ni los especiales de eleventa: desde aquí los departamentos nunca se renombran ni se borran allá
+        // (terminar el puente, sección 5, «Solo en altas»), y sus productos tampoco van.
         b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
         (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Nombre = "Escritura fina";
+        especial.Nombre = "Varios";
         await db.SaveChangesAsync();
-
-        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime));
-        var envio = await db.EnviosAEleventa.SingleAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente);
-        Assert.Equal((TipoEnvioEleventa.Departamento, c.Escritura.Id), (envio.Tipo, envio.DepartamentoId!.Value));
-        Assert.Equal(new DepartamentoParaEleventa(5, "Escritura fina"), await CatalogoParaEleventa.DepartamentoAsync(db, c.Escritura.Id));
-
-        // Desactivado después de encender, entra (para borrarlo allá); los que ya lo estaban al encender, no.
-        foreach (var e in await db.EnviosAEleventa.ToListAsync())
-            e.Estado = EstadoEnvioEleventa.Enviada;
         b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
         (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Activo = false;
+        especial.Activo = false;
         await db.SaveChangesAsync();
-        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime));
+
+        Assert.Empty(await db.EnviosAEleventa.ToListAsync());
+        // Lo que sí usa: su nombre de ahora, para el alta de un producto suyo.
+        Assert.Equal(new DepartamentoParaEleventa(5, "Escritura fina", [5]), await CatalogoParaEleventa.DepartamentoAsync(db, c.Escritura.Id));
     }
 
     [Fact]
-    public async Task Manda_el_interruptor_de_la_sucursal_de_esta_instalacion()
+    public async Task El_candado_del_catalogo_sale_del_interruptor_y_dice_que_se_apago_si_se_podia_prender()
     {
-        var (b, c) = await TiendaAsync(posManda: false);
-        await using var _ = b;
+        var (b, _) = await TiendaAsync(posManda: false);
+        await using var __ = b;
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
         await using var db = b.Contexto();
-        // Otra sucursal en la base, con el POS mandando: no es la de esta instalación.
-        var otra = new Sucursal { Clave = "S2", Nombre = "Sucursal 2" };
-        db.Sucursales.Add(otra);
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = otra.Id, ElPosMandaEnElCatalogo = true });
-        await IdentidadDeLaInstalacion.FijarAsync(db, c.Matriz.Id);
-        await db.SaveChangesAsync();
 
-        Assert.False(await CatalogoParaEleventa.ElPosMandaAsync(db));
-        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, otra.Id, lecturaDeEleventa: true));
+        // Fuera del piloto no hay candado; en el piloto, sin el interruptor prendido, sí (también terminando de mandar).
+        Assert.False(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: false));
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
+        interruptor.Estado = EstadoDelInterruptor.TerminandoDeMandar;
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
+        interruptor.Estado = EstadoDelInterruptor.Prendido;
+        Assert.False(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
 
-        (await db.ConfiguracionesSucursal.SingleAsync(x => x.SucursalId == c.Matriz.Id)).ElPosMandaEnElCatalogo = true;
-        await db.SaveChangesAsync();
-        Assert.True(await CatalogoParaEleventa.ElPosMandaAsync(db));
+        // El «no» al guardar: si esta PC lo puede prender, se apagó a media captura (la pantalla ofrece prenderlo otra vez); si no, se hace allá.
+        Assert.IsType<InterruptorApagado>(TrastiendaEnElPiloto.CandadoDelCatalogo(db));
+        interruptor.DaDeAlta = false;
+        Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, Assert.IsType<InvalidOperationException>(TrastiendaEnElPiloto.CandadoDelCatalogo(db)).Message);
+        // Sin el interruptor (una herramienta): candado en el piloto, como apagado.
+        await using var sinInterruptor = new PosDbContext(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(db.Database.GetDbConnection()).Options);
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(sinInterruptor, lecturaDeEleventa: true));
     }
 
     [Fact]
@@ -348,29 +528,24 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task La_primera_pasada_pone_todo_un_catalogo_grande_una_sola_vez()
+    public async Task Guardar_un_catalogo_grande_lo_pone_en_la_bandeja_en_el_mismo_guardado()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
-        await using (var db = b.Contexto())
+        await using var db = b.Contexto();
+        // Como «Productos en Excel» con unos miles de productos: un solo guardado.
+        for (var i = 0; i < 3000; i++)
         {
-            // Como la matriz: unos miles de productos.
-            for (var i = 0; i < 3000; i++)
-            {
-                var producto = new Producto { Nombre = $"Producto {i}", DepartamentoId = c.Escritura.Id };
-                var variante = new Variante { ProductoId = producto.Id };
-                db.AddRange(producto, variante, new Precio { VarianteId = variante.Id, PrecioCentavos = 1000 + i });
-            }
-            await db.SaveChangesAsync();
+            var producto = new Producto { Nombre = $"Producto {i}", DepartamentoId = c.Escritura.Id };
+            var variante = new Variante { ProductoId = producto.Id };
+            db.AddRange(producto, variante, new Precio { VarianteId = variante.Id, PrecioCentavos = 1000 + i });
         }
-
-        await using var lectura = b.Contexto();
         var inicio = System.Diagnostics.Stopwatch.StartNew();
-        var entraron = await CatalogoParaEleventa.EncolarAsync(lectura, Ahora);
+        await db.SaveChangesAsync();
         var tardo = inicio.Elapsed;
 
-        Assert.Equal(3001, entraron);
-        Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(lectura, Ahora));
+        await using var lectura = b.Contexto();
+        Assert.Equal(3000, await lectura.EnviosAEleventa.CountAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente));
         Assert.True(tardo < TimeSpan.FromMinutes(1), $"Tardó {tardo}.");
     }
 
@@ -391,149 +566,54 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task La_primera_vez_no_se_borran_los_departamentos_que_ya_estaban_desactivados()
+    public async Task Apagarlo_no_descarta_lo_que_espera_ni_su_costo_a_mano()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        var viejo = new Departamento { Nombre = "Viejo", Activo = false };
-        db.Departamentos.Add(viejo);
-        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "8", IdNuevo = viejo.Id });
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-
-        var deptos = await db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Departamento).Select(e => e.DepartamentoId).ToListAsync();
-        Assert.Equal([c.Escritura.Id], deptos.OfType<Guid>());
-    }
-
-    [Fact]
-    public async Task Sin_que_el_pos_mande_no_se_pregunta_nada_mas()
-    {
-        var (b, _) = await TiendaAsync(posManda: false);
-        await using var __ = b;
-        await using var db = b.Contexto();
-
-        Assert.False(await CatalogoParaEleventa.ElPosMandaAsync(db));
-    }
-
-    [Fact]
-    public async Task Volver_a_encender_es_como_la_primera_vez()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
-        await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        foreach (var e in await db.EnviosAEleventa.ToListAsync())
-            e.Estado = EstadoEnvioEleventa.Enviada;
+        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id });
+        db.Secuencias.Add(new Secuencia { Nombre = CatalogoParaEleventa.Encendido, Valor = b.Reloj.GetUtcNow().UtcDateTime.Ticks });
         await db.SaveChangesAsync();
 
-        // Encendido: un costo capturado a mano, cuyo envío se descarta al apagar.
+        // Con el interruptor prendido: un costo capturado a mano entra a la bandeja.
         b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
         db.CostosCapturados.Add(new CostoCapturado { VarianteId = c.Azul.Id, CostoUnitarioCentavos = 640, UsuarioId = Encargado.Id, FechaUtc = b.Reloj.GetUtcNow().UtcDateTime });
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        // Se apaga: sigue esperando, sostiene «Terminando de mandar», y llega con su costo (terminar el puente, sección 5, G2 a).
+        ((InterruptorDePrueba)b.Interruptor!).Estado = EstadoDelInterruptor.Apagado;
+
+        Assert.Equal(EstadoEnvioEleventa.Pendiente, (await BandejaAsync(db)).Single().Estado);
+        Assert.Equal((1, (string?)null), await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null));
         Assert.Equal(6.4m, (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.CostoAMano);
-        await CatalogoParaEleventa.SoltarAsync(db);
-        await db.SaveChangesAsync();
-        Assert.Null((await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.CostoAMano);
-
-        // Apagado, se desactiva el departamento; se vuelve a encender.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Activo = false;
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-
-        // Como la primera vez: el departamento que ya estaba desactivado no se borra allá, y el costo de antes no pisa el de eleventa.
-        Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Departamento && e.Estado == EstadoEnvioEleventa.Pendiente));
-        Assert.Null((await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.CostoAMano);
     }
 
     [Fact]
-    public async Task Se_borra_alla_al_pasar_de_activo_a_desactivado_y_no_por_tocar_uno_ya_desactivado()
+    public async Task El_aviso_de_un_departamento_que_no_cabe_se_queda_hasta_que_un_alta_lo_pone()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        var viejo = new Departamento { Nombre = "Viejo", Activo = false };
-        db.Departamentos.Add(viejo);
-        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "8", IdNuevo = viejo.Id });
-        await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        async Task<List<Guid>> BorradosAsync()
-        {
-            var r = await db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Departamento && e.Estado == EstadoEnvioEleventa.Pendiente)
-                .Select(e => e.DepartamentoId!.Value).ToListAsync();
-            foreach (var e in await db.EnviosAEleventa.ToListAsync())
-                e.Estado = EstadoEnvioEleventa.Enviada;
-            await db.SaveChangesAsync();
-            return r;
-        }
-        async Task CambiarAsync(Action<Departamento> cambio, Guid id)
-        {
-            b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-            cambio(await db.Departamentos.SingleAsync(d => d.Id == id));
-            await db.SaveChangesAsync();
-            b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-            await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        }
-        await BorradosAsync();
-
-        // Al que ya estaba desactivado se le cambia el nombre o el margen: no se borra allá.
-        await CambiarAsync(d => (d.Nombre, d.MargenMinimoCentesimas) = ("Viejo bueno", 2000), viejo.Id);
-        Assert.Empty(await BorradosAsync());
-        // Uno activo que se desactiva: sí, una vez; tocarlo después, ya no.
-        await CambiarAsync(d => d.Activo = false, c.Escritura.Id);
-        Assert.Equal([c.Escritura.Id], await BorradosAsync());
-        await CambiarAsync(d => d.Nombre = "Escritura vieja", c.Escritura.Id);
-        Assert.Empty(await BorradosAsync());
-        // Se vuelve a activar (entra por el cambio) y se desactiva otra vez: se borra otra vez.
-        await CambiarAsync(d => d.Activo = true, viejo.Id);
-        Assert.Equal([viejo.Id], await BorradosAsync());
-        await CambiarAsync(d => d.Activo = false, viejo.Id);
-        Assert.Equal([viejo.Id], await BorradosAsync());
-    }
-
-    [Fact]
-    public async Task El_aviso_de_un_departamento_que_no_se_pudo_renombrar_no_lo_quita_un_producto_que_entra()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
         (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Nombre = "Escritura y dibujo profesional";
-        var renombrar = new EnvioAEleventa
-        {
-            Tipo = TipoEnvioEleventa.Departamento, DepartamentoId = c.Escritura.Id, CreadoUtc = Ahora, Estado = EstadoEnvioEleventa.PorRevisar,
-            Error = "El departamento «Escritura y dibujo profesional» tiene más de 20 letras.",
-        };
-        db.EnviosAEleventa.Add(renombrar);
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, renombrar);
-        await db.SaveChangesAsync();
-
-        // Un producto suyo entra en el emparejado (el 5, que allá sigue con el nombre de antes): el aviso se queda.
-        var producto = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora };
-        db.EnviosAEleventa.Add(producto);
-        await CatalogoParaEleventa.AlEntrarAsync(db, producto, new ProductoEnEleventa(345, false, false, [], 5), Ahora);
+        // Un alta cuyo departamento no cupo allá: avisa.
+        var alta = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora };
+        db.EnviosAEleventa.Add(alta);
+        await CatalogoParaEleventa.AlEntrarAsync(db, alta, new ProductoEnEleventa(345, true, false, [], null,
+            FaltaElDepartamento: "El departamento «Escritura y dibujo profesional» tiene más de 20 letras."), Ahora);
         await db.SaveChangesAsync();
         Assert.True(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null && a.Texto.Contains("más de 20 letras")));
 
-        // Con un nombre que cabe y su renombre ya puesto, sí se quita.
-        (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Nombre = "Escritura y dibujo";
-        db.EnviosAEleventa.Add(new EnvioAEleventa
-        {
-            Tipo = TipoEnvioEleventa.Departamento, DepartamentoId = c.Escritura.Id, CreadoUtc = Ahora.AddMinutes(1), Estado = EstadoEnvioEleventa.Enviada,
-        });
+        // Otro producto suyo entra en uno de allá mientras el nombre sigue sin caber: el aviso se queda.
+        var otro = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora.AddMinutes(1) };
+        db.EnviosAEleventa.Add(otro);
+        await CatalogoParaEleventa.AlEntrarAsync(db, otro, new ProductoEnEleventa(346, true, false, [], 5), Ahora);
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.AlEntrarAsync(db, producto, new ProductoEnEleventa(345, false, false, [], 5), Ahora);
+        Assert.True(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null && a.Texto.Contains("más de 20 letras")));
+
+        // Con un nombre que cabe, el alta siguiente lo pone y el aviso se quita.
+        (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Nombre = "Escritura y dibujo";
+        await db.SaveChangesAsync();
+        await CatalogoParaEleventa.AlEntrarAsync(db, otro, new ProductoEnEleventa(346, true, false, [], 5), Ahora);
         await db.SaveChangesAsync();
         Assert.False(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
     }
@@ -556,13 +636,12 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Al_apagar_cuenta_lo_que_no_llego_a_eleventa_y_lo_nuevo_que_se_queda_aqui()
+    public async Task Terminando_de_mandar_lo_sostienen_los_cambios_de_lo_que_eleventa_tiene_no_un_alta_sola_ni_lo_por_revisar()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        // Sin haber encendido nunca, no se pierde nada.
-        Assert.Equal(new CatalogoSinMandar(0, 0), await CatalogoParaEleventa.PendientesAsync(db));
+        Assert.Equal((0, (string?)null), await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null));
 
         // La pluma azul ya está en eleventa; una roja, nueva aquí; un lápiz que eleventa tiene y quedó por revisar.
         var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
@@ -572,71 +651,18 @@ public class CatalogoParaEleventaTests
         db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
             new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "346", IdNuevo = hb.Id });
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        foreach (var e in await db.EnviosAEleventa.ToListAsync())
-            e.Estado = e.VarianteId == hb.Id ? EstadoEnvioEleventa.PorRevisar : EstadoEnvioEleventa.Enviada;
-        await db.SaveChangesAsync();
-        Assert.Equal(new CatalogoSinMandar(1, 0), await CatalogoParaEleventa.PendientesAsync(db));
-
-        // Cambios después de la última vez que se puso en la bandeja (todavía sin ponerse) también se pierden; la roja no llegó.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
         (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1500;
-        (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == roja.Id)).Estado = EstadoEnvioEleventa.Pendiente;
         await db.SaveChangesAsync();
-        Assert.Equal(new CatalogoSinMandar(2, 1), await CatalogoParaEleventa.PendientesAsync(db));
-    }
+        (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == hb.Id)).Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
 
-    [Fact]
-    public async Task Los_especiales_de_eleventa_no_entran_a_la_bandeja()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        var sin = new Departamento { Nombre = "Sin departamento" };
-        var comunes = new Departamento { Nombre = "Productos Comunes" };
-        db.Departamentos.AddRange(sin, comunes);
-        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "2", IdNuevo = sin.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "9", IdNuevo = comunes.Id });
-        await db.SaveChangesAsync();
-        Task<bool> DeEllosAsync() => db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == sin.Id || e.DepartamentoId == comunes.Id);
-
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        Assert.False(await DeEllosAsync());
-        // Desactivados aquí: allá no se borran.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        sin.Activo = comunes.Activo = false;
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        Assert.False(await DeEllosAsync());
-    }
-
-    [Fact]
-    public async Task Un_departamento_desactivado_que_se_empareja_al_entrar_un_producto_no_se_borra_despues()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        // La pluma se quedó en un departamento que aquí está desactivado; el puente lo encontró allá (o lo creó) al mandarla.
-        var viejo = new Departamento { Nombre = "Viejo", Activo = false };
-        db.Departamentos.Add(viejo);
-        (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).DepartamentoId = viejo.Id;
-        await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        var envio = await db.EnviosAEleventa.FirstAsync(e => e.VarianteId == c.Azul.Id);
-        await CatalogoParaEleventa.AlEntrarAsync(db, envio, new ProductoEnEleventa(345, true, false, [], 8), Ahora);
-        foreach (var e in await db.EnviosAEleventa.ToListAsync())
-            e.Estado = EstadoEnvioEleventa.Enviada;
-        await db.SaveChangesAsync();
-        Assert.Equal("8", await db.MapeosImportacion.Where(m => m.Entidad == nameof(Departamento) && m.IdNuevo == viejo.Id).Select(m => m.IdOrigen).SingleAsync());
-
-        // Cualquier cambio después (aquí, su nombre) no lo borra allá: no pasó de activo a desactivado.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        viejo.Nombre = "Viejo y olvidado";
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == viejo.Id && e.Estado == EstadoEnvioEleventa.Pendiente));
+        // El cambio de la azul lo sostiene; el alta sola de la roja no (N2, respuesta 2 de la revisora del PR 3), ni lo por revisar del lápiz:
+        // no llega solo, y lo protege la lectura hasta que se resuelva.
+        Assert.Equal(3, await db.EnviosAEleventa.CountAsync());
+        Assert.Equal(1, (await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null)).Faltan);
+        // Si la lectura no puede leer eleventa, dice por qué tarda.
+        Assert.Equal("eleventa no contesta desde las 16:31",
+            (await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, HoraMexico.AUtc(new DateTime(2026, 12, 11, 16, 31, 0)))).Tardan);
     }
 
     [Fact]
@@ -645,40 +671,6 @@ public class CatalogoParaEleventaTests
         Assert.Equal(6, CatalogoParaEleventa.EmparejadoActivo([9, 6, 7], id => id != 7));
         Assert.Equal(9, CatalogoParaEleventa.EmparejadoActivo([9, 6], id => id == 9));
         Assert.Null(CatalogoParaEleventa.EmparejadoActivo([9, 6], _ => false));
-    }
-
-    [Fact]
-    public async Task El_aviso_de_un_especial_renombrado_se_quita_al_regresarle_su_nombre()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        var comunes = new Departamento { Nombre = "Productos Comunes" };
-        db.Departamentos.Add(comunes);
-        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "9", IdNuevo = comunes.Id });
-        await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-
-        // Se renombró aquí: el puente no lo renombra allá, queda por revisar y avisa.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        comunes.Nombre = "Varios";
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        var envio = await db.EnviosAEleventa.SingleAsync(e => e.DepartamentoId == comunes.Id);
-        (envio.Estado, envio.Error) = (EstadoEnvioEleventa.PorRevisar, "«Productos Comunes» es un departamento especial de eleventa");
-        await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, envio);
-        await db.SaveChangesAsync();
-        Assert.True(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
-
-        // Se le regresa su nombre: no entra a la bandeja y el aviso se quita.
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        comunes.Nombre = "Productos Comunes";
-        await db.SaveChangesAsync();
-        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
-        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
-        Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == comunes.Id && e.Estado == EstadoEnvioEleventa.Pendiente));
-        Assert.False(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
     }
 
     // ── Terminar el puente, sección 1: el nombre propio en el POS ──
@@ -709,6 +701,73 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
+    public async Task El_primer_intento_de_un_alta_fija_su_nombre_su_codigo_y_su_hora_y_los_reintentos_van_con_esos()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        var version = await db.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync();
+        var primero = Ahora.AddMilliseconds(345);
+
+        var alta = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, primero)).Producto!;
+        await CatalogoParaEleventa.FijarElAltaAsync(db, c.Azul.Id, alta, primero);
+
+        await using (var lectura = b.Contexto())
+        {
+            var azul = await lectura.Variantes.SingleAsync(v => v.Id == c.Azul.Id);
+            // Al segundo, como el recibo «Alta inicial» de eleventa.
+            Assert.Equal(("Pluma punto fino Azul", "7501234567890", Ahora), (azul.NombreEnEleventa, azul.CodigoDelAlta, azul.HoraDelAltaUtc));
+            // Es del puente: no sube la versión ni vuelve a poner la variante en la bandeja.
+            Assert.Equal(version, await lectura.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync());
+            Assert.Empty(await BandejaAsync(lectura));
+        }
+
+        // Entre un intento y otro le agregan un código de fábrica que va antes por orden, y la renombran aquí.
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = "7500000000017", Origen = OrigenCodigo.Fabrica, PresentacionId = c.Pieza.Id });
+        (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).Nombre = "Pluma fina";
+        await db.SaveChangesAsync();
+        var reintento = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora.AddHours(2))).Producto!;
+        await CatalogoParaEleventa.FijarElAltaAsync(db, c.Azul.Id, reintento, Ahora.AddHours(2));
+
+        // El reintento se reconoce a sí mismo: el mismo código primero, el mismo nombre y la misma hora (terminar el puente, sección 3.1).
+        Assert.Equal(("7501234567890", "Pluma punto fino Azul", HoraMexico.ALocal(Ahora)), (reintento.Codigos[0], reintento.Nombre, reintento.CuandoLocal));
+        Assert.Contains("7500000000017", reintento.Codigos);
+        await using var despues = b.Contexto();
+        Assert.Equal(Ahora, (await despues.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).HoraDelAltaUtc);
+    }
+
+    [Fact]
+    public async Task Fijar_el_alta_sube_al_central_sin_mover_la_copia_ni_volver_a_encolar()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // La roja, nueva: su alta entra al guardarla.
+        var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+        db.AddRange(roja, new Presentacion { VarianteId = roja.Id, Nombre = "Pieza", EsBase = true, Factor = Cantidad.Piezas(1) },
+            new Precio { VarianteId = roja.Id, PrecioCentavos = 1200 });
+        await db.SaveChangesAsync();
+        await BandejaDelCentral.AplicarAsync(db, encendida: true);
+        var version = await db.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync();
+        db.PorSubir.RemoveRange(await db.PorSubir.ToListAsync());
+        await db.SaveChangesAsync();
+
+        // El primer intento de su alta.
+        var alta = (await CatalogoParaEleventa.ArmarAsync(db, roja.Id, Ahora)).Producto!;
+        await CatalogoParaEleventa.FijarElAltaAsync(db, roja.Id, alta, Ahora);
+
+        await using var lectura = b.Contexto();
+        // Las dos columnas suben (terminar el puente, respuesta 6 de la revisora), y la fila de la variante queda por subir.
+        Assert.True(LoQueSubeAlCentral.Sube(typeof(Variante), nameof(Variante.CodigoDelAlta)));
+        Assert.True(LoQueSubeAlCentral.Sube(typeof(Variante), nameof(Variante.HoraDelAltaUtc)));
+        Assert.Contains(await lectura.PorSubir.Select(m => new { m.Tabla, m.Llave }).ToListAsync(),
+            m => m.Tabla == "Variantes" && m.Llave == $"[\"{roja.Id.ToString().ToUpperInvariant()}\"]");
+        // No van en la copia de las cajas: la versión no sube, y la variante no vuelve a la bandeja.
+        Assert.Equal(version, await lectura.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync());
+        Assert.Single(await lectura.EnviosAEleventa.Where(e => e.VarianteId == roja.Id).ToListAsync());
+    }
+
+    [Fact]
     public async Task La_bandeja_dice_tambien_el_nombre_de_eleventa_cuando_es_otro()
     {
         var (b, c) = await TiendaAsync();
@@ -722,27 +781,4 @@ public class CatalogoParaEleventaTests
         Assert.Equal("Producto «Pluma punto fino Azul (en eleventa: PLUMA PF AZUL)»", await CatalogoParaEleventa.QueEsAsync(db, envio));
     }
 
-    [Fact]
-    public async Task El_ensayo_no_cuenta_un_nombre_distinto_como_cambio()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        db.MapeosImportacion.AddRange(
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
-        (await db.CodigosBarras.SingleAsync()).Codigo = "PLU-AZ";
-        await db.SaveChangesAsync();
-        var e = new DatosEleventa
-        {
-            Departamentos = [new(5, "Escritura", true)],
-            Productos = [new(345, "PLU-AZ", "PLUMA PF AZUL", 'U', 1, 6, 12, 0, 5, false)],
-            Existencias = [],
-            Promociones = [],
-        };
-
-        var ensayo = await CatalogoParaEleventa.EnsayoAsync(db, e);
-
-        Assert.Equal(0, ensayo.Cambios);
-    }
 }

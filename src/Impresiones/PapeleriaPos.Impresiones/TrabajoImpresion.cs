@@ -106,6 +106,42 @@ public class TrabajoImpresion
     /// </summary>
     public static string NombreEnTexto(int? numeroDelDia) => numeroDelDia is { } n ? $"«Impresión {n}»" : "una impresión";
 
+    /// <summary>
+    /// Lo que se queda en lugar del nombre del documento de un cliente unos días después de cobrarlo o de dejarlo como no vendido (auditoría 2,
+    /// A6-15), como la miniatura. Si el nombre parecía un servicio (<see cref="ServiciosReconocidos.De"/>), el de <see cref="NombreDeServicio"/>.
+    /// </summary>
+    public const string NombreQuitado = "(nombre quitado)";
+
+    /// <summary>
+    /// El nombre que se queda por cada servicio reconocido: uno que <see cref="ServiciosReconocidos.De"/> reconoce como el mismo servicio, para
+    /// que el reporte de las impresiones los siga contando después de quitar el nombre de verdad (que puede llevar la CURP del cliente).
+    /// </summary>
+    private static readonly Dictionary<string, string> NombresDeServicio = new(StringComparer.Ordinal)
+    {
+        [ServiciosReconocidos.Curp.Clave] = "CURP",
+        [ServiciosReconocidos.ReciboCfe.Clave] = "Recibo CFE",
+        [ServiciosReconocidos.ActaNacimiento.Clave] = "Acta de nacimiento",
+        [ServiciosReconocidos.ConstanciaSat.Clave] = "Constancia de situación fiscal",
+        [ServiciosReconocidos.VigenciaImss.Clave] = "Vigencia de derechos IMSS",
+        [ServiciosReconocidos.Cita.Clave] = "Cita verificación",
+    };
+
+    /// <summary>El nombre que se queda para ese servicio (<see cref="NombresDeServicio"/>); <see cref="NombreQuitado"/> si no tiene uno.</summary>
+    public static string NombreDeServicio(ServicioReconocido servicio) => NombresDeServicio.GetValueOrDefault(servicio.Clave, NombreQuitado);
+
+    /// <summary>Todos los que puede dejar <see cref="NombreNeutro"/>: lo que ya tiene uno de estos no se vuelve a revisar.</summary>
+    public static IReadOnlyList<string> NombresNeutros { get; } = [NombreQuitado, .. NombresDeServicio.Values.Distinct()];
+
+    /// <summary>
+    /// El nombre sin nada del cliente: el del servicio que parecía, o <see cref="NombreQuitado"/>. El de un trabajo del panel de los trámites
+    /// («T-0042 · CURP») ya es del POS y se queda igual (así el reporte tampoco lo cuenta como servicio, que se cobró con su producto).
+    /// </summary>
+    /// <param name="caras">Las que salieron, si se saben: con más de <see cref="ServiciosReconocidos.MaximoCaras"/> no es servicio.</param>
+    public static string NombreNeutro(string? documento, int? caras) =>
+        TrabajoDeTramite.SeLlamaComoUnTramite(documento) ? documento!
+        : ServiciosReconocidos.De(documento, caras) is { } servicio ? NombreDeServicio(servicio)
+        : NombreQuitado;
+
     public string? UsuarioWindows { get; set; }
     public DateTime ImpresoUtc { get; set; }
 

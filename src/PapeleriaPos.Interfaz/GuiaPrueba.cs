@@ -585,12 +585,6 @@ public static class GuiaPrueba
             "Se ve antes de guardarla; dice «Guardada: así llega a las cajas (240×…, … KB)». En Ctrl+M la pieza enseña la foto en lugar de sus "
             + "iniciales, en la búsqueda sale chica a la izquierda y en el verificador grande; los demás siguen con iniciales. Al quitarla "
             + "vuelven sus iniciales."),
-        new("foto-celular", "Productos (F3)",
-            "Con un celular en el mismo wifi: en la ficha del «Compás Maped De precisión», «Con el celular…» y escanea el QR. Entra como "
-            + "«encargado» / 2222, toca «Fotos», escribe «compás» y elígelo; «Tomar la foto» con el celular en vertical, revisa y «Guardar». En "
-            + "la PC, Ctrl+M › «Mostrador».",
-            "Salen «Contar» y «Fotos»; la cámara se abre desde la página; la foto se ve derecha; dice «Guardada: ya llega a las cajas». En unos "
-            + "segundos la pieza del compás enseña su foto en la PC. Como cajero (1111) no sale «Fotos»."),
         new("empezar-temporada", "Productos (F3)",
             "Como encargado (sin cortar), en Productos (F3) toca «Temporadas» (arriba, en la barra de Productos) y elige «Navidad». Revisa la lista. En el "
             + "cuadro «Precio» del primero escribe un precio nuevo y Enter; en el siguiente escribe 1 y oprime Ctrl+Enter. Corrige el que salió "

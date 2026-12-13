@@ -208,11 +208,10 @@ public sealed class FotosAlSubirTests(ServicioDePrueba servicio) : IClassFixture
         Assert.Contains((await pantalla.LeerAsync()).Elementos, e => e.Etiqueta == "label" && e.Texto.Contains("Elegir una foto…"));
         // El cuadro de la foto recibe Ctrl+V.
         Assert.Equal("0", (await pantalla.PorIdAsync($"foto-{producto.VarianteId:N}")).Atributos["tabindex"]);
-        // «Con el celular…» enseña dónde abrir la página para tomarla (su código QR y su dirección, si esta PC tiene red).
-        await pantalla.OprimirAsync(await pantalla.BotonAsync("Con el celular…"));
-        await pantalla.EsperarAsync(t => t.Contains("toca «Fotos»", StringComparison.Ordinal) || t.Contains("No se encontró la red", StringComparison.Ordinal),
-            "dónde abrir la página en el celular");
-        await pantalla.OprimirAsync(await pantalla.BotonAsync("Ocultar el código"));
+        // Con el celular se toma en la app (auditoría 2, 2G: las páginas del servicio ya solo se abren en esta PC): lo dice, y ya no hay
+        // código QR ni dirección que abrir.
+        Assert.Contains("Con el celular, en la app: «Fotos».", await pantalla.TextoAsync());
+        Assert.DoesNotContain((await pantalla.LeerAsync()).Elementos, e => e.Etiqueta == "button" && e.Texto.Contains("Con el celular"));
 
         // Lo que no se pudo pegar lo dice; lo que se pegó (ya achicado por la página) se ve antes de guardarlo.
         await pantalla.Dispatcher.InvokeAsync(() => ficha.ImagenPegada(null));

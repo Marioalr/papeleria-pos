@@ -52,6 +52,9 @@ public enum TareaInventario
 
     /// <summary>Recibir la mercancía de un proveedor con el XML de su factura (2026-11-27), como un traspaso con su archivo.</summary>
     Factura,
+
+    /// <summary>Emparejar las claves de facturas viejas con sus productos, sin recibirlas (temporal).</summary>
+    SoloEmparejar,
 }
 
 /// <summary>Una página de atrás: lo que la caja le pide desde sus teclas.</summary>
@@ -284,6 +287,8 @@ public static class PaginasDeAtras
             AccionControlada.RecibirMercancia),
         new(TareaInventario.Factura, "tramite", "Recibir con factura", "Cargar el XML de la factura del proveedor y revisar lo que llegó.",
             AccionControlada.RecibirConFactura),
+        new(TareaInventario.SoloEmparejar, "tramite", "Solo emparejar", "Emparejar las claves de facturas viejas con sus productos, sin recibirlas.",
+            AccionControlada.ModificarRecepcionConFactura),
         new(TareaInventario.Traspasos, "transferir", "Traspasos", "Mandar mercancía a otra sucursal con un archivo, y recibir la que llega.",
             AccionControlada.Traspaso),
         new(TareaInventario.ConteoDelDia, "contar", "Conteo del día", "Los productos que tocan hoy. Se cuenta cuando haya calma.",
@@ -332,8 +337,9 @@ public static class PaginasDeAtras
     };
 
     /// <summary>
-    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se abre con «Recibir
-    /// mercancía en el POS» (recibir-mercancia-con-eleventa.md, R2). «Recibir con factura» siempre se ofrece (en el piloto, sin él, es solo el documento).
+    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se ofrecen siempre,
+    /// con la etiqueta del «Interruptor con eleventa», que adentro se prende (terminar el puente, sección 6, M8). «Recibir con factura» siempre
+    /// se ofrece.
     /// </summary>
     public static IReadOnlySet<TareaInventario> Reciben { get; } = new HashSet<TareaInventario>
     {

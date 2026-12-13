@@ -23,7 +23,8 @@ namespace PapeleriaPos.Eleventa;
 /// </param>
 /// <param name="Departamento">
 /// El departamento de aquí: su <c>DEPARTAMENTOS.ID</c> si ya se emparejó (<see cref="DepartamentoParaEleventa.Id"/>) y su nombre,
-/// para emparejarlo con uno activo de allá que se llame igual o, si no hay, crearlo como lo crea eleventa.
+/// para emparejarlo con uno activo de allá que se llame igual o, si no hay, crearlo como lo crea eleventa. Solo en un alta: a lo que ya
+/// está allá no se le cambia el departamento (terminar el puente, sección 5, «Solo en altas»).
 /// </param>
 /// <param name="Medida">
 /// <c>MEDIDA_ID</c> de eleventa: 1 pieza, 3 metro, 4 kilo, 5 litro. Con <paramref name="AGranel"/>, <c>TVENTA</c> «D»; si no, «U».
@@ -40,24 +41,32 @@ namespace PapeleriaPos.Eleventa;
 /// </param>
 /// <param name="DarDeBaja">Aquí ya no se vende: si está en eleventa, se elimina como lo hace eleventa.</param>
 /// <param name="CuandoLocal">La hora del alta o la baja (la de la PC del servicio, hora de México).</param>
+/// <param name="SoloEmparejar">
+/// Con el «Interruptor con eleventa» apagado (terminar el puente, sección 3.2, M6): si el alta resulta ser un cambio (el producto ya estaba
+/// allá, sin la marca de esta alta), solo se empareja y allá no se cambia nada. Prendido o terminando de mandar, se escribe.
+/// </param>
 public sealed record ProductoParaEleventa(int? ProductoId, IReadOnlyList<string> Codigos, string Nombre, DepartamentoParaEleventa Departamento,
-    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal);
+    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal,
+    bool SoloEmparejar = false);
 
+/// <summary>
+/// El departamento de aquí, para el alta de un producto: allá los departamentos solo se crean dentro de un alta, y desde aquí nunca se
+/// renombran ni se borran (terminar el puente, sección 5, «Solo en altas», respuesta 2 del dueño).
+/// </summary>
 /// <param name="Id">El <c>DEPARTAMENTOS.ID</c> con que ya se emparejó (el más bajo); vacío, se busca por su nombre.</param>
-/// <param name="Activo">Aquí se usa; desactivado, en eleventa se borra como allá (<see cref="EnvioEleventa.PonerDepartamentoAsync"/>).</param>
 /// <param name="Emparejados">
 /// Todos los de allá emparejados con él, de menor a mayor: se usa el primero que siga activo allá (como la lectura,
 /// <see cref="CatalogoParaEleventa.EmparejadoActivo"/>). Vacío, solo <paramref name="Id"/>.
 /// </param>
-public sealed record DepartamentoParaEleventa(int? Id, string Nombre, bool Activo = true, IReadOnlyList<int>? Emparejados = null)
+public sealed record DepartamentoParaEleventa(int? Id, string Nombre, IReadOnlyList<int>? Emparejados = null)
 {
     /// <summary>Los de allá que pueden ser el suyo, de menor a mayor.</summary>
     public IReadOnlyList<int> Candidatos => Emparejados is { Count: > 0 } todos ? todos : Id is { } id ? [id] : [];
 
     public bool Equals(DepartamentoParaEleventa? otro) =>
-        otro is not null && Id == otro.Id && Nombre == otro.Nombre && Activo == otro.Activo && Candidatos.SequenceEqual(otro.Candidatos);
+        otro is not null && Id == otro.Id && Nombre == otro.Nombre && Candidatos.SequenceEqual(otro.Candidatos);
 
-    public override int GetHashCode() => HashCode.Combine(Id, Nombre, Activo);
+    public override int GetHashCode() => HashCode.Combine(Id, Nombre);
 }
 
 /// <summary>Cómo quedó un producto en eleventa.</summary>
@@ -66,12 +75,12 @@ public sealed record DepartamentoParaEleventa(int? Id, string Nombre, bool Activ
 /// <param name="Baja">Quedó eliminado (en este intento o ya lo estaba).</param>
 /// <param name="Cambios">Lo que se le cambió, dicho para la tienda («precio $12.00 → $13.50»); vacío si ya estaba igual.</param>
 /// <param name="Departamento">
-/// El <c>DEPARTAMENTOS.ID</c> que le tocó a su departamento de aquí (para guardarlo emparejado); vacío si no se pudo
-/// (<paramref name="FaltaElDepartamento"/>).
+/// En un alta, el <c>DEPARTAMENTOS.ID</c> que le tocó a su departamento de aquí (para guardarlo emparejado); vacío si no se pudo
+/// (<paramref name="FaltaElDepartamento"/>) o si no fue un alta: a lo que ya está allá no se le toca el departamento, y el suyo de allá no
+/// dice nada del de aquí.
 /// </param>
 /// <param name="FaltaElDepartamento">
-/// Por qué su departamento no está allá (su nombre no cabe en las 20 letras de eleventa): el producto se quedó en el que tenía (o, en un
-/// alta, sin departamento).
+/// En un alta, por qué su departamento no está allá (su nombre no cabe en las 20 letras de eleventa): el producto se quedó sin departamento.
 /// </param>
 /// <param name="DepartamentoCreado">Su departamento no estaba allá y se creó en este intento.</param>
 /// <param name="Nombre">
@@ -92,6 +101,12 @@ public static partial class EnvioEleventa
     /// <summary>Lo que dice el kardex del recibo de un alta (docs/migracion-eleventa.md, «Cómo da de alta…»).</summary>
     public const string AltaInicial = "Alta inicial de producto";
 
+    /// <summary>
+    /// Con lo que termina lo que dice una baja que espera a que una caja de eleventa cobre la venta que tiene en pantalla
+    /// (<see cref="ProductoEnUnaVentaAbierta"/>): esa baja no sostiene «Terminando de mandar» (terminar el puente, sección 6, N2).
+    /// </summary>
+    public const string EsperaQueCobren = "se da de baja en cuanto esa caja cobre o lo quite.";
+
     /// <summary>Lo más largo que eleventa guarda como nombre de un departamento: corta lo demás (visto, 2026-11-30). Aquí no se corta.</summary>
     public const int LargoDelDepartamento = 20;
 
@@ -101,12 +116,12 @@ public static partial class EnvioEleventa
     /// <list type="bullet">
     /// <item><b>Alta:</b> la fila de <c>PRODUCTOS</c> y, si lleva inventario, su existencia en cero con el recibo «Alta inicial de
     /// producto» (recibo, su renglón y el kardex). La existencia la sigue llevando eleventa: aquí no se escribe ninguna.</item>
-    /// <item><b>Cambios:</b> solo las columnas que cambiaron: el departamento, el precio, el mayoreo y el costo (con lo que tenían
-    /// antes en <c>*_ANTERIOR</c>, como eleventa). El nombre no: se escribe una sola vez, en el alta, y eleventa conserva el suyo
-    /// (terminar el puente, docs/propuestas/puente-terminacion.md, sección 1). Si el código de allá no es ninguno de los de aquí, no se
-    /// escribe nada: queda por revisar (<see cref="ChoqueConEleventa"/>).</item>
-    /// <item><b>El departamento:</b> el emparejado si sigue activo allá, o el activo que se llame igual; si no hay, se crea como lo crea
-    /// eleventa, en la misma transacción. Un nombre de más de 20 letras no se crea ni se corta: se avisa.</item>
+    /// <item><b>Cambios:</b> solo las columnas que cambiaron: el precio, el mayoreo y el costo (con lo que tenían antes en
+    /// <c>*_ANTERIOR</c>, como eleventa). El nombre no: se escribe una sola vez, en el alta, y eleventa conserva el suyo (terminar el
+    /// puente, docs/propuestas/puente-terminacion.md, sección 1). El departamento tampoco: allá se queda con el suyo (sección 5, «Solo en
+    /// altas»). Si el código de allá no es ninguno de los de aquí, no se escribe nada: queda por revisar (<see cref="ChoqueConEleventa"/>).</item>
+    /// <item><b>El departamento, solo en un alta:</b> el emparejado si sigue activo allá, o el activo que se llame igual; si no hay, se crea
+    /// como lo crea eleventa, en la misma transacción. Un nombre de más de 20 letras no se crea ni se corta: se avisa.</item>
     /// <item><b>Baja:</b> como eleventa: al código se le agrega un guion y una cola al azar, y se llena <c>ELIMINADO_EN</c>. Con
     /// existencia distinta de cero no se elimina (eleventa tampoco): queda por revisar para ajustarla a cero. Si está en la venta en
     /// pantalla de una caja, espera (<see cref="ProductoEnUnaVentaAbierta"/>).</item>
@@ -199,16 +214,26 @@ public static partial class EnvioEleventa
             throw new ChoqueConEleventa($"«{p.Nombre}» se vende a granel {(p.Medida switch { 5 => "por litro", 4 => "por kilo", _ => "por pieza" })}: un alta así "
                 + "no se ha observado en eleventa y no se le manda. Dalo de alta allá a mano, o revisa su unidad.");
 
-        // La marca: el código es la llave allá. Si ya hay uno con ese código y el mismo nombre, es el que dejó un intento que se cortó
-        // al confirmar: se toma y se pone al día. Con otro nombre, es otro producto: no se escribe.
+        // El código es la llave allá. Si ya hay uno con ese código y el mismo nombre (el «nombre en eleventa» fijo de esta alta), puede ser el que
+        // dejó un intento que se cortó al confirmar, o uno que ya estaba allá. Con otro nombre, es otro producto: no se escribe.
         if (await LeerProductoAsync(sql, "CODIGO = @codigo", ("codigo", codigo)) is { } ya)
         {
             if (ya.Eliminado || !string.Equals(ya.Nombre, Recortar(p.Nombre, 255), StringComparison.OrdinalIgnoreCase))
                 throw new ChoqueConEleventa(ya.Eliminado
                     ? $"El código «{codigo}» es de un producto eliminado en eleventa que no se pudo liberar: revísalo allá."
                     : $"El código «{codigo}» ya es de «{ya.Nombre}» en eleventa: «{p.Nombre}» no se dio de alta allá. Revisa cuál es el bueno.");
-            var cambiado = await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya);
-            return cambiado with { Alta = true };
+            // Con la marca de esta alta (su recibo «Alta inicial», con su hora fija y la caja del puente; N1 b), es la suya: se pone al día y el
+            // departamento se pone como en el intento que se cortó.
+            if (await EsSuAltaAsync(sql, ya.Id, caja, AlSegundo(p.CuandoLocal)))
+            {
+                var cambiado = await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya, delAlta: true);
+                return cambiado with { Alta = true };
+            }
+            // Sin ella, ya estaba allá: el alta resultó un cambio (M6). Con el interruptor apagado solo se empareja; prendido o terminando de
+            // mandar, se escribe como cualquier cambio (sin tocarle el departamento).
+            return p.SoloEmparejar
+                ? new ProductoEnEleventa(ya.Id, Alta: false, Baja: false, [], null, Nombre: ya.Nombre)
+                : await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya);
         }
 
         var (departamento, creado, falta) = await DepartamentoAsync(sql, p.Departamento);
@@ -259,13 +284,27 @@ public static partial class EnvioEleventa
         return new ProductoEnEleventa(id, Alta: true, Baja: false, [$"alta con el código {codigo}"], departamento, falta, creado, Recortar(p.Nombre, 255));
     }
 
-    private static async Task<ProductoEnEleventa> CambiarAsync(Sql sql, ProductoParaEleventa p, FilaDeProducto f)
+    /// <summary>
+    /// Si ese producto lleva la marca de esta alta (terminar el puente, sección 3.3, N1 b): el renglón «Alta inicial» del kardex con la hora
+    /// fija del alta y la caja del puente. Un producto que no lleva inventario no tiene recibo: sin marca, se toma por uno que ya estaba allá.
+    /// </summary>
+    private static async Task<bool> EsSuAltaAsync(Sql sql, int productoId, CajaEnEleventa caja, DateTime cuando) =>
+        await sql.ValorAsync("""
+            SELECT FIRST 1 1 FROM INVENTARIO_HISTORIAL
+            WHERE PRODUCTO_ID = @p AND DESCRIPCION = @alta AND CUANDO_FUE = @cuando AND CAJA_ID = @caja
+            """, [("p", productoId), ("alta", AltaInicial), ("cuando", cuando), ("caja", caja.CajaId)]) is not null;
+
+    /// <param name="delAlta">
+    /// El reintento de un alta que se cortó al confirmar: su departamento se pone como en el alta. En un cambio, no: allá se queda con el
+    /// suyo, y no se crea ninguno (terminar el puente, sección 5, «Solo en altas»).
+    /// </param>
+    private static async Task<ProductoEnEleventa> CambiarAsync(Sql sql, ProductoParaEleventa p, FilaDeProducto f, bool delAlta = false)
     {
         // El código de allá ya no es ninguno de los de aquí: es otro producto o se le cambió el código aquí. No se escribe nada.
         if (!p.Codigos.Contains(f.Codigo, StringComparer.Ordinal))
             throw new ChoqueConEleventa($"En eleventa «{f.Nombre}» tiene el código {f.Codigo}, que aquí ya no tiene: no se le escribió nada. El código no se "
                 + "cambia desde aquí (allá es la llave del producto y sus ventas lo guardan); regrésalo aquí o cámbialo en eleventa.");
-        var (departamento, creado, falta) = await DepartamentoAsync(sql, p.Departamento);
+        var (departamento, creado, falta) = delAlta ? await DepartamentoAsync(sql, p.Departamento) : (null, false, null);
         var columnas = new List<string>();
         var valores = new List<(string, object?)> { ("id", f.Id) };
         var cambios = new List<string>();
@@ -325,8 +364,7 @@ public static partial class EnvioEleventa
                 SELECT FIRST 1 t.CAJA_ID FROM VENTATICKETS t JOIN VENTATICKETS_ARTICULOS a ON a.TICKET_ID = t.ID
                 WHERE t.ESTA_ABIERTO = 't' AND a.PRODUCTO_CODIGO = @codigo
                 """, [("codigo", f.Codigo)]) is { } cajaAbierta)
-            throw new ProductoEnUnaVentaAbierta($"«{f.Nombre}» está en la venta que la caja {cajaAbierta} de eleventa tiene en pantalla: se da de baja en "
-                + "cuanto esa caja cobre o lo quite.");
+            throw new ProductoEnUnaVentaAbierta($"«{f.Nombre}» está en la venta que la caja {cajaAbierta} de eleventa tiene en pantalla: {EsperaQueCobren}");
         string eliminado;
         do
             eliminado = ConCola(f.Codigo);
@@ -335,64 +373,6 @@ public static partial class EnvioEleventa
             [("eliminado", eliminado), ("cuando", AlSegundo(p.CuandoLocal)), ("id", f.Id)]);
         return new ProductoEnEleventa(f.Id, Alta: false, Baja: true, [$"baja (su código {f.Codigo} quedó libre)"], f.Departamento);
     }
-
-    /// <summary>
-    /// Un departamento ya emparejado, como lo dice el POS: su nombre (visto el 27: solo <c>NOMBRE</c>) o, si aquí se desactivó, el borrado
-    /// de eleventa (visto el 27 y el 30): <c>NOMBRE</c> «&lt;nombre&gt; Eliminado dd/mm/aaaa hh:mm:ss», <c>ACTIVO</c> 0, y sus productos al
-    /// «- Sin Departamento -». Si allá ya no está activo, no hay nada que hacer (el siguiente producto que lo necesite lo vuelve a crear).
-    /// Regresa lo que cambió; un nombre de más de 20 letras no se escribe (<see cref="ChoqueConEleventa"/>).
-    /// </summary>
-    /// <param name="enCual">Con el <c>DEPARTAMENTOS.ID</c> sobre el que se actuó (el emparejado activo más bajo), si hubo uno.</param>
-    public static async Task<IReadOnlyList<string>> PonerDepartamentoAsync(FbConnection c, CajaEnEleventa caja, DepartamentoParaEleventa d, DateTime cuandoLocal,
-        CancellationToken ct = default, Action<int>? enCual = null) =>
-        await ConReintentosAsync(async () =>
-        {
-            await using var tx = await c.BeginTransactionAsync(new FbTransactionOptions
-            {
-                TransactionBehavior = FbTransactionBehavior.Write | FbTransactionBehavior.Concurrency | FbTransactionBehavior.NoWait,
-            }, ct);
-            await using var sql = new Sql(c, tx, ct);
-            await RevisarHuellaAsync(c, tx, caja, ct);
-            var cambios = new List<string>();
-            // El emparejado que sigue activo allá, el de número más bajo (como la lectura).
-            var activos = new List<(int Id, string Nombre)>();
-            foreach (var candidato in d.Candidatos)
-                if (await sql.FilaAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = @id", [("id", candidato)]) is { } f && Activo(f[1]))
-                    activos.Add((candidato, f[0] is string n ? n.Trim() : ""));
-            if (activos.Count > 0)
-            {
-                var (id, antes) = activos[0];
-                enCual?.Invoke(id);
-                // Los especiales de eleventa (de ellos dependen las bajas, las altas sin departamento y las ventas con artículo común) no se
-                // renombran ni se borran desde aquí, aunque estén emparejados o aquí se llamen de otro modo.
-                if ((CatalogoParaEleventa.EsEspecial(antes) || CatalogoParaEleventa.EsEspecial(d.Nombre))
-                    && (!d.Activo || !string.Equals(antes, Departamento.NombreLimpio(d.Nombre), StringComparison.Ordinal)))
-                    throw new ChoqueConEleventa($"«{antes}» es un departamento especial de eleventa: desde aquí no se renombra ni se borra (de él dependen "
-                        + "las bajas, las altas sin departamento o las ventas con artículo común).");
-                if (!d.Activo)
-                {
-                    var sin = await SinDepartamentoDelCatalogoAsync(sql);
-                    await sql.EjecutarAsync("UPDATE DEPARTAMENTOS SET NOMBRE = @nombre, ACTIVO = '0' WHERE ID = @id",
-                        [("nombre", Recortar($"{antes} Eliminado {AlSegundo(cuandoLocal).ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)}", 255)), ("id", id)]);
-                    var movidos = await sql.EjecutarAsync("UPDATE PRODUCTOS SET DEPT = @sin WHERE DEPT = @id", [("sin", sin), ("id", id)]);
-                    cambios.Add($"borrado (sus {movidos} productos pasaron al departamento {sin})");
-                }
-                else
-                {
-                    var nombre = Departamento.NombreLimpio(d.Nombre);
-                    if (nombre.Length > LargoDelDepartamento)
-                        throw new ChoqueConEleventa($"El departamento «{nombre}» tiene más de {LargoDelDepartamento} letras: eleventa lo cortaría. Ponle un nombre más corto aquí.");
-                    if (!string.Equals(antes, nombre, StringComparison.Ordinal))
-                    {
-                        await sql.EjecutarAsync("UPDATE DEPARTAMENTOS SET NOMBRE = @nombre WHERE ID = @id", [("nombre", nombre), ("id", id)]);
-                        cambios.Add($"nombre «{antes}» → «{nombre}»");
-                    }
-                }
-            }
-            SigueEsperando(caja);
-            await tx.CommitAsync(ct);
-            return (IReadOnlyList<string>)cambios;
-        }, ct);
 
     /// <summary>
     /// El «- Sin Departamento -» de eleventa, activo, buscado por su nombre (no se fija su número). Si no hay, no se escribe: lo del catálogo

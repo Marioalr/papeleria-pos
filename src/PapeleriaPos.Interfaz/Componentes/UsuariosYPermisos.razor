@@ -117,8 +117,8 @@
                     @if (_vista == Vista.Pin && elegido is not null)
                     {
                         <div class="vn-usuarios-forma">
-                            <label>PIN nuevo de @elegido.Nombre <input id="usuario-pin" @ref="_campoPin" type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin1" /></label>
-                            <label>El PIN otra vez <input type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin2" /></label>
+                            <label>PIN nuevo de @elegido.Nombre (@CifrasDe(elegido) cifras) <input id="usuario-pin" @ref="_campoPin" type="password" inputmode="numeric" maxlength="@CifrasDe(elegido)" autocomplete="off" @bind="_pin1" /></label>
+                            <label>El PIN otra vez <input type="password" inputmode="numeric" maxlength="@CifrasDe(elegido)" autocomplete="off" @bind="_pin2" /></label>
                         </div>
                         <div class="vn-botonera">
                             <button class="vn-boton primario" disabled="@_ocupado" @onclick="CambiarPinAsync">@(elegido.SinPin ? "Ponerle PIN" : "Cambiar PIN")</button>
@@ -145,6 +145,14 @@
                                 cambia en eleventa y llega solo, y si allá lo dan de baja, aquí también; su PIN y sus permisos son de aquí.
                             </p>
                         }
+                    }
+                    @if (elegido is not null && Administra(elegido))
+                    {
+                        <p class="vn-usuarios-nota" id="usuarios-administra">
+                            Administra (tiene en «Puede» @PermisosDeQuienAdministra): su PIN es de @PinDeQuienAdministra.Cifras cifras. Si entró con uno
+                            de @FichasEntrada.CifrasPin, su sesión se cierra y al entrar otra vez lo cambia en la caja principal; en las demás cajas no
+                            entra ni autoriza hasta hacerlo.
+                        </p>
                     }
                     @if (elegido?.PrimeraCuenta == true)
                     {
@@ -454,7 +462,18 @@
     /// El PIN, dos veces: que sean iguales y de 4 cifras lo dice aquí, antes de mandarlo. La misma regla que el servicio y que
     /// <c>pin-usuario</c> (<see cref="FichasEntrada.RevisarPinNuevo"/>).
     /// </summary>
-    private string? RevisarPin() => FichasEntrada.RevisarPinNuevo(_pin1, _pin2);
+    private string? RevisarPin() => PinDeQuienAdministra.Revisar(_pin1, _pin2, Elegido is { } u && _vista == Vista.Pin && Administra(u), "");
+
+    /// <summary>Quien administra usa un PIN de 6 cifras (auditoría 2, A6-18): el que tiene alguno de esos permisos en «Puede».</summary>
+    private static bool Administra(UsuarioYPermisosDto usuario) =>
+        PinDeQuienAdministra.Acciones.Any(a => usuario.Permisos.Any(p => p.Accion == a && p.Nivel == NivelPermiso.Permitido));
+
+    /// <summary>«Usuarios y permisos», «Dar de alta y quitar cajas» o «Configuración de la tienda»: los de <see cref="PinDeQuienAdministra.Acciones"/>.</summary>
+    private static readonly string PermisosDeQuienAdministra =
+        string.Join(", ", PinDeQuienAdministra.Acciones.SkipLast(1).Select(a => $"«{Textos.Accion(a)}»"))
+        + $" o «{Textos.Accion(PinDeQuienAdministra.Acciones[^1])}»";
+
+    private static int CifrasDe(UsuarioYPermisosDto usuario) => PinDeQuienAdministra.CifrasPara(Administra(usuario));
 
     private Task DarDeAltaAsync()
     {

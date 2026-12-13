@@ -51,7 +51,8 @@ if ($Quitar) {
     }
     Remove-Item $acceso -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $destino) { throw "No se pudo borrar $destino`: cierra lo que la tenga abierta (el Explorador, otra ventana) y corre esto otra vez." }
-    Write-Host "Caja quitada. Su alta y su copia se quedan en $datos."
+    # Desde la auditoría 2 (A6-13) el alta y la copia son de la cuenta de Windows que usa la caja, en su perfil: este script no las ve.
+    Write-Host "Caja quitada. Su alta y su copia se quedan: en el perfil de la cuenta de Windows que la usa (%LocalAppData%\PapeleriaPos\Caja) o, si nunca se abrió desde una cuenta sin permisos de administrador, en $datos."
     return
 }
 

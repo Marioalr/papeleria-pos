@@ -191,16 +191,15 @@ public static class ApiImpresiones
             return Results.NoContent();
         });
 
-        // El desglose de la línea "Impresiones": todo lo que se imprimió en un día y cómo se cobró, para quien tiene «Consultar
-        // la bitácora» (con los usuarios de antes, el dueño y el encargado, como con los roles); el costo, con «Ver costos,
-        // utilidad y margen».
+        // El desglose de la línea "Impresiones": todo lo que se imprimió en un día y cómo se cobró, para quien tiene «Ver reportes de
+        // ventas» (auditoría 2, A9-09; al migrar, solo el dueño); el costo, con «Ver costos, utilidad y margen».
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones", async (Guid sucursalId, DateOnly fecha, Guid usuarioId, PosDbContext db) =>
         {
             var control = new ServicioControl(db);
-            if (!await control.PuedeAsync(usuarioId, AccionControlada.ConsultarBitacora))
-                throw new PermisoRequerido(AccionControlada.ConsultarBitacora, NivelPermiso.NoPermitido,
-                    $"El desglose de las impresiones lo ve quien tiene el permiso «{Permisos.Nombre(AccionControlada.ConsultarBitacora)}»: "
-                    + $"{Permisos.Nombres(await control.QuienesPuedenAsync(sucursalId, AccionControlada.ConsultarBitacora))}.");
+            if (!await control.PuedeAsync(usuarioId, AccionControlada.VerReportes))
+                throw new PermisoRequerido(AccionControlada.VerReportes, NivelPermiso.NoPermitido,
+                    $"El desglose de las impresiones lo ve quien tiene el permiso «{Permisos.Nombre(AccionControlada.VerReportes)}»: "
+                    + $"{Permisos.Nombres(await control.QuienesPuedenAsync(sucursalId, AccionControlada.VerReportes))}.");
             var veCosto = await VeCostoAsync(db, usuarioId);
             var trabajos = await ImpresionesDelPos.Registro(db).DelDiaAsync(sucursalId, fecha);
             var nombres = await NombresAsync(db, trabajos);

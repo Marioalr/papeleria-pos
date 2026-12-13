@@ -104,6 +104,7 @@ jobs:
           Que ($r.Codigo -eq 0) 'instalar-caja.ps1 termino bien'
           Que ((Ruta-Del-Servicio) -eq "`"$ExeServicio`"") 'el servicio corre desde Archivos de programa'
           Que (Regla-Del-Firewall) 'abrio el firewall para las cajas'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado)'
           Que ((Version-De $ExeCaja) -eq '1.0.1') 'la caja 1.0.1 esta en Archivos de programa'
           Que ((Get-Content -LiteralPath $ServicioJson -Raw) -match 'Eleventa__Clave') 'se puso la plantilla de servicio.json'
           $estado = Esperar-Version '1.0.1'
@@ -167,6 +168,32 @@ jobs:
           Que ((Respaldos).Count -eq 1) 'sin tocar nada: ni un respaldo nuevo'
           Que ((Estado).version -eq '1.0.2') 'el servicio sigue en la 1.0.2'
 
+      # El 5082 (auditoría 2, 2G): actualizar.ps1 lo abre si falta, también con «ya está instalada», como en una PC actualizada a mano antes
+      # de esto. Y si netsh no puede (uno de mentiras primero en PATH, solo para esa corrida), lo dice con qué hacer y termina bien.
+      - name: La misma version abre el 5082 si falta, y si netsh no puede lo dice y termina bien
+        run: |
+          . .github\instalacion\ayudas.ps1
+          netsh advfirewall firewall delete rule name='Papeleria POS - cajas cifrado' | Out-Null
+          $global:LASTEXITCODE = 0
+          Que (-not (Regla-Cifrada)) 'sin la regla del 5082'
+          $r = Con-Netsh-Que-No-Puede { Correr (Join-Path $Paquetes 'v2\actualizar.ps1') }
+          Que ($r.Codigo -eq 0) 'con un netsh que no puede, termino bien (0)'
+          Que ($r.Texto -match 'Ya esta instalada') 'dijo que ya esta instalada'
+          Que ($r.Texto -match 'AVISO: no se pudo abrir en el firewall el puerto cifrado \(5082\)') 'dijo que no pudo abrir el 5082'
+          Que ($r.Texto -match 'Lo que dijo netsh: Prueba: el firewall no dejo agregar la regla\.') 'con lo que dijo netsh'
+          $linea = 'netsh advfirewall firewall add rule name="Papeleria POS - cajas cifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any'
+          Que ($r.Texto -match [regex]::Escape($linea)) 'y la linea para abrirlo'
+          Que ($null -ne (Esperar-Version '1.0.2' 30)) 'el servicio sigue contestando con la 1.0.2'
+          Que (-not (Regla-Cifrada)) 'y la regla no esta'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0) 'con netsh de verdad, termino bien'
+          Que ($r.Texto -match 'Firewall: se abrio el 5082 para la red local') 'dijo que abrio el 5082'
+          Que (-not ($r.Texto -match 'AVISO')) 'sin aviso'
+          Que (Regla-Cifrada-Como-Debe) 'la regla del 5082 es una y como la ponen los scripts'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and -not ($r.Texto -match 'se abrio el 5082')) 'otra vez: ya estaba y no dice nada'
+          Que (Regla-Cifrada-Como-Debe) 'y sigue siendo una sola'
+
       - name: La misma version, solo con -Forzar
         run: |
           . .github\instalacion\ayudas.ps1
@@ -178,6 +205,7 @@ jobs:
           Que ($r.Codigo -eq 0) 'con -Forzar la volvio a poner'
           Que ($r.Texto -match 'Actualizado de 1\.0\.2 a 1\.0\.2') 'dice: Actualizado de 1.0.2 a 1.0.2'
           Que ((Respaldos).Count -eq 2) 'con su respaldo'
+          Que (Regla-Cifrada-Como-Debe) 'la regla del 5082 sigue siendo una'
           Que (Marca revisar) 'la marca sigue en la base'
 
       - name: Una actualizacion que no arranca regresa sola a la 1.0.2
@@ -195,6 +223,7 @@ jobs:
           Que (Marca revisar) 'la marca sigue en la base'
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
           Que ((Respaldos).Count -eq 3) 'quedo el respaldo de este intento'
+          Que (Regla-Cifrada-Como-Debe) 'la vuelta atras no toca la regla del 5082'
 
       # Auditoría 2, A12-03: un corte (se va la luz) a media actualización, de la 1.0.1 a la 1.0.2, con los programas nuevos ya puestos. Se
       # corta actualizar.ps1 como un apagón al ir a arrancar el servicio nuevo, y lo que el apagón le hace al servicio se hace aquí
@@ -210,6 +239,9 @@ jobs:
           Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.2') 'el servicio y la caja ya eran los 1.0.2'
           Que ($null -eq (Estado)) 'y el servicio, deshabilitado, no contesta'
           Write-Host "  La nota de la actualizacion: $(Test-Path -LiteralPath $NotaDeActualizacion)"
+          netsh advfirewall firewall delete rule name='Papeleria POS - cajas cifrado' | Out-Null
+          $global:LASTEXITCODE = 0
+          Que (-not (Regla-Cifrada)) 'sin la regla del 5082'
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           $ensena = Lo-Que-Ensena-El-Instalador $r
           Write-Host "  El instalador ensenaria: $ensena"
@@ -219,6 +251,7 @@ jobs:
           Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el servicio quedo automatico otra vez'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Regla-Cifrada-Como-Debe) 'al terminar la que se habia cortado, abrio el 5082 que faltaba'
           Que (Marca revisar) 'la marca sigue en la base'
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
 
@@ -975,6 +1008,7 @@ jobs:
           Que (Esperar-Sin-Servicio) 'ya no esta el servicio'
           Que (-not (Test-Path (Join-Path $Programa 'Servicio'))) 'ni su carpeta en Archivos de programa'
           Que (-not (Regla-Del-Firewall)) 'ni su regla del firewall'
+          Que (-not (Regla-Cifrada)) 'ni la del 5082 (cifrado)'
           Que ((Test-Path $Base) -and (Test-Path $ServicioJson)) 'la base y servicio.json se quedan'
           # Como lo dejaba el instalar-servicio.ps1 de antes: registrado desde la carpeta donde se corria.
           $viejo = 'C:\PapeleriaPos-de-antes\Servicio'
@@ -992,6 +1026,7 @@ jobs:
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           Que ($r.Codigo -eq 1) 'con un ajuste propio en appsettings.json, actualizar.ps1 no sigue'
           Que ($r.Texto -match 'Respaldos:Dias') 'y dice cual se perderia'
+          Que (-not (Regla-Cifrada)) 'una corrida que no cambia nada no abre el 5082'
           Que ((Ruta-Del-Servicio) -like '*PapeleriaPos-de-antes*') 'el servicio sigue donde estaba'
           Que ((Respaldos).Count -eq 3) 'sin respaldo nuevo'
           [IO.File]::WriteAllText($appsettings, $original, (New-Object System.Text.UTF8Encoding $false))
@@ -1001,6 +1036,8 @@ jobs:
           Que ($r.Codigo -eq 0) 'actualizar.ps1 -Forzar termino bien'
           Que ($r.Texto -match 'Actualizado de 1\.0\.1 a 1\.0\.2') 'dice: Actualizado de 1.0.1 a 1.0.2'
           Que ($caja.HasExited) 'cerro la caja a la fuerza (-Forzar)'
+          Que ($r.Texto -match 'Firewall: se abrio el 5082 para la red local') 'abrio el 5082, que esta PC instalada como antes no tenia'
+          Que (Regla-Cifrada-Como-Debe) 'una sola regla del 5082, como la ponen los scripts'
           Que ((Ruta-Del-Servicio) -eq "`"$ExeServicio`"") 'el servicio ahora corre desde Archivos de programa'
           Que (Test-Path "$viejo\PapeleriaPos.Servicio.exe") 'la carpeta de antes no se toco'
           $estado = Esperar-Version '1.0.2' 30
@@ -1021,6 +1058,11 @@ jobs:
           Que ($LASTEXITCODE -eq 0) 'se armo la base de la papeleria ficticia'
           & dotnet run --project src\PapeleriaPos.Herramientas -c Release --no-build -- preparar-caja --base $ficticia
           Que ($LASTEXITCODE -eq 0) 'con la caja 1 y los usuarios de prueba'
+          # Quien administra entra con un PIN de 6 cifras (auditoria 2, A6-18): el del dueno de prueba se cambia con pin-usuario, como en la tienda.
+          $env:POS_PIN = '333333'
+          try { & dotnet run --project src\PapeleriaPos.Herramientas -c Release --no-build -- pin-usuario --base $ficticia --usuario dueno }
+          finally { Remove-Item Env:POS_PIN -ErrorAction SilentlyContinue }
+          Que ($LASTEXITCODE -eq 0) 'y el dueno con su PIN de 6 cifras'
           # Como un respaldo del servicio: copia en linea de SQLite, en la carpeta de respaldos.
           $respaldos = Join-Path $Datos 'respaldos'
           New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
@@ -1049,19 +1091,22 @@ jobs:
       - name: Restaurar desde la pantalla (la API) - el servicio se detiene y Windows lo vuelve a arrancar solo
         run: |
           . .github\instalacion\ayudas.ps1
-          $dueno = Api 'sesion' @{ usuario = 'dueno'; pin = '3333' }
           $caja = @(Api 'cajas')[0]
           # La lista y restaurar piden la llave de una caja, tambien desde esta PC. Antes del respaldo: la base restaurada tiene que conocerla.
-          $llave = (Api 'alta' @{ usuario = 'dueno'; pin = '3333'; sucursalId = $caja.sucursalId; cajaId = $caja.id; equipo = $env:COMPUTERNAME }).llave
+          # El alta dice el tipo de equipo (auditoria 2, 2G).
+          $llave = (Api 'alta?tipo=caja' @{ usuario = 'dueno'; pin = '333333'; sucursalId = $caja.sucursalId; cajaId = $caja.id; equipo = $env:COMPUTERNAME }).llave
           Que ([bool]$llave) 'la caja dada de alta, con su llave'
+          # Lo que se hace a nombre del dueno va con su sesion, con la llave de la caja con que entro (2G).
+          $dueno = Entrar 'dueno' '333333' $llave
+          Que ([bool]$dueno.xSesion) 'el dueno entra, con su sesion'
           $respaldos = "cajas/$($caja.id)/configuracion/respaldos"
           # Respaldar ahora, y que termine.
-          $r = Api $respaldos @{ usuarioId = $dueno.usuarioId }
+          $r = Api $respaldos @{ usuarioId = $dueno.usuarioId } $llave $dueno.xSesion
           $limite = (Get-Date).AddMinutes(2)
-          while ($r.ahora.haciendo -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1; $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" }
+          while ($r.ahora.haciendo -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1; $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion }
           Que ($null -ne $r.ahora.hecho) "Respaldar ahora termino ($($r.ahora.hecho.ruta))"
           $archivo = Split-Path -Leaf $r.ahora.hecho.ruta
-          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave
+          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           # El tipo va como numero (TipoRespaldo: 0 diario, 1 corte Z, 2 Respaldar ahora).
           Que (@($lista.respaldos | Where-Object { $_.archivo -eq $archivo -and $_.tipo -eq 2 }).Count -eq 1) 'esta en la lista para restaurar'
           Que ($lista.reinicioAutomatico -eq $true) 'como servicio de Windows, con el reinicio automatico'
@@ -1072,10 +1117,10 @@ jobs:
           $pedido = Get-Date
           # Otro PIN no.
           $rechazo = $null
-          try { Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '1111'; archivo = $archivo } $llave | Out-Null } catch { $rechazo = $_ }
+          try { Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '1111'; archivo = $archivo } $llave $dueno.xSesion | Out-Null } catch { $rechazo = $_ }
           # 400: el PIN. Un 401 seria por la llave y no probaría esto.
           Que ($null -ne $rechazo -and [int]$rechazo.Exception.Response.StatusCode -eq 400) 'con otro PIN no se restaura'
-          $r = Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '3333'; archivo = $archivo } $llave
+          $r = Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '333333'; archivo = $archivo } $llave $dueno.xSesion
           Que ($r.restauracion.pendiente -eq $true -and $r.restauracion.reinicioAutomatico -eq $true) 'se pidio, y el servicio se reinicia solo'
           # Windows lo vuelve a arrancar con sus acciones de recuperacion (sc failure: a los 5 s, 5 s y luego al minuto).
           $limite = (Get-Date).AddMinutes(4)
@@ -1083,14 +1128,16 @@ jobs:
           Que ($null -ne $estado -and $estado.base -ne $baseAntes) "Windows lo volvio a arrancar solo, en $([int]((Get-Date) - $pedido).TotalSeconds) s"
           Que ((Proceso-Del-Servicio) -ne $procesoAntes) 'es otro proceso'
           Que (-not $estado.avisoBase) 'sin aviso de la base'
-          $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)"
+          # Las sesiones viven en la memoria del servicio: tras el reinicio se entra otra vez.
+          $dueno = Entrar 'dueno' '333333' $llave
+          $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           Que ($r.restauracion.pendiente -eq $false -and $r.restauracion.hechaLocal) "dice que se restauro; la base de antes en $($r.restauracion.baseDeAntes)"
           Que (Marca revisar) 'la marca de antes del respaldo sigue'
           Que (-not (Marca revisar 'despues del respaldo')) 'la de despues ya no'
           Que ((Carpetas-De-Antes).Count -eq 2) 'la base de antes, aparte, junto a la otra'
           Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running') 'el servicio en marcha'
           # Al arrancar con el respaldo hizo el suyo (TipoRespaldo 4, «Al restaurar»): lo mas reciente es de la base restaurada.
-          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave
+          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           Que (@($lista.respaldos)[0].tipo -eq 4) "el mas reciente es el que hizo al restaurar ($(@($lista.respaldos)[0].archivo))"
           Write-Host 'Lo que dijo Windows del servicio:'
           Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $pedido } -MaxEvents 20 -ErrorAction SilentlyContinue |
@@ -1301,7 +1348,7 @@ jobs:
 
           # Con el usuario y el PIN del dueño: una copia de la base de este momento (Respaldar ahora).
           $destino = Join-Path $env:RUNNER_TEMP 'datos-del-piloto'
-          $salida = & $script -Destino $destino -Dias 3 -Usuario dueno -Pin (ConvertTo-SecureString '3333' -AsPlainText -Force) *>&1 | Out-String
+          $salida = & $script -Destino $destino -Dias 3 -Usuario dueno -Pin (ConvertTo-SecureString '333333' -AsPlainText -Force) *>&1 | Out-String
           $codigo = $LASTEXITCODE
           $global:LASTEXITCODE = 0
           Write-Host $salida
@@ -1339,7 +1386,7 @@ jobs:
             foreach ($nombre in $textos.Keys) {
               Que (-not $textos[$nombre].Contains('clave-de-prueba-ci-7319')) "$nombre no trae la clave de eleventa"
               Que (-not $textos[$nombre].Contains('llave-de-prueba-que-no-va')) "$nombre no trae la llave de la caja"
-              Que (-not $textos[$nombre].Contains('"pin":"3333"')) "$nombre no trae el PIN"
+              Que (-not $textos[$nombre].Contains('"pin":"333333"')) "$nombre no trae el PIN"
               Que (-not $textos[$nombre].Contains('CP-PRUEBA-CI-4410')) "$nombre no trae el codigo de Control Print"
             }
             Que ($textos['LEEME.txt'] -match 'sin los PIN') 'LEEME.txt dice que la base va sin los PIN'
@@ -1411,6 +1458,7 @@ jobs:
           $r = Correr (Join-Path $Paquetes 'v2\servicio\instalar-servicio.ps1') @('-SinBuscarEnLaRed')
           Que ($r.Codigo -eq 0) 'instalar-servicio.ps1 -SinBuscarEnLaRed termino bien'
           Que (Regla-Del-Firewall) 'abrio el 5080 para la red local'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado)'
           netsh advfirewall firewall show rule name='Papeleria POS - buscar en la red' | Out-Null
           $hayBuscar = $LASTEXITCODE -eq 0
           $global:LASTEXITCODE = 0

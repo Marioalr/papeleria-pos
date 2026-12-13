@@ -263,7 +263,7 @@ public sealed class BandejaAtoradaTests
         var clientePiloto = new ClienteCaja(new HttpClient(new AntesFalla(() => respondeQueSi, servicio.Fabrica.Server.CreateHandler())), conexion);
         var servicios = new ServiceCollection()
             .AddSingleton(clientePiloto)
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         await using var pantalla = new PantallaSinNavegador(servicios);

@@ -50,6 +50,12 @@ public sealed class ModuloCaja(IJSRuntime js) : IAsyncDisposable
     public bool FranjaEncima => _deLaFranja;
 
     /// <summary>
+    /// Alt+E (terminar el puente, sección 6): la franja del «Interruptor con eleventa» de la pantalla abierta lo atiende (prender o apagar).
+    /// Vacío, no hay franja. La pone y la quita la franja.
+    /// </summary>
+    public Func<Task>? AltE { get; set; }
+
+    /// <summary>
     /// Con una ventana abierta, caja.js solo atrapa las teclas que no escriben en sus campos. <paramref name="enPanel"/>: es
     /// un panel a la derecha (el ticket y la barra de teclas a la vista), y también Ins y Ctrl+Q son de la venta.
     /// <paramref name="varios"/>: es el de Ins («Varios», como en eleventa), con el cursor en el cuadro de captura, y su Enter
@@ -127,6 +133,15 @@ public sealed class ModuloCaja(IJSRuntime js) : IAsyncDisposable
     public async Task RegresarDeLosAvisosAsync() => await (await Modulo).InvokeVoidAsync("regresarDeLosAvisos");
 
     public async Task EnfocarAsync(string selector) => await (await Modulo).InvokeVoidAsync("enfocar", selector);
+
+    /// <summary>
+    /// El PIN de quien entró está a la vista (<c>PinDeQuienEntro</c>, auditoría 2, 2G): mientras, caja.js atiende todas las teclas en ese
+    /// recuadro y ninguna llega a lo de abajo; lo que teclea el lector en el PIN no se manda, y Enter en un campo va a <c>Enter</c>.
+    /// </summary>
+    public async Task PinAbiertoAsync<T>(string selector, DotNetObjectReference<T> pin) where T : class =>
+        await (await Modulo).InvokeVoidAsync("pinAbierto", selector, pin);
+
+    public async Task PinCerradoAsync(string selector) => await (await Modulo).InvokeVoidAsync("pinCerrado", selector);
 
     /// <summary>
     /// El cursor a ese campo solo si se perdió (quedó en la página, sin campo): al mover un renglón se pierde; si se hizo clic en otro lado, no
@@ -210,8 +225,8 @@ public static class RegistroInterfaz
         // La red con la caja principal (entrega 5, parte 2): un cliente para lo que espera el cajero, con un plazo por operación
         // (lo de la venta, 800 ms leer y 2.5 s cobrar; lo de atrás, hasta 15 s), y otro para lo de fondo (el latido, el aviso
         // por SSE, la copia, la bandeja). Con keepalive de TCP: una conexión medio muerta tras reconectarse el Wi-Fi se nota en
-        // segundos. Si la caja principal está apagada, conectar falla en 2 s.
-        var redCaja = RedCaja.Crear();
+        // segundos. Si la caja principal está apagada, conectar falla en 2 s. A otra PC, por TLS con la llave del servicio fijada (2G).
+        var redCaja = RedCaja.Crear(conexion);
         servicios.AddSingleton(redCaja);
         // Lo que mide la caja de su rendimiento (entrega 5): los escaneos y lo que tarda, para el vigía de la pantalla.
         var rendimiento = new RendimientoCaja();
@@ -243,15 +258,16 @@ public static class RegistroInterfaz
         servicios.AddSingleton(new ConteosDelCelularEnLaVenta(redCaja.Fondo, conexion));
         // «Terminar la instalación» (2026-10-31): lo que ya se probó en esta caja, en su base local (sin ella, mientras corra).
         servicios.AddSingleton(new InstalacionDeLaCaja(almacen));
-        servicios.AddScoped(_ => new ClienteCaja(redCaja.Interactivo, conexion, contingencia, redCaja.Descargas)
+        // Prender el interruptor con eleventa espera una lectura completa de eleventa: va por la red de fondo, sin el tope de lo interactivo.
+        servicios.AddScoped(_ => new ClienteCaja(redCaja.Interactivo, conexion, contingencia, redCaja.Descargas, largas: redCaja.Fondo)
         {
             PlazoLectura = Transporte.PlazoLectura,
             PlazoEscritura = Transporte.PlazoEscritura,
         });
         // Solo del piloto con eleventa: lo que la caja 2 le pide al puente (se quita al dejarlo). Por el cliente de lo que
         // espera el cajero, con su tope (RedCaja.TopeInteractivo), sin los plazos cortos de la venta: nada de esto se hace sin
-        // conexión.
-        servicios.AddScoped(_ => new ClientePuente(redCaja.Interactivo, conexion));
+        // conexión. Con la sesión de quien entró, la de su ClienteCaja (revisión del #365).
+        servicios.AddScoped(sp => new ClientePuente(redCaja.Interactivo, conexion, sp.GetRequiredService<ClienteCaja>().Sesion));
         servicios.AddSingleton(impresora);
         servicios.AddScoped<ModuloCaja>();
         // Guardar un archivo (el Excel de los reportes, entrega 9, parte 2): la ventana de Windows ya puso su «Guardar como»; si

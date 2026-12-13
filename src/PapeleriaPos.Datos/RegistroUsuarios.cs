@@ -52,11 +52,11 @@ public sealed class RegistroUsuarios(PosDbContext db)
             throw new ArgumentException("Ese permiso no existe.");
         if (!Enum.IsDefined(s.Nivel))
             throw new ArgumentException("Elige «Puede», «Con autorización» o «No».");
+        // «Con autorización» solo donde la caja tiene la ventana para pedirla (auditoría 2, A9-05).
         if (s.Nivel == NivelPermiso.RequiereAutorizacion && Permisos.SoloPuedeONo(s.Accion))
-            throw new ArgumentException(s.Accion is AccionControlada.AgregarInventario or AccionControlada.CobrarSinTicket or AccionControlada.Traspaso
-                    or AccionControlada.ModificarTraspaso or AccionControlada.RecibirConFactura or AccionControlada.ModificarRecepcionConFactura
-                ? $"«{Permisos.Nombre(s.Accion)}» es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja."
-                : "En Administración, cada permiso es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja.");
+            throw new ArgumentException(Permisos.Grupos.Single(g => g.Nombre == "Administración").Acciones.Contains(s.Accion)
+                ? "En Administración, cada permiso es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja."
+                : $"«{Permisos.Nombre(s.Accion)}» es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja.");
         var puede = s.Nivel == NivelPermiso.Permitido;
         if (puede && s.UmbralCentavos <= 0)
             throw new ArgumentException("El límite tiene que ser mayor a cero; para que no tenga límite, déjalo vacío.");
@@ -130,7 +130,8 @@ public sealed class RegistroUsuarios(PosDbContext db)
                 throw new InvalidOperationException(igual.Activo
                     ? $"Ya hay un usuario que se llama {igual.Nombre.Trim()}: agrégale el apellido o una inicial."
                     : $"Ya hay un usuario que se llama {igual.Nombre.Trim()}, dado de baja: vuélvelo a dar de alta.");
-            ValidarPin(s.Pin);
+            // Empieza con los permisos por defecto: si con ellos administra, su PIN es de 6 cifras (A6-18).
+            ValidarPin(s.Pin, PinDeQuienAdministra.Administra(await new ServicioControl(db).DefectoAsync(ct)), "");
 
             usuario = new Usuario { Nombre = nombre, NombreUsuario = NombreUsuario(nombre, usuarios.Select(u => u.NombreUsuario)), SucursalId = caja.SucursalId };
             usuario.EstablecerPin(s.Pin);
@@ -151,8 +152,9 @@ public sealed class RegistroUsuarios(PosDbContext db)
     public async Task<UsuariosYPermisosDto> CambiarPinAsync(Guid cajaId, Guid usuarioId, SolicitudPinUsuario s, CancellationToken ct = default)
     {
         var caja = await ExigirAsync(cajaId, s.UsuarioId, registrar: true, ct);
-        ValidarPin(s.Pin);
         var usuario = await UsuarioAsync(usuarioId, ct);
+        // Quien administra, de 6 cifras y distinto del de antes de la red cifrada (A6-18 y 2G), lo ponga quien lo ponga.
+        ValidarPin(s.Pin, PinDeQuienAdministra.Administra(await new ServicioControl(db).PermisosAsync(usuarioId, ct)), usuario.PinHash);
         var primero = !usuario.TienePin;
         usuario.EstablecerPin(s.Pin);
         Registrar(caja, s.UsuarioId, primero ? $"Le puso PIN a {usuario.Nombre}" : $"Cambió el PIN de {usuario.Nombre}");
@@ -276,9 +278,9 @@ public sealed class RegistroUsuarios(PosDbContext db)
     }
 
     /// <summary>El PIN que llega al servicio, con la misma regla que la pantalla (<see cref="FichasEntrada.RevisarPinNuevo"/>).</summary>
-    private static void ValidarPin(string? pin)
+    private static void ValidarPin(string? pin, bool administra, string guardado)
     {
-        if (FichasEntrada.RevisarPinNuevo(pin, pin) is { } mal)
+        if (PinDeQuienAdministra.Revisar(pin, pin, administra, guardado) is { } mal)
             throw new ArgumentException(mal);
     }
 

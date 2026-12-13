@@ -51,6 +51,10 @@ body { font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; color: v
 .centrado { flex: 1; display: grid; place-items: center; }
 .tarjeta { background: #fff; border: 1px solid var(--borde); border-radius: 8px; padding: 24px 28px; width: 380px; display: flex; flex-direction: column; gap: 12px; }
 .tarjeta.ancha { width: 640px; }
+/* Encima de lo que se llevaba (la venta sigue debajo): «Pon tu PIN para seguir» (auditoría 2, 2G). */
+.velo { position: fixed; inset: 0; background: rgb(0 0 0 / 35%); display: grid; place-items: center; z-index: 50; }
+/* La huella larga de la caja principal, para compararla letra por letra al dar de alta un equipo (auditoría 2, 2G). */
+.huella-larga { font-family: Consolas, "Cascadia Mono", monospace; letter-spacing: 0.06em; white-space: nowrap; }
 .tarjeta h2 { margin: 0; font-size: 20px; color: var(--azul); }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--suave); }
 input { font: inherit; font-size: 17px; padding: 7px 9px; border: 1px solid var(--borde); border-radius: 4px; color: var(--texto); }
@@ -347,10 +351,6 @@ pre.aviso-telegram { white-space: pre-wrap; margin: 0; font-family: inherit; }
 .resultados.revision { max-height: none; }
 
 /* Fase 2, entrega 3, parte 3: conteo completo por departamento (en F4 y en el celular) */
-.celular-qr { display: flex; gap: 16px; align-items: center; padding: 8px 12px; margin-bottom: 10px; background: var(--azul-claro); border-radius: 6px; }
-.celular-qr .qr svg { display: block; }
-.celular-qr p { margin: 2px 0; }
-.celular-qr .direccion { font-size: 20px; font-weight: 600; color: var(--azul); user-select: all; }
 .encabezado-conteo { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 ul.departamentos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 ul.departamentos li { display: grid; grid-template-columns: 1.2fr 2fr auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 6px; background: #fff; }
@@ -2448,3 +2448,23 @@ img.vn-foto { display: block; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) {
     .vn-panel .imp-desglose, .vn-panel .imp-tarjeta.volvio > *, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: none; }
 }
+
+/* ── El «Interruptor con eleventa» (terminar el puente, sección 6; maquetas 1a a 1f, 4c, 7a y 9) ── */
+.vn-interruptor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; margin: 0 0 10px; border-radius: 10px;
+    font-size: 13.5px; line-height: 1.4; border: 1px solid var(--vn-linea); background: var(--vn-renglon); color: var(--vn-texto, inherit); }
+.vn-interruptor.prendido { background: var(--vn-aviso-fondo); border-color: var(--vn-aviso-borde); color: #6b4000; }
+.vn-interruptor.terminando { background: var(--vn-tinta-claro); border-color: var(--vn-tinta-medio); color: var(--vn-tinta); }
+.vn-interruptor:focus { outline: 2px solid var(--vn-tinta); outline-offset: 2px; }
+.vn-interruptor-texto { flex: 1 1 420px; display: flex; flex-direction: column; gap: 2px; }
+.vn-interruptor-teclas { color: var(--vn-suave); }
+.vn-interruptor .error { flex-basis: 100%; }
+.vn-se-apago { margin: 0 0 10px; }
+.vn-se-apago-botones { display: flex; gap: 8px; margin-top: 6px; }
+.vn-factura-como { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--vn-aviso-borde);
+    background: var(--vn-aviso-fondo); }
+.vn-factura-como:focus { outline: 2px solid var(--vn-tinta); outline-offset: 2px; }
+.vn-factura-como-opcion { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.vn-etiqueta-interruptor { display: inline-flex; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--vn-linea);
+    background: var(--vn-renglon); color: var(--vn-suave); }
+.vn-etiqueta-interruptor.prendido { background: var(--vn-aviso-fondo); border-color: var(--vn-aviso-borde); color: var(--vn-aviso); }
+.vn-etiqueta-interruptor.terminando { background: var(--vn-tinta-claro); border-color: var(--vn-tinta-medio); color: var(--vn-tinta); }

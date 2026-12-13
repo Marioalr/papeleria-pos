@@ -27,25 +27,28 @@ namespace PapeleriaPos.Datos;
 /// cantidades (pieza, pieza a granel, metro y litro); la lectura la sigue una vez cuando eleventa pasa un producto de por
 /// pieza a granel, nunca al revés.</item>
 /// <item>Lo que mueve existencias no se hace aquí: ajustes, mermas, abrir un paquete, el conteo del día, el conteo
-/// completo y recibir compras. Se consulta y se cancela lo que quedó abierto. Recibir se abre con «Recibir mercancía en el
-/// POS» (<see cref="RecibirConEleventa"/>): lo de eleventa va allá como su F4, y lo dado de alta aquí (sin su ID de eleventa)
+/// completo y recibir compras. Se consulta y se cancela lo que quedó abierto. Recibir se abre con el «Interruptor con eleventa»
+/// prendido (<see cref="RecibirConEleventa"/>): lo de eleventa va allá como su F4, y lo dado de alta aquí (sin su ID de eleventa)
 /// entra solo aquí, donde ya vive su existencia (la lectura no la toca), así que nada queda a medias.</item>
 /// </list>
 /// Quien no tiene el permiso de algo oye lo del permiso, como siempre: esto es para quien sí lo tiene. Solo sirve para
 /// convivir con eleventa: se quita al dejarlo.
 /// <para>Son dos candados (docs/propuestas/central-catalogo-unico.md, decisión 2): el del catálogo (el primer punto) se suelta
-/// cuando la sucursal dice que el POS manda en el catálogo (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/>,
-/// <see cref="CatalogoEnEleventaAsync"/>); el del inventario (el tercero) sigue con la lectura prendida.</para>
+/// con el «Interruptor con eleventa» prendido (terminar el puente, sección 6; <see cref="CatalogoEnEleventaAsync"/>), que también abre
+/// recibir; lo demás del inventario (el tercero) sigue con la lectura prendida. Las herramientas de golpe («Cambiar precios de varios»,
+/// «Productos en Excel» y Temporadas) siguen con el candado del catálogo en el piloto, en cualquier estado del interruptor (respuesta 7 de la
+/// revisora del PR 3: hasta el PR 3, con «El POS manda» se abrían).</para>
 /// </summary>
 public static class TrastiendaEnElPiloto
 {
     /// <summary>
     /// Lo que la caja dice de los productos de eleventa en el piloto: la nota de la ficha y de las herramientas de golpe, y el porqué
     /// cuando algo no se puede cambiar aquí. Desde la terminación del puente el nombre sí se cambia aquí (en la ficha, también para
-    /// agrupar): «aquí» es el POS, no la pantalla donde sale.
+    /// agrupar), y lo nuevo se da de alta aquí y baja a eleventa (sección 3.2): «aquí» es el POS, no la pantalla donde sale. Con el
+    /// «Interruptor con eleventa» prendido, la ficha sí cambia lo demás (en Productos lo dice su franja, no esta nota).
     /// </summary>
     public const string ProductosEnEleventa =
-        "Mientras dure el piloto con eleventa, las altas, los códigos y los precios de los productos de eleventa se hacen en eleventa: "
+        "Mientras dure el piloto con eleventa, los códigos y los precios de los productos de eleventa se cambian en eleventa: "
         + "llegan aquí con su lectura, cada pocos minutos. El nombre, el departamento, el mínimo, el máximo y la unidad se cambian aquí.";
 
     public const string InventarioEnEleventa =
@@ -57,23 +60,23 @@ public static class TrastiendaEnElPiloto
     private const string Promocion = "Promocion";
 
     /// <summary>
-    /// El candado del catálogo en esta sucursal: la lectura de eleventa prendida (<paramref name="lecturaDeEleventa"/>) y la sucursal
-    /// sin «el POS manda en el catálogo». Sin la lectura no se pregunta nada a la base: fuera del piloto todo sigue como siempre.
+    /// El candado del catálogo: la lectura de eleventa prendida (<paramref name="lecturaDeEleventa"/>) y el «Interruptor con eleventa» sin
+    /// prender (terminar el puente, sección 6). Es el de esta instalación, la de su eleventa. Fuera del piloto todo sigue como siempre.
     /// </summary>
     /// <remarks>
-    /// Es el de la sucursal de esta instalación (<see cref="IdentidadDeLaInstalacion"/>), que es la de su eleventa, no el de la sucursal que
-    /// dice la solicitud; si la instalación todavía no sabe la suya, el de la que se pidió.
+    /// Desde el PR 3 del puente ya no pregunta a la base: el interruptor vive en la memoria del servicio (<see cref="PosDbContext.Interruptor"/>).
+    /// Las columnas de antes (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/> y <see cref="ConfiguracionSucursal.RecibirEnElPos"/>)
+    /// se quedan en falso y nadie las lee (respuesta 3 de la revisora); se quitan con la entrega 6.2 del central.
     /// </remarks>
-    public static async Task<bool> CatalogoEnEleventaAsync(PosDbContext db, Guid sucursalId, bool lecturaDeEleventa, CancellationToken ct = default) =>
-        lecturaDeEleventa && !await ElPosMandaAsync(db, await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? sucursalId, ct);
+    public static Task<bool> CatalogoEnEleventaAsync(PosDbContext db, bool lecturaDeEleventa) =>
+        Task.FromResult(lecturaDeEleventa && db.ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Prendido);
 
-    /// <summary>Si en la sucursal de esta instalación manda el POS en el catálogo; si la instalación no sabe la suya, no.</summary>
-    public static async Task<bool> ElPosMandaAquiAsync(PosDbContext db, CancellationToken ct = default) =>
-        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } suya && await ElPosMandaAsync(db, suya, ct);
-
-    /// <summary>Si la sucursal dice que el POS manda en el catálogo (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/>).</summary>
-    public static Task<bool> ElPosMandaAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default) =>
-        db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursalId).Select(c => c.ElPosMandaEnElCatalogo).FirstOrDefaultAsync(ct);
+    /// <summary>
+    /// El «no» del candado del catálogo al guardar: si el interruptor se podía prender (esta PC le escribe a eleventa), se apagó a media captura
+    /// y la pantalla ofrece prenderlo otra vez (<see cref="InterruptorApagado"/>, M8); si no, que eso se hace en eleventa.
+    /// </summary>
+    public static InvalidOperationException CandadoDelCatalogo(PosDbContext db) =>
+        db.Interruptor is { DaDeAlta: true } interruptor ? new InterruptorApagado(interruptor.NoSeGuardo()) : new InvalidOperationException(ProductosEnEleventa);
 
     /// <summary>De estas variantes, las que vienen de eleventa: las que la lectura pone al día.</summary>
     public static async Task<HashSet<Guid>> DeEleventaAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct = default)

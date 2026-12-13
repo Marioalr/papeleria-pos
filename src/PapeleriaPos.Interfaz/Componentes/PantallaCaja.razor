@@ -34,12 +34,19 @@
     }
     else if (_caja is null)
     {
-        <div class="centrado"><p>Conectando con el servicio…</p></div>
+        <div class="centrado"><p>@(Conexion.PorTls ? "Conectando con la caja principal…" : "Conectando con el servicio…")</p></div>
     }
     else if (_sesion is null)
     {
-        @* ¿Quién atiende?: las fichas y el PIN (entrega 6). Aquí llegan «Cambiar de usuario» (Ctrl+U) y «Salir». *@
-        <Entrada Caja="_caja" Turno="_turno" Aviso="@(_recordarCorte ? PilotoConEleventa.CorteAlCerrar(Servicios.GetService<Contingencia>()?.FaltanEnEleventa ?? 0) : null)" AlEntrar="Entrar" />
+        @* ¿Quién atiende?: las fichas y el PIN (entrega 6). Aquí llegan «Cambiar de usuario» (Ctrl+U) y «Salir». Sin nadie en la caja, si la
+           caja principal ya no conoce esta PC, la ventana de Windows va al alta, como al abrir (revisión del #365, P1). *@
+        <Entrada Caja="_caja" Turno="_turno" Aviso="@(_recordarCorte ? PilotoConEleventa.CorteAlCerrar(Servicios.GetService<Contingencia>()?.FaltanEnEleventa ?? 0) : null)" AlEntrar="Entrar"
+                 AlSinAlta="@(Conexion.PideAlta ? EventCallback.Factory.Create<string>(this, DarDeAlta) : default)" />
+    }
+    else if (Cliente.Sesion.PidePinNuevo)
+    {
+        @* Quien administra con un PIN de antes o corto: antes de cualquier otra cosa, el nuevo (auditoría 2, 2G y A6-18). *@
+        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" Nuevo="true" PideAlta="Conexion.PideAlta" AlListo="PinNuevoPuesto" AlSalir="Salir" />
     }
     else if (_administrar)
     {
@@ -62,6 +69,11 @@
     else
     {
         <PantallaVenta Caja="_caja" Sesion="_sesion" Turno="_turno" AlSalir="Salir" AlCerrarTurno="CorteTerminado" />
+    }
+    @if (_pinOtraVez && _caja is not null && _sesion is not null && !Cliente.Sesion.PidePinNuevo)
+    {
+        @* La caja principal ya no reconoce la sesión: el PIN de la misma persona, encima de lo que llevaba (auditoría 2, 2G). *@
+        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" PideAlta="Conexion.PideAlta" AlListo="() => _pinOtraVez = false" AlSalir="Salir" />
     }
 </div>
 
@@ -90,14 +102,38 @@
     private Pagina _paginaInicial = Pagina.Inventario;
 
     private void Administrar(Pagina pagina) => (_administrar, _paginaInicial) = (true, pagina);
+
+    /// <summary>
+    /// Quien administra ya puso su PIN nuevo. Si fue al volver de restaurar un respaldo con su PIN de antes (revisión del #365, R3), «Pon tu
+    /// PIN nuevo» reemplazó la Administración y su espera: se vuelve a Configuración › Respaldos, donde se ve cómo quedó.
+    /// </summary>
+    private void PinNuevoPuesto()
+    {
+        if (Cliente.EsperandoRestauracion)
+            (_administrar, _configuracionAbierta) = (true, Configuracion.GrupoRespaldos);
+    }
     private bool _alta;
     private string? _avisoAlta;
 
     /// <summary>El alta se abrió con «Dar de alta otra vez» de la franja: «Volver» la deja y la caja sigue con su copia.</summary>
     private bool _altaSePuedeDejar;
 
+    /// <summary>La caja principal ya no reconoce la sesión de quien está: se le pide su PIN encima de lo que llevaba.</summary>
+    private bool _pinOtraVez;
+
+    private void AlPerderLaSesion(string codigo)
+    {
+        if (_sesion is not null)
+            _ = InvokeAsync(() =>
+            {
+                _pinOtraVez = true;
+                StateHasChanged();
+            });
+    }
+
     protected override Task OnInitializedAsync()
     {
+        Cliente.Sesion.SePerdio += AlPerderLaSesion;
         // La caja principal dice que ya no conoce a esta caja (al probar quién es, sin recibir la llave): se da de alta otra vez.
         if (Servicios.GetService<Contingencia>() is { } contingencia)
             contingencia.SinAlta += AlQuedarSinAlta;
@@ -148,6 +184,7 @@
 
     public void Dispose()
     {
+        Cliente.Sesion.SePerdio -= AlPerderLaSesion;
         if (Servicios.GetService<Contingencia>() is { } contingencia)
             contingencia.SinAlta -= AlQuedarSinAlta;
         _ = _delCelular?.DisposeAsync();
@@ -184,6 +221,11 @@
             _error = ex.Message;
             return;
         }
+        // La primera conexión TLS, antes de las fichas (auditoría 2, 2G): su saludo puede tardar y la primera venta no lo paga. Sin
+        // conexión, sigue como siempre (con la copia).
+        if (Conexion.PorTls && await Cliente.CalentarAsync() is { } tardo)
+            Servicios.GetService<RedDeLaCaja>()?.Bitacora?.Anotar(
+                $"Primera conexión cifrada con la caja principal: {tardo.Primera.TotalMilliseconds:0} ms; la segunda, {tardo.Segunda.TotalMilliseconds:0} ms.");
         // Con la copia de esta caja, la entrada sale sin esperar a la red (entrega 5, parte 3): la caja y su turno como los
         // conoce la copia. La caja principal los pone al día en cuanto contesta (y si ya no reconoce a esta caja, se da de alta).
         if (await Cliente.DeLaCopiaAsync(Conexion.CajaId) is { } deLaCopia)
@@ -273,6 +315,7 @@
     {
         _cambios++;
         _sesion = sesion;
+        _pinOtraVez = false;
         _recordarCorte = false;
         Conexion.UsuarioEnCaja = sesion.UsuarioId;
         // El piloto, a la par del turno: entrar no espera una consulta más.
@@ -295,7 +338,10 @@
     {
         _cambios++;
         _sesion = null;
+        _pinOtraVez = false;
         Conexion.UsuarioEnCaja = null;
+        // El servicio cierra la sesión de esta caja (la de los otros navegadores con la misma llave sigue).
+        await Cliente.SalirAsync();
         (_administrar, _configuracionAbierta) = (false, null);
         // El piloto con eleventa: el turno sigue abierto aquí, y su corte se hace en eleventa.
         _recordarCorte = _turno is not null && CorteEnEleventa;

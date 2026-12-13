@@ -88,7 +88,10 @@ internal static class PermisosDeAntes
             .OrderBy(u => u.Nombre.Trim(), StringComparer.Create(Mexico, ignoreCase: true))
             .ThenBy(u => u.Id)
             .Select(u => new FichaUsuarioDto(u.Id, u.Nombre.Trim(), teclas.GetValueOrDefault(u.Id), Resumen(reglas, u.Rol, sucursalId),
-                u.Id == cajeroDelTurno, HaceCorte(reglas, u.Rol, sucursalId)))
+                u.Id == cajeroDelTurno, HaceCorte(reglas, u.Rol, sucursalId),
+                // Lo único nuevo de la ficha (2G, A6-18): las cifras del PIN, 6 si con las reglas de su rol administra.
+                CifrasPin: PinDeQuienAdministra.CifrasPara(PinDeQuienAdministra.Acciones
+                    .Any(a => Evaluar(reglas, u.Rol, sucursalId, a).Nivel == NivelPermiso.Permitido))))
             .ToList();
     }
 

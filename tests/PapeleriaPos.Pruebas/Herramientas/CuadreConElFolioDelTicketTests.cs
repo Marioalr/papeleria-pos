@@ -59,10 +59,14 @@ public sealed class CuadreConElFolioDelTicketTests : IDisposable
         };
         var libro = new LibroDeCaja(1, v.Caja.Nombre, turno.Id, turno.AbiertoLocal, turno.FondoCentavos, [venta], [], [], null, null, 0, 0, null, 0);
         using var http = servicio.Fabrica.CreateClient();
+        var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
         async Task<Revision> CuadrarAsync()
         {
             // Solo esta venta: la base de la prueba trae ventas ficticias del día en la misma caja.
-            var alla = (await http.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{v.Caja.Id}/ventas-del-dia"))!.Where(x => x.Id == ventaId).ToList();
+            var alla = (await http.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{v.Caja.Id}/ventas?usuarioId={dueno.UsuarioId}&caja={v.Caja.Id}"))!.Ventas
+                .Where(x => x.Id == ventaId)
+                .Select(x => new VentaDelDiaDto(x.Id, x.Folio, x.FechaLocal, x.TotalCentavos, x.Articulos, x.Cajero, x.Cancelada))
+                .ToList();
             var tickets = await SimuladorCajas.BuscarSusTicketsAsync(http, null, v.Caja.SucursalId, [venta], alla);
             return Cuadre.Ventas(libro, alla, tickets);
         }

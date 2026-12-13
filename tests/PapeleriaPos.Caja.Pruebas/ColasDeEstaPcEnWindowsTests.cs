@@ -32,7 +32,7 @@ public sealed class ColasDeEstaPcEnWindowsTests
         var modo = cuerpo.IndexOf("ModoDeUnSoloUso(e.Args)", StringComparison.Ordinal);
 
         Assert.True(modo > 0);
-        foreach (var despues in new[] { "ConfiguracionCaja.Leer()", "new Mutex(", "_registro.", "base.OnStartup(e)", "UnhandledException +=" })
+        foreach (var despues in new[] { "ConfiguracionCaja.Leer(", "new Mutex(", "_registro.", "base.OnStartup(e)", "UnhandledException +=" })
             Assert.True(cuerpo.IndexOf(despues, StringComparison.Ordinal) > modo, $"«{despues}» va después del modo elevado.");
         // Entre el modo y su salida no hay nada más que la marca, Shutdown y return.
         Assert.Matches(@"if \(ModoDeUnSoloUso\(e\.Args\) is \{ \} codigo\)\s*\{\s*_deUnSoloUso = true;\s*Shutdown\(codigo\);\s*return;\s*\}", cuerpo);

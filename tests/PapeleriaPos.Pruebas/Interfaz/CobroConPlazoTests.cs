@@ -46,7 +46,8 @@ public sealed class CobroConPlazoTests : IDisposable
         await using var servicio = await ServicioDePrueba.CrearAsync(Piloto);
         await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
         var turno = (await v.Cliente.TurnoAsync(v.Caja.Id))!;
-        var antes = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var dueno = await v.Cliente.EntrarAsync("dueno", "3333");
+        var antes = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
         var (producto, _) = v.DosDeLaCopia();
 
         // El cobro llega a la caja principal y se guarda, pero su respuesta no llega antes del plazo (aquí, 300 ms; en la caja
@@ -62,7 +63,7 @@ public sealed class CobroConPlazoTests : IDisposable
         Assert.Equal(1, v.Red.Cuantas("/api/ventas"));
         Assert.Equal(EstadoRed.Lenta, v.Contingencia.EstadoDeLaRed);
         Assert.Equal(1, v.Contingencia.Pendientes);
-        var corteEnLaCaja = await v.Cliente.CorteXAsync(turno.Id, (await v.Cliente.EntrarAsync("dueno", "3333")).UsuarioId);
+        var corteEnLaCaja = await v.Cliente.CorteXAsync(turno.Id, dueno.UsuarioId);
 
         // La respuesta llega tarde: ya nadie la espera. El latido sube la bandeja con el mismo Id.
         v.Red.CobroRetenido.SetResult();
@@ -82,7 +83,7 @@ public sealed class CobroConPlazoTests : IDisposable
         var venta = delTurno.Single(LaDelTicket);
         Assert.Equal(1, await db.Ventas.CountAsync(x => x.Id == venta.Id));
         Assert.Equal(1, await db.EnviosAEleventa.CountAsync(e => e.VentaId == venta.Id));
-        var despues = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var despues = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
         Assert.Equal(antes.Ventas + 1, despues.Ventas);
         Assert.Equal(corteEnLaCaja.Ventas, despues.Ventas);
         Assert.Equal(corteEnLaCaja.EsperadoCentavos, despues.EsperadoCentavos);

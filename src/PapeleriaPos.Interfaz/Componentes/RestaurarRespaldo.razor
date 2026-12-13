@@ -16,8 +16,17 @@
             <div class="vn-alerta info" role="status">
                 <Ico Nombre="reloj" />
                 <div>
-                    <span><strong>Restaurando @pendiente.Descripcion.</strong> La caja principal se está reiniciando: tarda unos segundos, a veces
-                        un par de minutos. Mientras, las cajas venden sin conexión.</span>
+                    @if (_pideElPin)
+                    {
+                        @* Ya volvió, sin las sesiones de antes: el recuadro pide el PIN, y con él se pregunta otra vez (revisión del #365, R1). *@
+                        <span><strong>Restaurando @pendiente.Descripcion.</strong> La caja principal ya volvió y pide tu PIN: con él, aquí se ve cómo
+                            quedó.</span>
+                    }
+                    else
+                    {
+                        <span><strong>Restaurando @pendiente.Descripcion.</strong> La caja principal se está reiniciando: tarda unos segundos, a veces
+                            un par de minutos. Mientras, las cajas venden sin conexión.</span>
+                    }
                     @if (_tardaDemasiado)
                     {
                         <span>No ha vuelto en @((int)TardaDemasiado.TotalMinutes) minutos. Revisa que la caja principal esté prendida y, en ella, que el
@@ -174,8 +183,8 @@
     /// <summary>Entre una pregunta y otra mientras la caja principal se reinicia.</summary>
     internal static TimeSpan EntrePreguntas { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Después de esto sin volver, se dice qué revisar.</summary>
-    private static readonly TimeSpan TardaDemasiado = TimeSpan.FromMinutes(3);
+    /// <summary>Después de esto sin volver, se dice qué revisar. Las pruebas lo acortan en su pantalla.</summary>
+    internal TimeSpan TardaDemasiado { get; set; } = TimeSpan.FromMinutes(3);
 
     private readonly CancellationTokenSource _cerrada = new();
     private RestauracionDto? _restauracion;
@@ -190,6 +199,18 @@
     /// <summary>Ya volvió la caja principal, pero contestó con un error en vez de cómo quedó: qué pasó y qué hacer.</summary>
     private string? _volvioSinDecir;
 
+    /// <summary>
+    /// Ya volvió, pero sin las sesiones de antes (las guarda en memoria y se reinició): el recuadro pide el PIN. Mientras no hay sesión no
+    /// se pregunta; con ella, sí (revisión del #365, R2).
+    /// </summary>
+    private bool _pideElPin;
+
+    /// <summary>
+    /// Todavía falta el PIN: el recuadro lo pide (sin sesión) o quien administra tiene que poner el nuevo. En cuanto se acepta ya no, aunque
+    /// la siguiente pregunta no haya contestado (<see cref="_pideElPin"/> se quita con ella).
+    /// </summary>
+    private bool FaltaElPin => _pideElPin && (Cliente.Sesion.Texto is null || Cliente.Sesion.PidePinNuevo);
+
     private IEnumerable<RespaldoGuardadoDto> Visibles => _todos ? _lista!.Respaldos : _lista!.Respaldos.Take(Primeros);
 
     protected override async Task OnInitializedAsync()
@@ -200,6 +221,8 @@
             _ = EsperarAsync();
             return;
         }
+        if (_restauracion is not null)
+            Cliente.YaNoEsperaLaRestauracion();
         if (ConLista)
             await CargarAsync();
     }
@@ -277,6 +300,7 @@
     private async Task EsperarAsync()
     {
         var desde = DateTime.UtcNow;
+        Cliente.EsperaLaRestauracion(this);
         while (!_cerrada.IsCancellationRequested)
         {
             try
@@ -287,16 +311,21 @@
             {
                 return;
             }
-            _tardaDemasiado = DateTime.UtcNow - desde > TardaDemasiado;
+            // Sin sesión (o con el PIN nuevo por poner) no se pregunta: el recuadro está pidiendo el PIN, y preguntar solo daría otro 401.
+            if (FaltaElPin)
+                continue;
+            _tardaDemasiado = !_pideElPin && DateTime.UtcNow - desde > TardaDemasiado;
             try
             {
                 var respaldos = await Cliente.RespaldosAsync(Caja.Id, Sesion.UsuarioId);
+                _pideElPin = false;
                 if (respaldos.Restauracion is { Pendiente: true })
                 {
                     StateHasChanged();
                     continue;
                 }
                 _restauracion = respaldos.Restauracion;
+                Cliente.YaNoEsperaLaRestauracion();
                 await AlCambiar.InvokeAsync(respaldos);
                 await CargarAsync();
                 StateHasChanged();
@@ -307,8 +336,16 @@
                 // Todavía no contesta: se reinicia.
                 StateHasChanged();
             }
+            catch (ErrorCaja ex) when (SesionDelCircuito.EsDeSesion(ex.Codigo))
+            {
+                // Ya volvió: se reinició y no conoce la sesión (revisión del #365, R2 y R4). No es de fondo: la espera la empezó la persona
+                // con «Restaurar», y el recuadro del PIN sale (Transporte). La espera sigue, sin «tarda demasiado»; con el PIN, se pregunta.
+                (_pideElPin, _tardaDemasiado) = (true, false);
+                StateHasChanged();
+            }
             catch (ErrorCaja ex)
             {
+                Cliente.YaNoEsperaLaRestauracion();
                 _restauracion = null;
                 _volvioSinDecir = ex.Codigo == "caja-sin-alta"
                     ? "no reconoce esta caja. Si el respaldo es de antes de que se diera de alta esta caja, hay que darla de alta otra vez (con el PIN del dueño)."
@@ -356,6 +393,11 @@
 
     public void Dispose()
     {
+        // Si se va mientras falta el PIN (quien administra con su PIN de antes, «Pon tu PIN nuevo», reemplaza la Administración: R3), la marca
+        // se queda: al ponerlo, la caja vuelve a Configuración › Respaldos. Salir la quita (ClienteCaja.SalirAsync). Con el PIN ya aceptado no
+        // se queda, aunque la siguiente pregunta no haya contestado: si no, un «Pon tu PIN para seguir» de después hablaría de restaurar (N2).
+        if (!FaltaElPin)
+            Cliente.YaNoEsperaLaRestauracion(this);
         _cerrada.Cancel();
         _cerrada.Dispose();
     }

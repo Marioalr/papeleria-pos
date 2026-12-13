@@ -1,0 +1,662 @@
+@* Inventario › «Solo emparejar» (pedido del dueño, temporal; docs/solo-emparejar.md): cargar varios XML de facturas viejas,
+   emparejar sus claves con los productos de aquí y guardar solo las ligas (sin recibir la factura ni mover existencias). *@
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+@inject IServiceProvider Servicios
+
+<div id="solo-emparejar" class="vn-agregar vn-traspasos vn-facturas" @onkeydown="AlTeclearEnPantallaAsync">
+    <p class="nota">
+        Temporal, mientras se empareja la mayoría de los productos. Nada de esto entra al inventario ni cuenta como factura recibida.
+    </p>
+
+    @if (_enLaFicha is { } ficha && _opciones is { } opciones)
+    {
+        <div class="vn-alerta info"><Ico Nombre="info" /><div><span>
+            @(ficha.ProductoId is null ? "Nuevo producto" : "Una variante nueva") para «@ficha.Renglon.Descripcion»@(ficha.Renglon.CodigoProveedor is { } clave ? $" (clave {clave})" : "")
+            de «@ficha.Proveedor.Nombre». Al guardarlo (Ctrl+Enter) vuelves aquí con esa clave emparejada; nada entra al inventario.
+        </span></div></div>
+        @Avisos
+        <FichaProducto @ref="_ficha" @key="ficha.Vez" Caja="Caja" Sesion="Sesion" Opciones="opciones" ProductoId="ficha.ProductoId" Precarga="ficha.Precarga"
+                       AgregarVarianteAlAbrir="@(ficha.ProductoId is not null)" ConHay="false" TextoVolver="Volver a emparejar"
+                       AlVolver="VolverDeLaFichaAsync" AlGuardar="GuardadoEnLaFichaAsync" AlCrearDepartamento="OpcionesAsync" />
+    }
+    else
+    {
+        <div class="vn-traspasos-acciones">
+            @if (Abrir is not null)
+            {
+                <button id="solo-emparejar-cargar" class="vn-boton primario" disabled="@_ocupado" @onclick="ElegirArchivosAsync">Cargar los XML…</button>
+            }
+            else
+            {
+                <label class="vn-boton primario vn-archivo @(_ocupado ? "ocupado" : "")">
+                    Cargar los XML…
+                    <InputFile id="solo-emparejar-cargar" accept="@Aceptados" multiple disabled="@_ocupado" OnChange="ElegidosEnElNavegadorAsync" />
+                </label>
+            }
+            @if (_proveedores.Any(p => p.Renglones.Count > 0))
+            {
+                <button id="solo-emparejar-guardar" class="vn-boton primario" disabled="@(_ocupado || CantidadEmparejados == 0)"
+                        @onclick="GuardarAsync">
+                    Guardar lo emparejado@(CantidadEmparejados > 0 ? $" ({CantidadEmparejados})" : "") <kbd>Ctrl+Enter</kbd>
+                </button>
+            }
+        </div>
+
+        @Avisos
+
+        @if (_erroresArchivos.Count > 0)
+        {
+            <div class="vn-alerta error" role="alert"><Ico Nombre="alerta" /><div>
+                @foreach (var err in _erroresArchivos)
+                {
+                    <div><strong>@err.Archivo</strong>: @err.Motivo</div>
+                }
+            </div></div>
+        }
+
+        @if (_confirmarSalir)
+        {
+            <div id="solo-emparejar-salir" class="vn-factura-como" role="alertdialog" tabindex="-1" data-esc aria-label="Guardar antes de salir"
+                 @onkeydown="TeclaAlSalirAsync" @onkeydown:stopPropagation>
+                <p><b>Hay @(CantidadEmparejados == 1 ? "1 clave emparejada" : $"{CantidadEmparejados} claves emparejadas") sin guardar.</b></p>
+                <div class="vn-traspasos-acciones">
+                    <button id="solo-emparejar-salir-guardar" class="vn-boton primario" disabled="@_ocupado" data-esc
+                            @onkeydown="TeclaEnBotonSalirAsync" @onkeydown:stopPropagation @onclick="GuardarYSalirAsync">
+                        Guardar y salir <kbd>Enter</kbd>
+                    </button>
+                    <button id="solo-emparejar-salir-seguir" class="vn-boton" disabled="@_ocupado" data-esc
+                            @onkeydown="TeclaEnBotonSalirAsync" @onkeydown:stopPropagation @onclick="SeguirAqui">
+                        Seguir aquí <kbd>Esc</kbd>
+                    </button>
+                </div>
+            </div>
+        }
+
+        @if (_porEmparejar is { } porEmparejar)
+        {
+            <ElegirProducto SucursalId="Caja.SucursalId" Accion="Emparejar" AlElegir="ElegidoAsync" CursorEnElCodigo="false" CursorAlAbrir="true" />
+            <p class="vn-traspaso-empatando">
+                Escanea o busca (F10) el producto de aquí que es «@porEmparejar.Renglon.Descripcion»@(porEmparejar.Renglon.CodigoProveedor is { } clave ? $" (clave {clave})" : "").
+                Si la factura cobra cajas, escanea el código de la caja.
+                <button id="solo-emparejar-cancelar" class="vn-boton chico" @onclick="CancelarEmparejar">Cancelar</button>
+            </p>
+        }
+        else if (_paraVariante is { } paraVariante)
+        {
+            <ElegirProducto SucursalId="Caja.SucursalId" Accion="Variante" AlElegir="ElegidoAsync" CursorEnElCodigo="false" CursorAlAbrir="true" />
+            <p class="vn-traspaso-empatando">
+                Escanea o busca (F10) el producto al que «@paraVariante.Renglon.Descripcion» se le agrega como variante (otro color, otro tamaño…).
+                <button id="solo-emparejar-cancelar" class="vn-boton chico" @onclick="CancelarEmparejar">Cancelar</button>
+            </p>
+        }
+
+        @if (_proveedores.Count == 0)
+        {
+            <p class="nota">Elige uno o varios XML de facturas viejas (Ctrl o Shift en la ventana). Lo que ya está emparejado no se vuelve a preguntar.</p>
+        }
+
+        @foreach (var p in _proveedores)
+        {
+            <div class="vn-traspaso-cab" @key="p.Rfc">
+                <strong>@p.Nombre</strong>
+                <span class="nota">RFC <code>@p.Rfc</code></span>
+                @if (p.EsNuevo)
+                {
+                    <span class="vn-etiq ambar">proveedor nuevo: se da de alta al guardar</span>
+                }
+                <span class="nota">@p.Renglones.Count por emparejar · @p.ClavesYaEmparejadas.Count @(p.ClavesYaEmparejadas.Count == 1 ? "ya emparejada" : "ya emparejadas")</span>
+            </div>
+            @if (p.Renglones.Count == 0)
+            {
+                <p class="nota">Todas las claves cargadas de este proveedor ya están emparejadas.</p>
+            }
+            else
+            {
+                <div class="vn-agregar-lista">
+                    <table class="vn-tabla vn-traspaso-renglones">
+                        <thead>
+                            <tr><th>Dice la factura</th><th>Producto de aquí</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in p.Renglones)
+                            {
+                                <tr @key="r.ClaveRender" class="@(r.VarianteId is not null ? "vn-traspaso-cambio" : "")">
+                                    <td>
+                                        @r.Descripcion
+                                        <small class="vn-renglon-sub">
+                                            @if (r.CodigoProveedor is { } codigo)
+                                            {
+                                                <code>@codigo</code>
+                                            }
+                                            @(r.Unidad is { } unidad ? $" {unidad}" : "")
+                                            @(r.Facturas > 1 ? $" · en {r.Facturas} facturas" : "")
+                                        </small>
+                                    </td>
+                                    <td>
+                                        @if (r.Producto is { } producto)
+                                        {
+                                            @producto
+                                            <small class="vn-renglon-sub">
+                                                @r.Presentacion@(r.Factor != 1 ? $" (= {Textos.Cantidad(r.Factor, r.UnidadBase)})" : "")
+                                            </small>
+                                            <span class="vn-etiq ambar">listo para guardar</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="vn-etiq rojo">sin emparejar</span>
+                                        }
+                                        <button id="@r.Emparejar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => Emparejar(p, r)">@(r.VarianteId is null ? "Emparejar" : "Cambiar")</button>
+                                        @if (r.VarianteId is null && PuedeDarDeAlta)
+                                        {
+                                            <button id="@r.Nuevo" class="vn-boton chico" disabled="@_ocupado" title="Darlo de alta en el catálogo"
+                                                    @onclick="() => NuevoProductoAsync(p, r)">Nuevo producto</button>
+                                            <button id="@r.Variante" class="vn-boton chico" disabled="@_ocupado" title="Agregarlo como variante de un producto de aquí"
+                                                    @onclick="() => VarianteDe(p, r)">Variante de…</button>
+                                        }
+                                        @if (r.VarianteId is null && r.SugerenciaVarianteId is { } && r.SugerenciaPresentacionId is { })
+                                        {
+                                            <button id="@r.Parecido" class="vn-boton chico" disabled="@_ocupado" title="Emparejarlo con este producto de aquí"
+                                                    @onclick="() => AceptarParecido(p, r)">¿Es «@r.Sugerencia»?</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+    [Parameter] public EventCallback AlSalir { get; set; }
+
+    private const string Aceptados = ".xml,text/xml,application/xml";
+    private const long LectorDocumentosLimite = 10 * 1024 * 1024;
+    private const int MaximoArchivos = 100;
+
+    private IAbrirArchivo? Abrir => Servicios.GetService<IAbrirArchivo>();
+    private bool PuedeDarDeAlta => Sesion.Puede(AccionControlada.EditarCatalogo);
+
+    private sealed class Renglon
+    {
+        public Guid ClaveRender { get; } = Guid.NewGuid();
+        public required string Clave { get; init; }
+        public string? CodigoProveedor { get; init; }
+        public string Descripcion { get; init; } = "";
+        public string? Unidad { get; init; }
+        public int Facturas { get; set; }
+        public long? CostoUnitarioCentavos { get; set; }
+        public Guid? SugerenciaVarianteId { get; set; }
+        public Guid? SugerenciaPresentacionId { get; set; }
+        public string? Sugerencia { get; set; }
+
+        public Guid? VarianteId { get; set; }
+        public Guid? PresentacionId { get; set; }
+        public string? Producto { get; set; }
+        public string? Presentacion { get; set; }
+        public decimal Factor { get; set; } = 1;
+        public UnidadBase UnidadBase { get; set; }
+
+        public string Emparejar => $"solo-emparejar-{ClaveRender:N}";
+        public string Parecido => $"solo-parecido-{ClaveRender:N}";
+        public string Nuevo => $"solo-nuevo-{ClaveRender:N}";
+        public string Variante => $"solo-variante-{ClaveRender:N}";
+    }
+
+    private sealed class ProveedorVisto
+    {
+        public Guid? ProveedorId { get; set; }
+        public required string Rfc { get; init; }
+        public string Nombre { get; set; } = "";
+        public bool EsNuevo { get; set; }
+        public HashSet<string> ClavesYaEmparejadas { get; } = new(StringComparer.Ordinal);
+        public List<Renglon> Renglones { get; } = [];
+    }
+
+    private sealed record EnCurso(ProveedorVisto Proveedor, Renglon Renglon);
+
+    private sealed record EnLaFicha(ProveedorVisto Proveedor, Renglon Renglon, Guid? ProductoId, IReadOnlySet<Guid> VariantesDeAntes, FichaProducto.PrecargaDeFactura Precarga)
+    {
+        public Guid Vez { get; } = Guid.NewGuid();
+    }
+
+    private readonly List<ProveedorVisto> _proveedores = [];
+    private readonly List<ErrorArchivoSoloEmparejarDto> _erroresArchivos = [];
+    private EnCurso? _porEmparejar;
+    private EnCurso? _paraVariante;
+    private EnLaFicha? _enLaFicha;
+    private FichaProducto? _ficha;
+    private OpcionesCatalogoDto? _opciones;
+    private bool _confirmarSalir;
+    private bool _ocupado;
+    private string? _error;
+    private string? _aviso;
+    private string? _enfocar;
+
+    private int CantidadEmparejados => _proveedores.Sum(p => p.Renglones.Count(r => r.VarianteId is not null));
+
+    private RenderFragment Avisos => @<text>
+        @if (_error is not null)
+        {
+            <div class="vn-alerta error" role="alert"><Ico Nombre="alerta" /><div><span>@_error</span></div></div>
+        }
+        else if (_aviso is not null)
+        {
+            <div class="vn-alerta info" role="status"><Ico Nombre="check" /><div><span>@_aviso</span></div></div>
+        }
+    </text>;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (primera && _enfocar is null)
+            _enfocar = "#solo-emparejar-cargar";
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
+
+    private string? SiguientePendiente() =>
+        _proveedores.SelectMany(p => p.Renglones).FirstOrDefault(r => r.VarianteId is null) is { } falta
+            ? $"#{falta.Emparejar}"
+            : null;
+
+    private async Task ElegirArchivosAsync()
+    {
+        if (_ocupado || Abrir is not { } abrir)
+            return;
+        (_error, _aviso, _confirmarSalir) = (null, null, false);
+        try
+        {
+            var archivos = await abrir.AbrirVariosAsync(new ArchivoPorAbrir("Elegir los XML de las facturas", ".xml", LectorDocumentosLimite));
+            if (archivos.Count == 0)
+            {
+                _aviso = "No se cargó nada: se canceló.";
+                return;
+            }
+            await LeerArchivosAsync(archivos, []);
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    internal async Task ElegidosEnElNavegadorAsync(InputFileChangeEventArgs e)
+    {
+        if (_ocupado)
+            return;
+        (_error, _aviso, _confirmarSalir) = (null, null, false);
+        if (e.FileCount > MaximoArchivos)
+        {
+            _error = $"Elige hasta {MaximoArchivos} archivos a la vez.";
+            return;
+        }
+        var archivos = new List<ArchivoAbierto>();
+        var erroresLocales = new List<ErrorArchivoSoloEmparejarDto>();
+        foreach (var file in e.GetMultipleFiles(MaximoArchivos))
+        {
+            try
+            {
+                archivos.Add(await ArchivoDelNavegador.LeerAsync(file, LectorDocumentosLimite));
+            }
+            catch (ErrorCaja ex)
+            {
+                erroresLocales.Add(new ErrorArchivoSoloEmparejarDto(file.Name, ex.Message));
+            }
+        }
+        if (archivos.Count == 0 && erroresLocales.Count == 0)
+            return;
+        await LeerArchivosAsync(archivos, erroresLocales);
+    }
+
+    private async Task LeerArchivosAsync(IReadOnlyList<ArchivoAbierto> archivos, IReadOnlyList<ErrorArchivoSoloEmparejarDto> erroresLocales)
+    {
+        _ocupado = true;
+        (_error, _aviso, _porEmparejar, _paraVariante, _confirmarSalir) = (null, null, null, null, false);
+        _erroresArchivos.Clear();
+        _erroresArchivos.AddRange(erroresLocales);
+        try
+        {
+            if (archivos.Count > 0)
+            {
+                var solicitud = new SolicitudLeerSoloEmparejar(Sesion.UsuarioId, Caja.SucursalId,
+                    archivos.Select(a => new ArchivoSoloEmparejar(a.Nombre, Convert.ToBase64String(a.Datos))).ToList());
+                var lectura = await Cliente.LeerSoloEmparejarAsync(solicitud);
+                _erroresArchivos.AddRange(lectura.Errores);
+                IntegrarLectura(lectura.Proveedores);
+            }
+            _enfocar = SiguientePendiente() ?? "#solo-emparejar-cargar";
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private void IntegrarLectura(IReadOnlyList<ProveedorSoloEmparejarDto> leidos)
+    {
+        foreach (var dto in leidos)
+        {
+            var existente = _proveedores.FirstOrDefault(p => string.Equals(p.Rfc, dto.Rfc, StringComparison.OrdinalIgnoreCase));
+            if (existente is null)
+            {
+                existente = new ProveedorVisto
+                {
+                    ProveedorId = dto.ProveedorId,
+                    Rfc = dto.Rfc,
+                    Nombre = dto.Nombre,
+                    EsNuevo = dto.EsNuevo,
+                };
+                _proveedores.Add(existente);
+            }
+            else if (dto.ProveedorId is not null)
+            {
+                existente.ProveedorId = dto.ProveedorId;
+                existente.Nombre = dto.Nombre;
+                existente.EsNuevo = dto.EsNuevo;
+            }
+            foreach (var c in dto.ClavesYaEmparejadas)
+                existente.ClavesYaEmparejadas.Add(c);
+            existente.Renglones.RemoveAll(r => r.VarianteId is null && existente.ClavesYaEmparejadas.Contains(r.Clave));
+            foreach (var p in dto.Pendientes)
+            {
+                if (existente.ClavesYaEmparejadas.Contains(p.Clave))
+                    continue;
+                if (existente.Renglones.FirstOrDefault(r => r.Clave == p.Clave) is { } ya)
+                {
+                    ya.Facturas += p.Facturas;
+                    ya.CostoUnitarioCentavos ??= p.CostoUnitarioCentavos;
+                    if (ya.SugerenciaVarianteId is null && p.SugerenciaVarianteId is not null)
+                    {
+                        ya.SugerenciaVarianteId = p.SugerenciaVarianteId;
+                        ya.SugerenciaPresentacionId = p.SugerenciaPresentacionId;
+                        ya.Sugerencia = p.Sugerencia;
+                    }
+                }
+                else
+                {
+                    existente.Renglones.Add(new Renglon
+                    {
+                        Clave = p.Clave,
+                        CodigoProveedor = p.CodigoProveedor,
+                        Descripcion = p.Descripcion,
+                        Unidad = p.Unidad,
+                        Facturas = p.Facturas,
+                        CostoUnitarioCentavos = p.CostoUnitarioCentavos,
+                        SugerenciaVarianteId = p.SugerenciaVarianteId,
+                        SugerenciaPresentacionId = p.SugerenciaPresentacionId,
+                        Sugerencia = p.Sugerencia,
+                    });
+                }
+            }
+        }
+    }
+
+    private void Emparejar(ProveedorVisto p, Renglon r) =>
+        (_error, _aviso, _confirmarSalir, _porEmparejar, _paraVariante, _enfocar) = (null, null, false, new EnCurso(p, r), null, "#codigo-compra");
+
+    private void VarianteDe(ProveedorVisto p, Renglon r) =>
+        (_error, _aviso, _confirmarSalir, _porEmparejar, _paraVariante, _enfocar) = (null, null, false, null, new EnCurso(p, r), "#codigo-compra");
+
+    private void CancelarEmparejar()
+    {
+        var (por, variante) = (_porEmparejar, _paraVariante);
+        (_porEmparejar, _paraVariante) = (null, null);
+        _enfocar = variante is not null ? $"#{variante.Renglon.Variante}" : por is not null ? $"#{por.Renglon.Emparejar}" : "#solo-emparejar-cargar";
+    }
+
+    private void AceptarParecido(ProveedorVisto p, Renglon r)
+    {
+        if (r is not { SugerenciaVarianteId: { } v, SugerenciaPresentacionId: { } pres })
+            return;
+        MarcarEmparejado(r, v, pres, r.Sugerencia ?? "", "Pieza", 1m, UnidadBase.Pieza);
+    }
+
+    private async Task ElegidoAsync((ProductoVentaDto Producto, PresentacionDto Presentacion) elegido)
+    {
+        (_error, _aviso, _confirmarSalir) = (null, null, false);
+        var (producto, presentacion) = elegido;
+        if (_paraVariante is { } paraVariante)
+        {
+            await AbrirLaFichaDeAsync(paraVariante, producto.VarianteId);
+            return;
+        }
+        if (_porEmparejar is { } porEmparejar)
+        {
+            _porEmparejar = null;
+            MarcarEmparejado(porEmparejar.Renglon, producto.VarianteId, presentacion.Id, producto.Descripcion,
+                presentacion.Nombre, presentacion.FactorMilesimas / (decimal)Cantidad.Escala, producto.Unidad);
+        }
+    }
+
+    private void MarcarEmparejado(Renglon r, Guid varianteId, Guid presentacionId, string producto, string presentacion, decimal factor, UnidadBase unidad)
+    {
+        (r.VarianteId, r.PresentacionId, r.Producto, r.Presentacion, r.Factor, r.UnidadBase) =
+            (varianteId, presentacionId, producto, presentacion, factor, unidad);
+        _enfocar = SiguientePendiente() ?? "#solo-emparejar-guardar";
+    }
+
+    private static FichaProducto.PrecargaDeFactura Precarga(Renglon r) => new(
+        Titulo(r.Descripcion), EsCodigoDeBarras(r.CodigoProveedor) ? r.CodigoProveedor : null, r.CostoUnitarioCentavos);
+
+    private static string Titulo(string texto) =>
+        texto.Trim().ToLowerInvariant() is { Length: > 0 } minusculas ? char.ToUpperInvariant(minusculas[0]) + minusculas[1..] : texto;
+
+    private static bool EsCodigoDeBarras(string? codigo) =>
+        codigo is { Length: 13 } c13 && Ean13.EsValido(c13) && c13[0] != '2' || codigo is { Length: 12 } c12 && Ean13.EsValido("0" + c12);
+
+    private async Task<bool> OpcionesListasAsync()
+    {
+        if (_opciones is not null)
+            return true;
+        _ocupado = true;
+        try
+        {
+            _opciones = await Cliente.OpcionesCatalogoAsync();
+            return true;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task OpcionesAsync()
+    {
+        try
+        {
+            _opciones = await Cliente.OpcionesCatalogoAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task NuevoProductoAsync(ProveedorVisto p, Renglon r)
+    {
+        (_error, _aviso, _confirmarSalir, _porEmparejar, _paraVariante) = (null, null, false, null, null);
+        if (await OpcionesListasAsync())
+            _enLaFicha = new EnLaFicha(p, r, null, new HashSet<Guid>(), Precarga(r));
+    }
+
+    private async Task AbrirLaFichaDeAsync(EnCurso enCurso, Guid varianteId)
+    {
+        _paraVariante = null;
+        if (!await OpcionesListasAsync())
+            return;
+        _ocupado = true;
+        try
+        {
+            if (await Cliente.ProductoDeVarianteAsync(varianteId) is not { } productoId
+                || await Cliente.FichaProductoAsync(productoId, Caja.SucursalId, Sesion.UsuarioId) is not { } ficha)
+            {
+                _error = "Ese producto ya no existe.";
+                return;
+            }
+            _enLaFicha = new EnLaFicha(enCurso.Proveedor, enCurso.Renglon, productoId,
+                ficha.Variantes.Select(v => v.Id).OfType<Guid>().ToHashSet(), Precarga(enCurso.Renglon));
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private Task GuardadoEnLaFichaAsync(FichaProductoDto guardada)
+    {
+        if (_enLaFicha is not { } ficha)
+            return Task.CompletedTask;
+        (_enLaFicha, _error) = (null, null);
+        var nueva = guardada.Variantes.FirstOrDefault(v => v.Id is { } id && !ficha.VariantesDeAntes.Contains(id));
+        if (nueva?.Presentaciones.FirstOrDefault(p => p.EsBase)?.Id is not { } pieza)
+        {
+            _aviso = $"Se guardó «{guardada.Nombre}», sin una variante nueva: «{ficha.Renglon.Descripcion}» sigue sin emparejar.";
+            _enfocar = $"#{ficha.Renglon.Emparejar}";
+            return Task.CompletedTask;
+        }
+        var nombre = string.IsNullOrWhiteSpace(nueva.Descripcion) ? guardada.Nombre : $"{guardada.Nombre} {nueva.Descripcion}";
+        MarcarEmparejado(ficha.Renglon, nueva.Id!.Value, pieza, nombre, "Pieza", 1m, nueva.Unidad);
+        _aviso = ficha.ProductoId is null
+            ? $"Se dio de alta «{nombre}» y quedó emparejado con «{ficha.Renglon.Descripcion}». Falta guardar lo emparejado."
+            : $"Se agregó la variante «{nombre}» y quedó emparejada con «{ficha.Renglon.Descripcion}». Falta guardar lo emparejado.";
+        return Task.CompletedTask;
+    }
+
+    private Task VolverDeLaFichaAsync()
+    {
+        if (_enLaFicha is { } ficha)
+        {
+            _enLaFicha = null;
+            _enfocar = $"#{(ficha.ProductoId is null ? ficha.Renglon.Nuevo : ficha.Renglon.Variante)}";
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task<bool> GuardarAsync()
+    {
+        if (_ocupado)
+            return false;
+        var emparejados = _proveedores
+            .SelectMany(p => p.Renglones.Where(r => r is { VarianteId: not null, PresentacionId: not null })
+                .Select(r => (Proveedor: p, Renglon: r)))
+            .ToList();
+        if (emparejados.Count == 0)
+            return true;
+
+        _ocupado = true;
+        (_error, _aviso, _confirmarSalir) = (null, null, false);
+        try
+        {
+            var resultado = await Cliente.GuardarSoloEmparejarAsync(new SolicitudGuardarSoloEmparejar(
+                Sesion.UsuarioId,
+                Caja.SucursalId,
+                emparejados.Select(x => new EmparejadoSoloEmparejar(
+                    x.Proveedor.Rfc, x.Proveedor.Nombre, x.Renglon.CodigoProveedor, x.Renglon.Descripcion,
+                    x.Renglon.VarianteId!.Value, x.Renglon.PresentacionId!.Value)).ToList(),
+                Caja.Id));
+
+            foreach (var (prov, renglon) in emparejados)
+            {
+                prov.Renglones.Remove(renglon);
+                prov.ClavesYaEmparejadas.Add(renglon.Clave);
+                prov.EsNuevo = false;
+            }
+            var n = resultado.Guardados;
+            _aviso = n == 1
+                ? "Se guardó 1: la próxima factura de ese proveedor ya llega emparejada."
+                : $"Se guardaron {n}: la próxima factura de esos proveedores ya llega emparejada.";
+            _enfocar = SiguientePendiente() ?? "#solo-emparejar-cargar";
+            return true;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task AlTeclearEnPantallaAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat || _ocupado || _enLaFicha is not null || _confirmarSalir)
+            return;
+        if (e.Key == "Enter" && e.CtrlKey && !e.AltKey && !e.ShiftKey && CantidadEmparejados > 0)
+            await GuardarAsync();
+    }
+
+    private async Task TeclaAlSalirAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat || _ocupado)
+            return;
+        if (e.Key == "Enter" && !e.AltKey)
+            await GuardarYSalirAsync();
+        else if (e.Key == "Escape")
+            SeguirAqui();
+    }
+
+    private void TeclaEnBotonSalirAsync(KeyboardEventArgs e)
+    {
+        if (!e.Repeat && e.Key == "Escape")
+            SeguirAqui();
+    }
+
+    private async Task GuardarYSalirAsync()
+    {
+        if (await GuardarAsync())
+            await AlSalir.InvokeAsync();
+    }
+
+    private void SeguirAqui()
+    {
+        _confirmarSalir = false;
+        _enfocar = SiguientePendiente() ?? "#solo-emparejar-guardar";
+    }
+
+    public async Task<bool> CerrarAdentroAsync()
+    {
+        if (_enLaFicha is not null)
+        {
+            if (_ficha is { TieneCambios: true })
+                _error = "Hay cambios sin guardar en la ficha: guárdalos (Ctrl+Enter) o vuelve con «Volver a emparejar».";
+            else
+                await VolverDeLaFichaAsync();
+        }
+        else if (_porEmparejar is not null || _paraVariante is not null)
+            CancelarEmparejar();
+        else if (_confirmarSalir)
+            SeguirAqui();
+        else if (CantidadEmparejados > 0)
+        {
+            _confirmarSalir = true;
+            _enfocar = "#solo-emparejar-salir";
+        }
+        else
+            return false;
+        StateHasChanged();
+        return true;
+    }
+}

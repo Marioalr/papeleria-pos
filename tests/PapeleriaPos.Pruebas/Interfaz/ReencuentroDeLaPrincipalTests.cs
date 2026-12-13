@@ -111,7 +111,7 @@ public sealed class ReencuentroDeLaPrincipalTests : IDisposable
         {
             Assert.False(p.Headers.Contains(ClienteCaja.EncabezadoLlave));
             Assert.DoesNotContain(Llave, p.RequestUri!.ToString(), StringComparison.Ordinal);
-            Assert.DoesNotContain(LlaveCaja.Huella(Llave), p.RequestUri!.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(LlaveCaja.HuellaDeAntes(Llave), p.RequestUri!.ToString(), StringComparison.OrdinalIgnoreCase);
         });
         // Un reto distinto cada vez: una respuesta vieja no sirve.
         Assert.Equal(2, _servicios.Preguntas.Select(p => p.RequestUri!.Query).Distinct().Count());
@@ -746,13 +746,13 @@ public sealed class ReencuentroDeLaPrincipalTests : IDisposable
                         System.Text.Encoding.UTF8, "application/json"),
                 });
             if (Impostores.Contains(donde))
-                return Responder(new IdentidadServicioDto(Descubrimiento.Prueba(LlaveCaja.Huella("otra"), caja, reto, Descubrimiento.Direccion(donde)!)));
+                return Responder(new IdentidadServicioDto(Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes("otra"), caja, reto, Descubrimiento.Direccion(donde)!)));
             if (QuePasanLaPregunta.TryGetValue(donde, out var aQuien))
-                return Responder(new IdentidadServicioDto(Descubrimiento.Prueba(LlaveCaja.Huella(Llave), caja, reto, Descubrimiento.Direccion(aQuien)!)));
+                return Responder(new IdentidadServicioDto(Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(Llave), caja, reto, Descubrimiento.Direccion(aQuien)!)));
             if ((donde == Principal || Copias.Contains(donde)) && caja == CajaId)
             {
                 var direccion = Descubrimiento.Direccion(donde)!;
-                var prueba = Descubrimiento.Prueba(LlaveCaja.Huella(Llave), caja, reto, direccion);
+                var prueba = Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(Llave), caja, reto, direccion);
                 if (!LlavesDe.TryGetValue(donde, out var suya))
                     return Responder(new IdentidadServicioDto(prueba), Relleno);
                 using var otra = ECDsa.Create(ECCurve.NamedCurves.nistP256);

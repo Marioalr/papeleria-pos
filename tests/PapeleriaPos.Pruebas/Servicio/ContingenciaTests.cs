@@ -104,8 +104,9 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
             new SolicitudAutorizacion(AccionControlada.CambiarPrecio, caja.SucursalId, caja.Id, cajero.UsuarioId, "dueno", "3333", importe, "Precio"));
         var conPrecio = await cliente.CobrarAsync(Cobro(caja, turno, cajero, pluma, 3, precio: 500, autorizacion: autorizacion.Id));
 
-        var corteLocal = await cliente.CorteXAsync(turno.Id, (await cliente.EntrarAsync("dueno", "3333")).UsuarioId);
-        var sinOtrasCosas = await Assert.ThrowsAsync<ErrorCaja>(() => cliente.VentasDelDiaAsync(caja.Id));
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        var corteLocal = await cliente.CorteXAsync(turno.Id, dueno.UsuarioId);
+        var sinOtrasCosas = await Assert.ThrowsAsync<ErrorCaja>(() => cliente.VentasDeUnDiaAsync(caja.Id, cajero.UsuarioId, null, caja.Id, null));
 
         Assert.Equal(cajero.UsuarioId, otraVez.UsuarioId);
         Assert.Equal("requiere-autorizacion", requiere.Codigo);
@@ -131,12 +132,12 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         Assert.Equal(0, contingencia.Pendientes);
         Assert.Equal(0, contingencia.ConError);
         Assert.True(contingencia.EnLinea);
-        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
         Assert.Equal(corteLocal.EsperadoCentavos, resumen.EsperadoCentavos);
         Assert.Equal(corteLocal.Ventas, resumen.Ventas);
         Assert.Equal(corteLocal.TransferenciaCentavos, resumen.TransferenciaCentavos);
         Assert.Equal(corteLocal.SalidasCentavos, resumen.SalidasCentavos);
-        var delDia = (await local.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{caja.Id}/ventas-del-dia"))!;
+        var delDia = (await local.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{caja.Id}/ventas?usuarioId={dueno.UsuarioId}&caja={caja.Id}"))!.Ventas;
         Assert.Contains(delDia, v => v.Folio == conPrecio.Folio && v.TotalCentavos == 1500);
         var quienConsulta = (await (await local.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222"))).Content.ReadFromJsonAsync<SesionDto>())!;
         var bitacora = await local.GetFromJsonAsync<List<BitacoraDto>>($"api/cajas/{caja.Id}/bitacora?usuarioId={quienConsulta.UsuarioId}"
@@ -158,7 +159,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         // Corte Z sin conexión: la caja cierra con su cuenta e imprime; al volver, el servicio cierra el turno igual.
         interruptor.Caido = true;
         await contingencia.LatidoAsync();
-        var esperado = (await cliente.CorteXAsync(turno.Id, (await cliente.EntrarAsync("dueno", "3333")).UsuarioId)).EsperadoCentavos;
+        var esperado = (await cliente.CorteXAsync(turno.Id, dueno.UsuarioId)).EsperadoCentavos;
         // El encargado entra con su PIN (con la copia local) y escribe el total; no se lo vuelve a pedir.
         var encargado = await cliente.EntrarAsync("encargado", "2222");
         var corteZ = await cliente.CorteZAsync(turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 30000, Pin: "2222"));
@@ -170,7 +171,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         Assert.Equal(30000 - esperado, corteZ.DiferenciaCentavos);
         Assert.Equal(0, contingencia.Pendientes);
         Assert.Equal(System.Net.HttpStatusCode.NoContent, (await local.GetAsync($"api/cajas/{caja.Id}/turno")).StatusCode);
-        Assert.Equal(esperado, (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!.EsperadoCentavos);
+        Assert.Equal(esperado, (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!.EsperadoCentavos);
     }
 
     [Fact]
@@ -275,7 +276,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
 
         Assert.True(primera.IsSuccessStatusCode, await primera.Content.ReadAsStringAsync());
         Assert.True(segunda.IsSuccessStatusCode);
-        var delDia = (await local.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{caja.Id}/ventas-del-dia"))!;
+        var delDia = (await local.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{caja.Id}/ventas?usuarioId={cajero.UsuarioId}&caja={caja.Id}"))!.Ventas;
         Assert.Single(delDia, v => v.Id == venta.Id);
         // Otra venta con ese folio (se fue la luz antes de que la caja lo anotara): ya se cobró, no se rechaza. Toma el siguiente y su
         // nota dice con cuál salió el ticket.

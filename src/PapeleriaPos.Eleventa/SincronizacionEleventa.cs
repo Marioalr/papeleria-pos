@@ -38,6 +38,18 @@ public sealed class ResultadoSincronizacion
     /// </summary>
     public int Departamentos { get; set; }
 
+    /// <summary>
+    /// Productos de eleventa con un envío del catálogo pendiente o por revisar aquí: de su catálogo no se tomó nada, solo su existencia
+    /// (terminar el puente, sección 5). No es un cambio.
+    /// </summary>
+    public int SinPisar { get; set; }
+
+    /// <summary>
+    /// Productos de eleventa con el código de un alta que va en camino desde aquí: se dejaron a un lado, el envío decide si es la suya
+    /// (terminar el puente, sección 3.3, N1 a). No es un cambio.
+    /// </summary>
+    public int AltasEnCamino { get; set; }
+
     /// <summary>Los usuarios de eleventa que llegaron, cambiaron de nombre o se dieron de baja (<see cref="UsuariosDeEleventa"/>).</summary>
     public ResultadoUsuarios Usuarios { get; set; } = new();
 
@@ -104,19 +116,30 @@ public static class SincronizacionEleventa
     public const string AvisoJuntada = "Producto juntado con otro en la depuración: no se toca";
     public const string AvisoDesaparecido = "Producto que ya no está en eleventa: quedó inactivo";
 
-    /// <summary>Con el POS mandando en el catálogo: algo de un producto se cambió en eleventa y no se toma (el puente le vuelve a poner lo de aquí).</summary>
-    public const string AvisoCambiadoEnEleventa =
-        "El POS manda en el catálogo: en eleventa cambiaron el precio, el departamento o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
+    /// <summary>
+    /// Con el interruptor con eleventa prendido: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.
+    /// </summary>
+    public const string AvisoAdoptado = "Con el interruptor con eleventa prendido: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
 
-    /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
-    public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
-
-    /// <summary>Con el POS mandando: un alta de eleventa con el código de uno de aquí, pero con otro nombre: ni se empareja ni se toma.</summary>
+    /// <summary>Con el interruptor prendido: un alta de eleventa con el código de uno de aquí, pero con otro nombre: ni se empareja ni se toma.</summary>
     public const string AvisoMismoCodigoOtroNombre =
-        "El POS manda en el catálogo: en eleventa dieron de alta un producto con el código de uno de aquí, pero con otro nombre. No se tomó: revísalo";
+        "Con el interruptor con eleventa prendido: en eleventa dieron de alta un producto con el código de uno de aquí, pero con otro nombre. No se "
+        + "tomó: revísalo";
 
-    /// <summary>Con el POS mandando: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.</summary>
-    public const string AvisoEmparejado = "El POS manda en el catálogo: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
+    /// <summary>
+    /// Con el interruptor prendido: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.
+    /// </summary>
+    public const string AvisoEmparejado =
+        "Con el interruptor con eleventa prendido: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
+
+    /// <summary>
+    /// El interruptor con eleventa cambió entre que la lectura empezó y su guardado (terminar el puente, E2 de la revisora del PR 3): la lectura
+    /// se vuelve a aplicar en el modo de ahora.
+    /// </summary>
+    private sealed class CambioElModo() : Exception("El interruptor con eleventa cambió mientras se aplicaba la lectura.");
+
+    /// <summary>Cuántas veces se vuelve a aplicar una lectura porque el interruptor cambió a media aplicación, antes de dejarla para otra vuelta.</summary>
+    private const int VecesPorElModo = 5;
     public const string AvisoPrecioCero = "Producto nuevo de eleventa sin precio";
     public const string AvisoMayoreoNuevo = "Producto nuevo de eleventa con mayoreo (F11): revisar en F3 desde cuántas piezas";
     public const string MotivoMayoreoNuevo = "Nuevo en eleventa: todavía no hay ventas con F11 para saber desde cuántas piezas";
@@ -136,23 +159,48 @@ public static class SincronizacionEleventa
     /// haber entrado allá sin que aquí se sepa todavía, y la existencia de sus productos se ajusta en otra lectura. También
     /// dice qué rechazó eleventa en su último intento. Sin ella, de lo pendiente que ya se intentó no se sabe si entró.
     /// </param>
+    /// <remarks>
+    /// El modo (si pisa el catálogo o no) es el del «Interruptor con eleventa» al guardar, no al empezar (E2 de la revisora del PR 3): se revisa
+    /// dentro del candado de escritura del guardado del catálogo, y si cambió desde que empezó, nada de eso se guarda y la lectura se vuelve a
+    /// aplicar con lo mismo que se leyó, en el modo de ahora. Así una lectura que empezó con el interruptor apagado no pisa lo que se edite
+    /// después de prenderlo. Sin el interruptor (la herramienta <c>sincronizar-eleventa</c>), está apagado: no se corre mientras el servicio
+    /// lo tiene prendido.
+    /// </remarks>
     public static async Task<ResultadoSincronizacion> AplicarAsync(PosDbContext db, DatosEleventa e, DateTime ahoraUtc,
         EnviosEnCurso.Vigilancia? mandados = null, CancellationToken ct = default)
     {
+        for (var vez = 1; ; vez++)
+        {
+            try
+            {
+                return await AplicarUnaVezAsync(db, e, ahoraUtc, mandados, ct);
+            }
+            catch (CambioElModo) when (vez < VecesPorElModo)
+            {
+                // Nada se guardó: lo que se armó en el modo de antes se descarta.
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
+    private static async Task<ResultadoSincronizacion> AplicarUnaVezAsync(PosDbContext db, DatosEleventa e, DateTime ahoraUtc,
+        EnviosEnCurso.Vigilancia? mandados, CancellationToken ct)
+    {
         var r = new ResultadoSincronizacion();
+        // Lo que guarda la lectura viene de eleventa: no entra a la bandeja hacia allá (terminar el puente, G3).
+        using var sinEncolar = db.SinEncolarElCatalogo();
         // La de esta instalación (el servidor central, paso 1), no la primera: eleventa es de la tienda de esta PC.
         var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
         var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
-        // El POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4): la lectura sigue, pero del catálogo no escribe nada
-        // encima. Lo distinto vuelve a la bandeja (el puente le pone a eleventa lo de aquí), lo dado de alta allá se toma como alta normal y
-        // los departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones, usuarios) sigue igual.
-        var posManda = await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursal.Id, ct);
+        // Con el interruptor con eleventa prendido o terminando de mandar (terminar el puente, secciones 5 y 6; M7), la lectura sigue, pero del
+        // catálogo no pisa ni vuelve a mandar nada: lo distinto allá se queda distinto (E1 se fue con el PR 3; A11-03). Lo dado de alta allá se
+        // toma como alta normal y los departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones,
+        // usuarios) sigue igual. El modo se vuelve a revisar al guardar (E2).
+        var noPisa = db.ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Apagado;
         var aMandar = new HashSet<Guid>();
-        // Lo que cambió aquí y todavía no llega allá: que eleventa tenga lo de antes no es un cambio hecho allá.
-        var porMandar = posManda ? await CatalogoParaEleventa.PorMandarAsync(db, ct) : [];
-        // Y lo que quedó por revisar desde aquí: no se vuelve a poner ni se avisa en cada lectura (si aquí cambia, entra como cualquier cambio).
-        if (posManda)
-            porMandar.UnionWith(await CatalogoParaEleventa.PorRevisarAsync(db, ct));
+        // Lo que el POS ya guardó y todavía no llega allá, o quedó por revisar: en los dos modos, la lectura no le pisa nada del catálogo hasta
+        // que se resuelva (terminar el puente, sección 5 y sección 7, G2 c). Lo revisa en la base: vale también para sincronizar-eleventa.
+        var sinPisar = await CatalogoParaEleventa.SinPisarAsync(db, ct);
         // Los folios de la caja siguen a eleventa (2026-11-27): el siguiente va después del último que usó eleventa, aunque el puente no
         // escriba (lo que vende eleventa en sus cajas también cuenta).
         if (e.UltimoFolio is { } ultimoFolio)
@@ -222,6 +270,11 @@ public static class SincronizacionEleventa
         var costos = await db.ProveedoresVariantes.Where(pv => pv.ProveedorId == proveedor.Id).ToDictionaryAsync(pv => pv.VarianteId, ct);
         var varianteDe = mapeos.Where(m => m.Entidad == nameof(Variante) && int.TryParse(m.IdOrigen, out _))
             .GroupBy(m => int.Parse(m.IdOrigen)).ToDictionary(g => g.Key, g => g.First().IdNuevo);
+        // Las altas en camino (N1 a): las variantes sin producto de eleventa cuyo último envío del catálogo sigue pendiente o quedó por revisar.
+        // Si allá aparece uno de sus códigos, la lectura lo deja a un lado, en los dos modos: no lo toma como producto nuevo, no lo empareja y
+        // no le mueve la existencia. El emparejado de un alta lo decide una sola parte, el envío (terminar el puente, sección 3.3).
+        var conEleventa = varianteDe.Values.ToHashSet();
+        var codigosDeAltasEnCamino = CodigosDeAltasEnCamino(sinPisar.Where(v => !conEleventa.Contains(v)).ToHashSet());
         // Con dos productos de eleventa en una variante, su nombre allá es el del de número menor de los que llegaron (como el puente al
         // vender): si no, la lectura le pondría los dos nombres por turnos.
         var nombraA = e.Productos.Where(f => varianteDe.ContainsKey(f.Id)).GroupBy(f => varianteDe[f.Id]).ToDictionary(g => g.Key, g => g.Min(f => f.Id));
@@ -266,9 +319,15 @@ public static class SincronizacionEleventa
                 // Lo borrado antes de que existiera aquí no se da de alta.
                 if (fila.Eliminado)
                     continue;
-                // Con el POS mandando, el código de uno de aquí que todavía no está en eleventa: si se llama igual (sin acentos ni mayúsculas),
+                // Un código de un alta que va en camino: lo decide el envío (N1 a).
+                if (codigo.Length > 0 && codigosDeAltasEnCamino.Contains(codigo))
+                {
+                    r.AltasEnCamino++;
+                    continue;
+                }
+                // Con el interruptor prendido, el código de uno de aquí que todavía no está en eleventa: si se llama igual (sin acentos ni mayúsculas),
                 // es el mismo (su alta se cruzó con la de allá); con otro nombre, no se empareja ni se toma: queda por revisar (decisión 6).
-                if (posManda && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
+                if (noPisa && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
                     && variantes.TryGetValue(suBase.VarianteId, out var sinEleventa) && !varianteDe.ContainsValue(sinEleventa.Id)
                     && productos.TryGetValue(sinEleventa.ProductoId, out var suProducto))
                 {
@@ -287,7 +346,7 @@ public static class SincronizacionEleventa
                     continue;
                 }
                 variante = Alta(fila, unidad, DepartamentoDe(fila.DepartamentoId), esDueno ? codigo : null);
-                if (posManda)
+                if (noPisa)
                     r.Avisar(AvisoAdoptado);
                 activas[fila.Id] = variante;
                 r.Nuevos++;
@@ -299,6 +358,13 @@ public static class SincronizacionEleventa
                 continue;
             }
             activas[fila.Id] = variante;
+            // Con un envío del catálogo pendiente o por revisar, de su catálogo no se toca nada (ni su nombre en eleventa: si se guardara sin
+            // seguirlo, la lectura siguiente creería que aquí se renombró). Su existencia sí se ajusta.
+            if (sinPisar.Contains(variante.Id))
+            {
+                r.SinPisar++;
+                continue;
+            }
             // Su nombre en eleventa se guarda siempre, en los dos modos (terminar el puente, sección 1). El de antes de esta lectura dice si aquí
             // se renombró. La primera vez (recién migrada) solo se llena: no es un cambio de allá.
             var nombre = fila.Descripcion.Trim();
@@ -307,13 +373,10 @@ public static class SincronizacionEleventa
             var cambio = false;
             if (leDaNombre && nombreAntes != nombre)
                 (variante.NombreEnEleventa, cambio) = (nombre, nombreAntes is not null);
-            if (posManda)
+            // Con el interruptor prendido o terminando de mandar, lo distinto allá no se toma ni se vuelve a mandar: se queda distinto. Lo cambiado
+            // aquí ya está en la bandeja desde que se guardó (sinPisar, arriba).
+            if (noPisa)
             {
-                if (!porMandar.Contains(variante.Id) && DistintoEnEleventa(fila, producto, variante))
-                {
-                    aMandar.Add(variante.Id);
-                    r.Avisar(AvisoCambiadoEnEleventa);
-                }
                 if (cambio)
                     r.Cambiados++;
                 continue;
@@ -402,13 +465,12 @@ public static class SincronizacionEleventa
         {
             if (enEleventa.Contains(idEleventa) || !variantes.TryGetValue(varianteId, out var variante) || !variante.Activa || variante.JuntadaEnId is not null)
                 continue;
-            // Con el POS mandando no se desactiva: el puente lo vuelve a dar de alta allá.
-            if (posManda)
-            {
-                if (!porMandar.Contains(variante.Id) && aMandar.Add(variante.Id))
-                    r.Avisar(AvisoCambiadoEnEleventa);
+            // Con un envío del catálogo pendiente o por revisar, no se toca: lo decide el envío.
+            if (sinPisar.Contains(variante.Id))
                 continue;
-            }
+            // Con el interruptor prendido o terminando de mandar no se desactiva: la lectura no pisa nada del catálogo.
+            if (noPisa)
+                continue;
             variante.Activa = false;
             if (productos.TryGetValue(variante.ProductoId, out var producto) && porProducto.GetValueOrDefault(producto.Id) == 1)
                 producto.Activo = false;
@@ -416,15 +478,15 @@ public static class SincronizacionEleventa
             r.Avisar(AvisoDesaparecido);
         }
 
-        // Las promociones por cantidad de eleventa son del catálogo: con el POS mandando, no se toman.
-        if (!posManda)
+        // Las promociones por cantidad de eleventa son del catálogo: con el interruptor prendido o terminando de mandar, no se toman.
+        if (!noPisa)
             Promociones(db, e, r, activas, duenoDelCodigo, precioDe, mapeos, Mapear, escalaDelF11);
         else
         {
             // Los departamentos de aquí que todavía no tienen el suyo allá: el de eleventa que se llama igual (alguien lo dio de alta allá
-            // con ese nombre, como pide el aviso). Sus productos vuelven a la bandeja y el aviso se quita.
-            // Solo los activos aquí: emparejar uno desactivado haría que cualquier cambio suyo después lo borrara allá (con sus productos al
-            // «- Sin Departamento -»), sin que nadie lo hubiera desactivado después de encender.
+            // con ese nombre, como pide el aviso). Así el alta siguiente de uno de sus productos va a ese, y el aviso se quita. Sus productos
+            // no vuelven a la bandeja: a lo que ya está allá no se le cambia el departamento (terminar el puente, sección 5, «Solo en altas»).
+            // Solo los activos aquí, como siempre.
             foreach (var departamento in departamentos.Values.Where(d => d.Activo && !deptoDe.ContainsValue(d.Id)).ToList())
             {
                 if (e.Departamentos.Where(d => d.Activo && !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
@@ -432,7 +494,6 @@ public static class SincronizacionEleventa
                     continue;
                 deptoDe[suyo.Id.ToString()] = departamento.Id;
                 Mapear(nameof(Departamento), suyo.Id.ToString(), departamento.Id);
-                aMandar.UnionWith(variantes.Values.Where(v => productos.TryGetValue(v.ProductoId, out var p) && p.DepartamentoId == departamento.Id).Select(v => v.Id));
                 await new RegistroAvisos(db).QuitarAsync(sucursal.Id, Nucleo.Avisos.ModulosDeAvisos.Eleventa.Clave,
                     $"{CatalogoParaEleventa.ClaveDelDepartamento}{departamento.Id}", ct: ct);
             }
@@ -445,6 +506,8 @@ public static class SincronizacionEleventa
         // aquí también. Si la lectura no los trajo, no se tocan. Las bajas se deciden al guardar, con el candado de escritura.
         if (e.Usuarios is { } usuarios)
             r.Usuarios = await UsuariosDeEleventa.AplicarAsync(db, usuarios, sucursal.Id, ct);
+        // El modo es el de al guardar (E2): con el candado de escritura, si el interruptor cambió desde que empezó, no se guarda nada de esto.
+        db.DecidirAlGuardar(_ => db.ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Apagado != noPisa ? throw new CambioElModo() : Task.CompletedTask);
         await db.SaveChangesAsync(ct);
         foreach (var aviso in r.Usuarios.Avisos)
             r.Avisar(aviso);
@@ -493,28 +556,20 @@ public static class SincronizacionEleventa
             return true;
         }
 
-        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: si se vende, el
-        // precio o el departamento (si ya se emparejó). El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí. El nombre
-        // tampoco: el puente ya no lo escribe en lo que está allá (terminar el puente, sección 1).
-        bool DistintoEnEleventa(FilaProducto fila, Producto producto, Variante variante)
+        // Los códigos que puede llevar el alta de esas variantes, como los compara la lectura (sin espacios y sin distinguir mayúsculas): el
+        // código fijo de su primer intento (Variante.CodigoDelAlta), aunque aquí ya no lo tenga, y los de su pieza.
+        HashSet<string> CodigosDeAltasEnCamino(HashSet<Guid> enCamino)
         {
-            // Lo que no es mercancía no va a eleventa.
-            if (producto.Tipo != TipoProducto.Mercancia)
-                return false;
-            var activo = producto.Activo && variante.Activa;
-            if (activo == fila.Eliminado)
-                return true;
-            if (!activo)
-                return false;
-            if (precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
-                && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio))
-                return true;
-            // El mismo que usa el puente (CatalogoParaEleventa.DepartamentoDeEleventaAsync): con dos de allá para uno de aquí, el de número
-            // más bajo. Si no, cada lectura vería distinto lo que el puente acaba de poner.
-            // Si el más bajo se borró allá, el siguiente activo; sin ninguno activo, el puente lo busca por nombre o lo crea: no se compara.
-            var suyo = CatalogoParaEleventa.EmparejadoActivo(deptoDe.Where(d => d.Value == producto.DepartamentoId)
-                .Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>(), id => deptosDeEleventa.TryGetValue(id, out var f) && f.Activo);
-            return suyo is { } numero && fila.DepartamentoId != numero;
+            var suyos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (enCamino.Count == 0)
+                return suyos;
+            foreach (var v in enCamino)
+                if (variantes.GetValueOrDefault(v)?.CodigoDelAlta?.Trim() is { Length: > 0 } fijo)
+                    suyos.Add(fijo);
+            var basesEnCamino = bases.Values.Where(b => enCamino.Contains(b.VarianteId)).Select(b => b.Id).ToHashSet();
+            foreach (var c in codigos.Where(c => basesEnCamino.Contains(c.PresentacionId)))
+                suyos.Add(c.Codigo.Trim());
+            return suyos;
         }
 
         Variante Alta(FilaProducto fila, UnidadBase unidad, Guid departamentoId, string? codigo)
@@ -1060,7 +1115,7 @@ public static class SincronizacionEleventa
     }
 
     /// <summary>
-    /// Lo recibido aquí con «Recibir mercancía en el POS» (<see cref="RecepcionesParaEleventa"/>, recibir-mercancia-con-eleventa.md, R2): al
+    /// Lo recibido aquí con el interruptor con eleventa prendido (<see cref="RecepcionesParaEleventa"/>, recibir-mercancia-con-eleventa.md, R2): al
     /// recibir, la existencia de aquí ya subió, así que mientras su recepción siga pendiente cuenta como «lo que esta caja movió y allá todavía no
     /// está», igual que una venta (con el signo contrario). Cuando llega, eleventa ya trae la existencia nueva y no hay diferencia; mientras va en
     /// camino y no se sabe si entró, esa existencia no se ajusta. A diferencia de un conteo, la que quedó por revisar <b>sigue contando</b>: la

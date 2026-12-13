@@ -21,7 +21,7 @@ public static class CfdiDePrueba
     public const string Nombre = "PAPELERA DEL GOLFO";
 
     public static byte[] Factura(string uuid, IEnumerable<ConceptoDePrueba> conceptos, string rfc = Rfc, string nombre = Nombre, string serie = "PGF",
-        string folio = "20431", string tipo = "I", bool conTimbre = true)
+        string folio = "20431", string tipo = "I", bool conTimbre = true, string? relacionadosXml = null)
     {
         static string N(decimal x) => x.ToString("0.00", CultureInfo.InvariantCulture);
         var lista = conceptos.ToList();
@@ -43,6 +43,7 @@ public static class CfdiDePrueba
         var texto = $"""
             <?xml version="1.0" encoding="utf-8"?>
             <cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd" Version="4.0" Serie="{serie}" Folio="{folio}" Fecha="2026-11-25T17:33:39" Sello="U2VsbG9EZVBydWViYQ==" FormaPago="99" NoCertificado="00001000000000000001" Certificado="Q2VydGlmaWNhZG9EZVBydWViYQ==" CondicionesDePago="CONTADO" SubTotal="{N(subtotal)}"{(descuentos > 0 ? $" Descuento=\"{N(descuentos)}\"" : "")} Moneda="MXN" Total="{N(total)}" TipoDeComprobante="{tipo}" Exportacion="01" MetodoPago="PPD" LugarExpedicion="72000">
+              {relacionadosXml ?? ""}
               <cfdi:Emisor Rfc="{rfc}" Nombre="{nombre}" RegimenFiscal="601" />
               <cfdi:Receptor Rfc="XAXX010101000" Nombre="PUBLICO EN GENERAL" DomicilioFiscalReceptor="72000" RegimenFiscalReceptor="616" UsoCFDI="S01" />
               <cfdi:Conceptos>{xml}</cfdi:Conceptos>

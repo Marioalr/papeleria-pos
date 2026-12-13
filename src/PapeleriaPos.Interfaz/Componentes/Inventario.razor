@@ -9,7 +9,10 @@
    existencias no se ofrecen (el inventario se lleva allá) y una nota lo dice; «Conteos del celular» sí (2026-11-27): ahí no
    mueve existencias, deja la lista de diferencias por capturar en eleventa. Los reportes de eleventa (2026-10-17: bajos
    en inventario, movimientos y lo que vale) son tarjetas de consulta: salen con su permiso en «Puede», con el acomodo
-   nuevo, y también en el piloto. *@
+   nuevo, y también en el piloto.
+   Terminar el puente con eleventa (sección 6, M8): en el piloto, las tarjetas de las pantallas del «Interruptor con eleventa» («Agregar
+   inventario», «Recibir mercancía», «Recibir con factura» y «Compras y notas») se ven siempre, también con él apagado, con una etiqueta que
+   dice cómo está; adentro, cada una lo prende arriba (Alt+E). «Abrir un paquete» llega con el PR 4: sigue escondida. *@
 @implements IPagina
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
@@ -44,6 +47,9 @@ else if (_tarea is { } abierta)
                     break;
                 case TareaInventario.Factura:
                     <RecibirConFactura @ref="_factura" Caja="Caja" Sesion="Sesion" />
+                    break;
+                case TareaInventario.SoloEmparejar:
+                    <SoloEmparejar @ref="_soloEmparejar" Caja="Caja" Sesion="Sesion" AlSalir="VolverAsync" />
                     break;
                 case TareaInventario.Compras:
                     <Compras Caja="Caja" Sesion="Sesion" />
@@ -102,9 +108,10 @@ else
         @if (_piloto is { } piloto)
         {
             <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@piloto</span>
-                @if (_seRecibeAqui)
+                @if (_interruptor is { EnElPiloto: true })
                 {
-                    <span> Recibir mercancía sí se hace aquí, y va a eleventa: lo que recibas aquí no lo captures en eleventa.</span>
+                    <span> Agregar inventario, recibir mercancía, recibir con factura y cerrar una compra en «Compras y notas» se hacen aquí con el
+                        interruptor prendido: cada pantalla lo prende arriba (Alt+E). Lo que hagas aquí no lo captures en eleventa.</span>
                 }
             </div></div>
         }
@@ -173,6 +180,9 @@ else
     /// <summary>«Recibir con factura», cuando está abierta: Esc cierra primero lo de adentro.</summary>
     private RecibirConFactura? _factura;
 
+    /// <summary>«Solo emparejar», cuando está abierta: Esc cierra lo de adentro o pregunta si hay emparejados sin guardar.</summary>
+    private SoloEmparejar? _soloEmparejar;
+
     private TareaInventario? _tarea;
     private PendientesInventarioDto? _pendientes;
     private ConteoCiclicoDto? _conteo;
@@ -186,8 +196,8 @@ else
     /// <summary>En el piloto con eleventa: por qué no están las que mueven existencias. Vacío fuera del piloto.</summary>
     private string? _piloto;
 
-    /// <summary>En el piloto, «Recibir mercancía en el POS» prendido: recibir sí se hace aquí (y va a eleventa).</summary>
-    private bool _seRecibeAqui;
+    /// <summary>En el piloto: cómo está el «Interruptor con eleventa», para la etiqueta de sus tarjetas.</summary>
+    private InterruptorDto? _interruptor;
 
     /// <summary>Ya se sabe si es el piloto (sin tareas que muevan existencias, desde el principio).</summary>
     private bool _pilotoSabido;
@@ -195,10 +205,10 @@ else
     /// <summary>La tarea pedida desde fuera mueve existencias: se abre (o no, en el piloto) cuando se sepa.</summary>
     private bool _pedidaEsperando;
 
-    /// <summary>Las de quien entró; en el piloto, sin las que mueven existencias.</summary>
+    /// <summary>Las de quien entró; en el piloto, sin las que mueven existencias, salvo las del interruptor (siempre, M8).</summary>
     private IEnumerable<PaginasDeAtras.Tarea> Ofrecidas =>
         PaginasDeAtras.TareasDe(Acceso).Where(t => _piloto is null || !PaginasDeAtras.MuevenExistencias.Contains(t.Id)
-            || _seRecibeAqui && PaginasDeAtras.Reciben.Contains(t.Id));
+            || _interruptor is { EnElPiloto: true } && PaginasDeAtras.Reciben.Contains(t.Id));
 
     protected override async Task OnInitializedAsync()
     {
@@ -224,7 +234,9 @@ else
         try
         {
             var piloto = await Cliente.TrastiendaEnElPilotoAsync();
-            (_piloto, _seRecibeAqui) = (piloto.Inventario, piloto.SeRecibeAqui);
+            _piloto = piloto.Inventario;
+            if (_piloto is not null)
+                _interruptor = await Cliente.InterruptorAsync(Caja.Id);
         }
         catch (ErrorCaja)
         {
@@ -256,6 +268,8 @@ else
             return false;
         // «Recibir con factura»: Esc cierra primero lo de adentro (la ficha, emparejar, la factura abierta), sin dejar la tarea.
         if (_tarea == TareaInventario.Factura && _factura is { } factura && await factura.CerrarAdentroAsync())
+            return true;
+        if (_tarea == TareaInventario.SoloEmparejar && _soloEmparejar is { } soloEmparejar && await soloEmparejar.CerrarAdentroAsync())
             return true;
         await VolverAsync();
         return true;
@@ -344,6 +358,20 @@ else
 
     /// <summary>Lo que va en la tarjeta: «1 contando», «2 por contar», «3 por imprimir»… con su color.</summary>
     private IEnumerable<(string Texto, string Color)> Pendiente(TareaInventario tarea)
+    {
+        foreach (var pendiente in LoPendiente(tarea))
+            yield return pendiente;
+        // En el piloto, la etiqueta del interruptor en sus tarjetas (maquetas 6a y 6b): ámbar prendido, azul terminando de mandar.
+        if (_interruptor is { EnElPiloto: true } i && (PaginasDeAtras.Reciben.Contains(tarea) || tarea == TareaInventario.Factura))
+            yield return (TextosDelInterruptor.Etiqueta(i), i.Estado switch
+            {
+                EstadoDelInterruptor.Prendido => "ambar",
+                EstadoDelInterruptor.TerminandoDeMandar => "azul",
+                _ => "gris",
+            });
+    }
+
+    private IEnumerable<(string Texto, string Color)> LoPendiente(TareaInventario tarea)
     {
         var p = _pendientes;
         switch (tarea)

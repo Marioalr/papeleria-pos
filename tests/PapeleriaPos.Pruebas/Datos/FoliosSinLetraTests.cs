@@ -203,8 +203,8 @@ public class FoliosSinLetraTests : IAsyncLifetime
             var principal = await db.Cajas.SingleAsync(c => c.Id == _principal.Id);
             principal.Serie = "A";
             principal.EsPrincipal = false;
-            principal.DarDeAlta("PC-SUCURSAL-2", _base.Reloj.Ahora.UtcDateTime);
-            (await db.Cajas.SingleAsync(c => c.Id == _secundaria.Id)).DarDeAlta("CAJA-2", _base.Reloj.Ahora.UtcDateTime);
+            principal.DarDeAlta("PC-SUCURSAL-2", _base.Reloj.Ahora.UtcDateTime, TipoEquipo.Caja);
+            (await db.Cajas.SingleAsync(c => c.Id == _secundaria.Id)).DarDeAlta("CAJA-2", _base.Reloj.Ahora.UtcDateTime, TipoEquipo.Caja);
             await db.SaveChangesAsync();
         }
 

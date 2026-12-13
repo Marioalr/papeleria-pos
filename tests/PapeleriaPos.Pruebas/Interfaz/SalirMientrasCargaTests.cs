@@ -137,7 +137,7 @@ public sealed class SalirMientrasCargaTests(ServicioDePrueba servicio) : IClassF
         var red = new DiceQueEsElPiloto(suelta.Task);
         await using var servicios = new ServiceCollection()
             .AddSingleton(new ClienteCaja(new HttpClient(red), conexion))
-            .AddSingleton(new ClientePuente(new HttpClient(red), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(red), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
 
@@ -207,7 +207,7 @@ public sealed class SalirMientrasCargaTests(ServicioDePrueba servicio) : IClassF
         var red = new ContestaElPuente(enCamino, suelta.Task);
         await using var raiz = new ServiceCollection()
             .AddSingleton(new ClienteCaja(new HttpClient(red), conexion))
-            .AddSingleton(new ClientePuente(new HttpClient(red), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(red), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         var pagina = new ServiciosDeLaPagina(raiz);

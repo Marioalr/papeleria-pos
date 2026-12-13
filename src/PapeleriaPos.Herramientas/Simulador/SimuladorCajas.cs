@@ -126,6 +126,12 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         return resultado;
     }
 
+    /// <summary>La caja del dueño en la simulación (la de la caja principal en la tienda).</summary>
+    internal const string NombreDeLaOficina = "Oficina del simulador";
+
+    /// <summary>De tres letras: las de las cajas simuladas son de dos (SA, SB…).</summary>
+    internal const string SerieDeLaOficina = "SOF";
+
     private async Task SimularAsync(ResultadoSimulacion resultado, DiaSimulado dia, string carpeta, HttpClient plano, MuestreoDeMemoria? memoria,
         HashSet<CajaSimulada> cerradas, CancellationToken ct)
     {
@@ -164,9 +170,13 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         await Task.WhenAll(cajas.Select(c => c.AbrirAsync(ct)));
         resultado.Notas.AddRange(cajas.Select(c => c.TurnoDeOtraCorrida).OfType<string>());
 
-        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día.
+        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día. Con su propia caja dada de alta: con
+        // la llave de una caja hay una sola sesión (auditoría 2, 2G), y entrar con la de la caja 1 sacaría a quien atiende ahí.
+        var dadaOficina = await alta.AltaAsync(servicio, new SolicitudAltaCaja(opciones.Dueno.Usuario, opciones.Dueno.Pin, sucursal.Id,
+            sucursal.Cajas.FirstOrDefault(c => c.Nombre == NombreDeLaOficina)?.Id, NombreDeLaOficina, SerieDeLaOficina,
+            $"{Environment.MachineName} (simulador, oficina)"));
         using var deLaOficina = new HttpClient(red(false)) { Timeout = TimeSpan.FromMinutes(2) };
-        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = cajas[0].Caja.Id, Llave = cajas[0].Conexion.Llave });
+        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = dadaOficina.Caja.Id, Llave = dadaOficina.Llave });
         var dueno = await oficina.EntrarAsync(opciones.Dueno.Usuario, opciones.Dueno.Pin);
 
         // ── El guion del día, con la copia recién bajada ──
@@ -229,7 +239,7 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         // ── El cuadre: lo que dice la caja principal, lo que quedó en cada caja ──
         if (dia.ProductoNuevo.Task is { IsCompletedSuccessfully: true, Result: { } nuevo })
             nombres[nuevo.VarianteId] = nuevo.Descripcion;
-        var delServicio = await ConsultarAsync(cajas, plano, oficina, dueno, guion, ct);
+        var delServicio = await ConsultarAsync(cajas, plano, oficina, dadaOficina.Caja.Id, dueno, guion, ct);
         var libros = cajas.Select(LibroDeCaja.De).ToList();
         var bandejas = new Dictionary<int, IReadOnlyList<ElementoDeLaBandeja>>();
         foreach (var caja in cajas)
@@ -266,10 +276,11 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
     /// Lo que dice la caja principal, por la API como lo pregunta cada caja (con su llave): sus ventas del día (y qué encuentra el
     /// ticket de las que tiene con otro folio, <see cref="BuscarSusTicketsAsync"/>), la cuenta de su
     /// turno, si sigue abierto, el corte del día (el dueño), y de cada producto que se movió su existencia y su kardex. Antes, la
-    /// copia de cada caja se pone al día (con el aviso o el latido) para comparar sus existencias.
+    /// copia de cada caja se pone al día (con el aviso o el latido) para comparar sus existencias. El corte del día, desde la caja
+    /// de la oficina (<paramref name="cajaDeLaOficina"/>): con su llave solo se pregunta por ella, y el corte es de toda la sucursal.
     /// </summary>
-    private async Task<DelServicio> ConsultarAsync(
-        IReadOnlyList<CajaSimulada> cajas, HttpClient plano, ClienteCaja oficina, SesionDto dueno, GuionDelDia guion, CancellationToken ct)
+    private async Task<DelServicio> ConsultarAsync(IReadOnlyList<CajaSimulada> cajas, HttpClient plano, ClienteCaja oficina, Guid cajaDeLaOficina,
+        SesionDto dueno, GuionDelDia guion, CancellationToken ct)
     {
         var ventas = new Dictionary<int, IReadOnlyList<VentaDelDiaDto>>();
         var resumenes = new Dictionary<int, CorteDto?>();
@@ -277,16 +288,23 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         var tickets = new Dictionary<Guid, LoQueEncuentraElTicket>();
         foreach (var caja in cajas)
         {
-            ventas[caja.Numero] = await LeerAsync<List<VentaDelDiaDto>>(plano, caja, $"api/cajas/{caja.Caja.Id}/ventas-del-dia", ct) ?? [];
+            var delDia = await oficina.VentasDeUnDiaAsync(cajaDeLaOficina, dueno.UsuarioId, fecha: null, caja: caja.Caja.Id, cajero: null);
+            ventas[caja.Numero] = delDia.Ventas
+                .Select(v => new VentaDelDiaDto(v.Id, v.Folio, v.FechaLocal, v.TotalCentavos, v.Articulos, v.Cajero, v.Cancelada))
+                .ToList();
             foreach (var (ventaId, ticket) in await BuscarSusTicketsAsync(plano, caja.Conexion.Llave, caja.Caja.SucursalId, caja.Ventas, ventas[caja.Numero], ct))
                 tickets[ventaId] = ticket;
-            resumenes[caja.Numero] = await LeerAsync<CorteDto>(plano, caja, $"api/turnos/{caja.Turno.Id}/resumen", ct);
+            // El resumen del turno es solo de su caja (SoloSuCaja) y pide la sesión del dueño para enseñar lo esperado (A9-07): la venta
+            // de esta caja ya terminó, así que el dueño entra aquí con su ficha.
+            var sesionDeLaCaja = await EntrarAsync(plano, caja.Conexion.Llave, caja.Caja.Id, dueno.UsuarioId, opciones.Dueno.Pin, ct);
+            resumenes[caja.Numero] = await LeerAsync<CorteDto>(plano, caja.Conexion.Llave, $"api/turnos/{caja.Turno.Id}/resumen?usuarioId={dueno.UsuarioId}",
+                ct, sesionDeLaCaja);
             abiertos[caja.Numero] = await LeerAsync<TurnoDto>(plano, caja, $"api/cajas/{caja.Caja.Id}/turno", ct) is not null;
         }
         CorteDelDiaDto? corteDelDia = null;
         try
         {
-            corteDelDia = await oficina.CorteDelDiaAsync(cajas[0].Caja.Id, dueno.UsuarioId);
+            corteDelDia = await oficina.CorteDelDiaAsync(cajaDeLaOficina, dueno.UsuarioId);
         }
         catch (ErrorCaja)
         {
@@ -366,15 +384,30 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         return tickets;
     }
 
+    private static async Task<string?> EntrarAsync(HttpClient http, string? llave, Guid cajaId, Guid usuarioId, string pin, CancellationToken ct)
+    {
+        using var solicitud = new HttpRequestMessage(HttpMethod.Post, $"api/cajas/{cajaId}/sesion")
+        {
+            Content = JsonContent.Create(new SolicitudEntradaFicha(usuarioId, pin)),
+        };
+        if (llave is not null)
+            solicitud.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
+        using var respuesta = await http.SendAsync(solicitud, ct);
+        respuesta.EnsureSuccessStatusCode();
+        return respuesta.Headers.TryGetValues(RutasDeLaRedCifrada.EncabezadoSesion, out var valores) ? valores.FirstOrDefault() : null;
+    }
+
     /// <summary>Lee de la caja principal con la llave de esa caja; vacío si no hay (204 o 404).</summary>
     private static Task<T?> LeerAsync<T>(HttpClient http, CajaSimulada caja, string ruta, CancellationToken ct) =>
         LeerAsync<T>(http, caja.Conexion.Llave, ruta, ct);
 
-    private static async Task<T?> LeerAsync<T>(HttpClient http, string? llave, string ruta, CancellationToken ct)
+    private static async Task<T?> LeerAsync<T>(HttpClient http, string? llave, string ruta, CancellationToken ct, string? sesion = null)
     {
         using var solicitud = new HttpRequestMessage(HttpMethod.Get, ruta);
         if (llave is not null)
             solicitud.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
+        if (sesion is not null)
+            solicitud.Headers.Add(RutasDeLaRedCifrada.EncabezadoSesion, sesion);
         using var respuesta = await http.SendAsync(solicitud, ct);
         if (respuesta.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
             return default;

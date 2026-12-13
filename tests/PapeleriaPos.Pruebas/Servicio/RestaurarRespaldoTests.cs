@@ -53,10 +53,22 @@ internal sealed class PrincipalQueSeReinicia : HttpMessageHandler
 
     public void Apagar() => _actual = null;
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        _actual is { } actual
-            ? actual.SendAsync(request, cancellationToken)
-            : Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "La caja principal se está reiniciando."));
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (_actual is not { } actual)
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "La caja principal se está reiniciando.");
+        try
+        {
+            return await actual.SendAsync(request, cancellationToken);
+        }
+        catch (ObjectDisposedException ex) when (ex.ObjectName == typeof(TestServer).FullName)
+        {
+            // Una pregunta que tomó el servicio de antes y le llegó ya detenido (con carga pasa: lo vio la suite local del #365). El
+            // servidor de prueba la rechaza así antes de pasarla al servicio; en la tienda, la que llega a un servicio que se reinicia no
+            // conecta: lo mismo que sin ninguno (y lo que hace ManejadorDeLaPrincipal con el manejador que se tiró). Nada más se cambia.
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "La caja principal se está reiniciando.", ex);
+        }
+    }
 }
 
 /// <summary>
@@ -242,6 +254,61 @@ public sealed class RestaurarRespaldoTests
         public IReadOnlyList<string> Revisar(string cadenaConexion) =>
             falla(new SqliteConnectionStringBuilder(cadenaConexion).DataSource) ? ["*** in database main ***\nPage 3: btreeInitPage() returns error code 11"]
                 : BaseDeDatos.RevisionCompleta(cadenaConexion);
+    }
+
+    // ── La prueba misma: la caja principal que se detiene con una pregunta adentro ─────────────
+
+    /// <summary>Detiene las preguntas que le llegan, sin pasarlas al servidor, hasta que se suelten; dice cuando ya llegaron todas.</summary>
+    private sealed class Retenidas(HttpMessageHandler servidor, int cuantas) : DelegatingHandler(servidor)
+    {
+        private readonly TaskCompletionSource _llegaron = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _soltar = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _van;
+
+        public Task Llegaron => _llegaron.Task;
+
+        public void Soltar() => _soltar.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _van) == cuantas)
+                _llegaron.TrySetResult();
+            await _soltar.Task.WaitAsync(cancellationToken);
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="PrincipalQueSeReinicia"/>: la pregunta que ya tomó el servicio de antes y le llega cuando ya se detuvo sale como en la
+    /// tienda, sin conexión y sin haberse mandado (no como «Algo falló»), igual que la que llega cuando no hay ninguno. Con carga pasaba
+    /// en las pruebas que restauran (la suite local del #365).
+    /// </summary>
+    [Fact]
+    public async Task La_pregunta_que_le_llega_ya_detenida_sale_sin_conexion_como_en_la_tienda()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        p.Arrancar();
+        var retenidas = new Retenidas(p.EnMarcha!.Server.CreateHandler(), cuantas: 2);
+        p.ParaLasCajas.Conectar(retenidas);
+        using var cajas = new HttpClient(p.ParaLasCajas, disposeHandler: false) { BaseAddress = new Uri("http://localhost:5080/") };
+        var transporte = new Transporte(cajas, new ConexionCaja { Servicio = cajas.BaseAddress }, null);
+        var directa = cajas.GetAsync("api/estado");
+        var deLaPantalla = transporte.GetAsync<EstadoServicioDto>("api/estado");
+        await retenidas.Llegaron.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await p.DetenerAsync();
+        retenidas.Soltar();
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => directa);
+        Assert.Equal(HttpRequestError.ConnectionError, ex.HttpRequestError);
+        Assert.IsType<ObjectDisposedException>(ex.InnerException);
+        var deLaCaja = await Assert.ThrowsAsync<ErrorCaja>(() => deLaPantalla);
+        Assert.Equal("sin-conexion", deLaCaja.Codigo);
+        Assert.True(deLaCaja.NoSeMando);
+        // Y la que llega mientras no hay ninguno, como siempre.
+        var sinNinguno = await Assert.ThrowsAsync<HttpRequestException>(() => cajas.GetAsync("api/estado"));
+        Assert.Equal(HttpRequestError.ConnectionError, sinNinguno.HttpRequestError);
+        Assert.Null(sinNinguno.InnerException);
     }
 
     // ── Al arrancar: el respaldo en su lugar y la base de antes aparte ─────────────

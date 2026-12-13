@@ -38,6 +38,58 @@ public static class ImpresionesDelPos
         db.Set<TrabajoImpresion>().Where(t => t.Miniatura != null && t.Cobro != EstadoCobroImpresion.PorCobrar && t.CobroUtc < antesUtc)
             .ExecuteUpdate(t => t.SetProperty(x => x.Miniatura, (byte[]?)null));
 
+    /// <summary>
+    /// Cambia por uno neutro (<see cref="TrabajoImpresion.NombreNeutro"/>) el nombre del documento de lo que se cobró o quedó como no vendido
+    /// antes de <paramref name="antesUtc"/> (auditoría 2, A6-15): lo que llega de WhatsApp o de una página oficial trae el nombre que le puso el
+    /// cliente, o su CURP. Como la miniatura, solo sirve para reconocer lo que falta cobrar (F2), y sin esto se quedaba para siempre, aquí, en
+    /// cada respaldo y en el Excel de las impresiones. También en lo que se trajo de Control Print (lo cobrado aquí y su historial) y en las
+    /// cotizaciones ya vencidas. Lo que parecía un servicio se queda con un nombre que el reporte sigue contando como ese servicio. Regresa
+    /// cuántos cambió.
+    /// </summary>
+    public static int QuitarNombresViejos(PosDbContext db, DateTime antesUtc)
+    {
+        var neutros = TrabajoImpresion.NombresNeutros.ToList();
+        // Solo lo impreso desde una PC: las copias y las tarjetas del contador ya llevan un nombre del POS («Copias…»).
+        var cambiados = Neutralizar(
+            db.Set<TrabajoImpresion>().AsNoTracking()
+                .Where(t => t.Tipo == TipoTrabajoImpresion.Impresion && t.Cobro != EstadoCobroImpresion.PorCobrar && t.CobroUtc < antesUtc
+                            && !neutros.Contains(t.Documento))
+                .Select(t => new Nombre(t.Id, t.Documento, t.Caras)).ToList(),
+            (ids, nuevo) => db.Set<TrabajoImpresion>().Where(t => ids.Contains(t.Id)).ExecuteUpdate(u => u.SetProperty(t => t.Documento, nuevo)));
+        cambiados += Neutralizar(
+            db.Set<TrabajoControlPrintCobrado>().AsNoTracking().Where(t => t.CobradoUtc < antesUtc && !neutros.Contains(t.Documento))
+                .Select(t => new Nombre(t.Id, t.Documento, null)).ToList(),
+            (ids, nuevo) => db.Set<TrabajoControlPrintCobrado>().Where(t => ids.Contains(t.Id)).ExecuteUpdate(u => u.SetProperty(t => t.Documento, nuevo)));
+        cambiados += Neutralizar(
+            db.Set<TrabajoHistorialControlPrint>().AsNoTracking().Where(t => t.DetectadoUtc < antesUtc && !neutros.Contains(t.Documento))
+                .Select(t => new Nombre(t.Id, t.Documento, t.Caras)).ToList(),
+            (ids, nuevo) => db.Set<TrabajoHistorialControlPrint>().Where(t => ids.Contains(t.Id)).ExecuteUpdate(u => u.SetProperty(t => t.Documento, nuevo)));
+        // Una cotización solo se liga con lo que se imprime mientras vale (CotizacionImpresion.Coincide): ya vencida, el nombre no sirve.
+        cambiados += Neutralizar(
+            db.Set<CotizacionImpresion>().AsNoTracking().Where(c => c.VenceUtc < antesUtc && !neutros.Contains(c.Documento))
+                .Select(c => new Nombre(c.Id, c.Documento, c.Caras)).ToList(),
+            (ids, nuevo) => db.Set<CotizacionImpresion>().Where(c => ids.Contains(c.Id)).ExecuteUpdate(u => u.SetProperty(c => c.Documento, nuevo)));
+        return cambiados;
+    }
+
+    private sealed record Nombre(Guid Id, string Documento, int? Caras);
+
+    /// <summary>Cuántos se mandan en cada cambio: pocos parámetros por consulta aunque la primera vez sean miles.</summary>
+    private const int PorCambio = 500;
+
+    /// <summary>Los que no tienen ya el suyo (los del panel de los trámites se quedan como están), agrupados por el nombre que les toca.</summary>
+    private static int Neutralizar(IReadOnlyList<Nombre> leidos, Func<List<Guid>, string, int> cambiar)
+    {
+        var cambiados = 0;
+        foreach (var grupo in leidos.Select(l => (l.Id, Nuevo: TrabajoImpresion.NombreNeutro(l.Documento, l.Caras), l.Documento))
+                     .Where(l => l.Nuevo != l.Documento).GroupBy(l => l.Nuevo))
+        {
+            foreach (var parte in grupo.Select(l => l.Id).Chunk(PorCambio))
+                cambiados += cambiar([.. parte], grupo.Key);
+        }
+        return cambiados;
+    }
+
     /// <summary>Las hojas en las charolas de cada impresora y su aviso en el «!» de la caja (2026-11-28).</summary>
     public static PapelDeLasImpresoras Papel(PosDbContext db) => new(db, Pos(db));
 

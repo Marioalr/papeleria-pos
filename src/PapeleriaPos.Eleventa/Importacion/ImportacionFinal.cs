@@ -122,6 +122,8 @@ public static class ImportacionFinal
     /// </summary>
     public static async Task<ResultadoImportacionFinal> AplicarAsync(PosDbContext db, DatosEleventa e, CancellationToken ct = default)
     {
+        // Lo que se importa viene de eleventa: no entra a la bandeja hacia allá (terminar el puente, G3).
+        using var sinEncolar = db.SinEncolarElCatalogo();
         await using var propia = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var r = await ImportarAsync(db, e, ct);
         if (propia is not null)

@@ -70,7 +70,7 @@ public sealed class CobroDelCelularTests
         var turno = await Leer<TurnoDto>(await principal.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, encargado.UsuarioId, 50000)));
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
 
@@ -145,7 +145,7 @@ public sealed class CobroDelCelularTests
         Assert.Equal(existencia - 3000, await ExistenciaAsync(t, t.Producto.VarianteId));
         Assert.Equal(esperado + 7050, await EsperadoAsync(t));
         // En «Ventas del día» de la caja principal y en la bitácora, con el celular.
-        var delDia = await Leer<List<VentaDelDiaDto>>(await t.Principal.GetAsync($"api/cajas/{t.Caja.Id}/ventas-del-dia"));
+        var delDia = (await Leer<VentasDeUnDiaDto>(await t.Principal.GetAsync($"api/cajas/{t.Caja.Id}/ventas?usuarioId={t.Dueno.UsuarioId}&caja={t.Caja.Id}"))).Ventas;
         Assert.Contains(delDia, v => v.Id == id && v.Folio == cobrado.Folio && v.TotalCentavos == 7050);
         var bitacora = Assert.Single(await db.Bitacora.AsNoTracking().Where(b => b.VentaId == id).ToListAsync());
         Assert.Equal((AccionControlada.CobrarSinTicket, (Guid?)t.CelularId, (long?)7050), (bitacora.Accion, bitacora.CajaId, bitacora.MontoCentavos));
@@ -319,7 +319,7 @@ public sealed class CobroDelCelularTests
     {
         await using var t = await TiendaAsync();
         // La caja 2, con la venta abierta, recoge lo que le manden.
-        var alta2 = await Leer<AltaCajaDto>(await t.Principal.PostAsJsonAsync("api/alta",
+        var alta2 = await Leer<AltaCajaDto>(await t.Principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", t.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = t.Servicio.Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta2.Llave);

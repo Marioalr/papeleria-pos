@@ -22,15 +22,18 @@
        carpeta (como se hacía antes) queda ahí, y su carpeta de antes ya no se usa. servicio.json no se toca (si no hay, se pone
        la plantilla, sin ajustes).
     7. Arranca el servicio y espera a que http://localhost:5080/api/estado conteste con la versión nueva.
-    8. Si no contesta, se detiene solo o la revisión de la base al arrancar dice que está dañada, regresa solo a la versión de
+    8. Ya contestando, abre en el firewall el 5082 (la red cifrada de las cajas y los celulares) para la red local, si no estaba: la
+       misma regla que pone instalar-servicio.ps1. Si no puede, lo dice con qué hacer; por eso no regresa ni cambia cómo termina.
+       También al terminar una actualización cortada y con «ya está instalada».
+    9. Si no contesta, se detiene solo o la revisión de la base al arrancar dice que está dañada, regresa solo a la versión de
        antes: las carpetas y también la base del respaldo (las migraciones pudieron cambiarla). Dice dónde quedó el registro.
 
-    Termina con 0 si quedó (o no había nada que hacer y el servicio contesta), con 1 si no se actualizó (una revisión, se canceló o
-    regresó a la de antes) y con 2 si quedó algo que no se puede arreglar solo sin arriesgar la base: no pudo regresar, una nota de una
-    actualización cortada que no se lee o no se entiende, una versión nueva que pudo vender y no arranca, una restauración hecha después
-    de la nota, la base que no está en su lugar con el servicio sin contestar, la misma versión con el servicio habilitado sin contestar,
-    o un error que no se esperaba con el servicio sin quedar (ya empezado el cambio, o tras un corte). Con 2, lo último que dice es
-    «NO VENDAS EN ESTA CAJA», el porqué y qué hacer.
+    Termina con 0 si quedó (o no había nada que hacer y el servicio contesta; también si no pudo abrir el 5082: lo dice), con 1 si no se
+    actualizó (una revisión, se canceló o regresó a la de antes) y con 2 si quedó algo que no se puede arreglar solo sin arriesgar la
+    base: no pudo regresar, una nota de una actualización cortada que no se lee o no se entiende, una versión nueva que pudo vender y no
+    arranca, una restauración hecha después de la nota, la base que no está en su lugar con el servicio sin contestar, la misma versión
+    con el servicio habilitado sin contestar, o un error que no se esperaba con el servicio sin quedar (ya empezado el cambio, o tras un
+    corte). Con 2, lo último que dice es «NO VENDAS EN ESTA CAJA», el porqué y qué hacer.
     La regla (revisión del #323): si esta corrida tocó el servicio, o retomó una actualización cortada, y al salir el servicio no queda en
     marcha y habilitado, termina con 2 y lo dice así, aunque por lo demás fuera a terminar con 0 o 1.
 
@@ -105,6 +108,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $nombre = 'PapeleriaPos'
+$reglaCifrado = 'Papeleria POS - cajas cifrado'
 $paquete = $PSScriptRoot
 $datos = Join-Path $env:ProgramData 'PapeleriaPos'
 $programa = Join-Path $env:ProgramFiles 'PapeleriaPos'
@@ -268,6 +272,57 @@ function Servicio-Instalado {
 function Servicio-De([string]$ruta, [string]$modo, [string]$estado) {
     if ($ruta -match '^\s*"([^"]+)"') { $exe = $Matches[1] } elseif ($ruta -match '^\s*(.+?\.exe)') { $exe = $Matches[1] } else { $exe = $ruta.Trim() }
     [pscustomobject]@{ Ruta = $ruta; Exe = $exe; Carpeta = (Split-Path -Parent $exe); Modo = $modo; Estado = $estado }
+}
+
+# ── El puerto cifrado en el firewall ──
+
+# Si está la regla del firewall con ese nombre.
+function Regla-Esta([string]$cual) {
+    netsh advfirewall firewall show rule name="$cual" | Out-Null
+    $esta = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
+    $esta
+}
+
+# El 5082 (TLS) para la red local, si falta y esta PC tiene el servicio (auditoria 2, 2G): la misma regla que instalar-servicio.ps1 e
+# instalar-pc.ps1. Actualizado a mano con este script, nadie mas la abre, y sin ella las otras cajas y los celulares no entran por la red
+# cifrada. Nunca detiene la actualizacion: si no se puede, lo dice con que hacer. Se queda aunque despues se regrese a una version sin
+# TLS (ahi no escucha nada); se quita al desinstalar (instalar-servicio.ps1 -Quitar).
+function Abrir-El-Cifrado {
+    $antes = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $dijo = ''
+    try {
+        if (-not (Servicio-Instalado) -or (Regla-Esta $reglaCifrado)) { return }
+        $dijo = @(netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any 2>&1 |
+            ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' '
+        if (Regla-Esta $reglaCifrado) {
+            Escribir "Firewall: se abrio el 5082 para la red local, cifrado ($reglaCifrado)."
+            Otro-Firewall
+            return
+        }
+    } catch {
+        $dijo = "$dijo $(Mensaje $_)".Trim()
+    } finally {
+        $ErrorActionPreference = $antes
+        $global:LASTEXITCODE = 0
+    }
+    Escribir 'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082): las otras cajas y los celulares no entran por la red cifrada hasta abrirlo.' 'Yellow'
+    if ($dijo) { Escribir "  Lo que dijo netsh: $dijo" 'Yellow' }
+    Escribir '  Para abrirlo, en PowerShell como administrador:' 'Yellow'
+    Escribir "  netsh advfirewall firewall add rule name=`"$reglaCifrado`" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any" 'Yellow'
+    Otro-Firewall
+}
+
+# Otro firewall (el de un antivirus) puede mandar sobre el de Windows. Lo dice Windows Security, en Windows 10 y 11 (no en Windows Server):
+# si no se puede saber, no se dice nada.
+function Otro-Firewall {
+    try {
+        $otros = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName FirewallProduct -ErrorAction Stop |
+            ForEach-Object { "$($_.displayName)".Trim() } | Where-Object { $_ })
+    } catch { return }
+    if ($otros.Count -eq 0) { return }
+    Escribir "Ojo: esta PC tiene otro firewall ($($otros -join ', ')). Abre ahi tambien el puerto TCP 5082 para la red local: hasta abrirlo, las otras cajas y los celulares no entran por la red cifrada." 'Yellow'
 }
 
 # ── La nota de la actualización en curso (actualizando.txt) ──
@@ -1462,6 +1517,7 @@ function Terminar-La-Cortada {
     if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) { Escribir "El respaldo de antes (la base, el servicio y la caja) quedo en $($script:respaldo)." }
     if ($cajaInstalada) { Escribir 'Ya se puede abrir la caja.' }
     Escribir $termino 'Green'
+    Abrir-El-Cifrado
     Salir 0
 }
 
@@ -1733,6 +1789,7 @@ try {
             else { Escribir ('Ojo: el servicio esta {0} ({1}) y no esta la base en {2}: no lo habilites sin soporte.' -f $ahora.Status, $ahora.StartType, $base) 'Yellow' }
         }
         $script:porQueNoVender = 'habilitalo y arrancalo en Servicios (Papeleria POS, Automatico), o vuelve a ponerlo con actualizar.ps1 -Forzar'
+        Abrir-El-Cifrado
         Salir 0
     }
     if ($anteriores.Count -gt 0) { Escribir ('Se pone una version anterior: {0} (-Forzar).' -f ($anteriores -join ' y ')) 'Yellow' }
@@ -1925,6 +1982,7 @@ function Actualizar {
     if ($cajaInstalada) { Escribir 'Ya se puede abrir la caja.' }
     Quitar-Nota
     Limpiar-Actualizaciones
+    Abrir-El-Cifrado
     Salir 0
 }
 

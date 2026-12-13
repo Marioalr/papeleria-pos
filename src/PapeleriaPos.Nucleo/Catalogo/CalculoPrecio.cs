@@ -193,16 +193,28 @@ public static class CalculoPrecio
             case TipoPromocion.PrecioEspecial when p.PrecioCentavos is > 0 and var especial:
                 return unidadesBase.Importe(especial);
             case TipoPromocion.LlevaNPagaM when p.Paga >= 1 && p.Lleva > p.Paga:
-                // De cada N completas (se cuentan las enteras: 3.5 m son un grupo de 3), N − M van gratis.
-                var grupos = unidades.Milesimas / (p.Lleva * Cantidad.Escala);
-                return importeMenudeo - Cantidad.Piezas(grupos * (p.Lleva - p.Paga)).Importe(precioMenudeo);
             case TipoPromocion.SegundoAMitad:
-                var pares = unidades.Milesimas / (2 * Cantidad.Escala);
-                return importeMenudeo - Redondeo.Dividir(Cantidad.Piezas(pares).Importe(precioMenudeo), 2);
+                return importeMenudeo - AhorroPorGrupos(p.Tipo, p.Lleva, p.Paga, precioMenudeo, unidades)!.Value;
             default:
                 return null;
         }
     }
+
+    /// <summary>
+    /// Lo que ahorra una promoción por grupos (lleva N y paga M, el segundo a mitad) en <paramref name="unidades"/> a ese menudeo: lo
+    /// mismo que descuenta al cobrar. Cero si no completa un grupo; vacío si no es de grupos o le falta lo de su tipo. Con esto una
+    /// devolución parcial calcula lo que vale lo que el cliente se queda (D13, auditoría 2, A13-02).
+    /// </summary>
+    /// <param name="precioMenudeo">El menudeo, por cada una de <paramref name="unidades"/>.</param>
+    public static long? AhorroPorGrupos(TipoPromocion tipo, int lleva, int paga, long precioMenudeo, Cantidad unidades) => tipo switch
+    {
+        // De cada N completas (se cuentan las enteras: 3.5 m son un grupo de 3), N − M van gratis.
+        TipoPromocion.LlevaNPagaM when paga >= 1 && lleva > paga =>
+            Cantidad.Piezas(unidades.Milesimas / (lleva * Cantidad.Escala) * (lleva - paga)).Importe(precioMenudeo),
+        // De cada dos, una a mitad de precio.
+        TipoPromocion.SegundoAMitad => Redondeo.Dividir(Cantidad.Piezas(unidades.Milesimas / (2 * Cantidad.Escala)).Importe(precioMenudeo), 2),
+        _ => null,
+    };
 
     /// <summary>Las escalas de una presentación en la sucursal, con la misma regla que <see cref="Calcular"/> (F11 las muestra).</summary>
     public static EscalasDePrecio Escalas(IEnumerable<Precio> precios, Guid sucursalId, Presentacion presentacion)

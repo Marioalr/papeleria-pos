@@ -16,10 +16,11 @@ namespace PapeleriaPos.Datos;
 /// <para>
 /// Con <paramref name="lecturaDeEleventa"/> (el piloto con eleventa, con su lectura prendida), de los productos de eleventa
 /// no se cambia lo que pone la lectura (<see cref="TrastiendaEnElPiloto"/>): la ficha lo dice y al guardar se revisa. Ese es el
-/// candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta cuando el POS manda en el
-/// catálogo (<see cref="TrastiendaEnElPiloto.CatalogoEnEleventaAsync"/>). Lo que se escribe en «¿Cuántas hay?» al dar de alta
-/// sigue el del inventario, con la lectura: se abre con «Recibir mercancía en el POS» y el puente escribiendo (<paramref name="aEleventa"/>,
-/// <see cref="RecibirConEleventa"/>).
+/// candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta con el «Interruptor con eleventa»
+/// prendido (<see cref="TrastiendaEnElPiloto.CatalogoEnEleventaAsync"/>). Si al guardar ya no lo está, no se guarda y la pantalla ofrece
+/// prenderlo otra vez (<see cref="InterruptorApagado"/>, M8): quien guarda lo de eleventa con él prendido lo dice (<see cref="PosDbContext.ConElInterruptor"/>).
+/// Lo que se escribe en «¿Cuántas hay?» al dar de alta sigue el del inventario, con la lectura: se abre con el interruptor prendido y el
+/// puente escribiendo (<paramref name="aEleventa"/>, <see cref="RecibirConEleventa"/>).
 /// </para>
 /// </summary>
 public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = false, bool? catalogoDeEleventa = null, bool aEleventa = false)
@@ -202,7 +203,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                         x.UltimaCompraUtc is { } u ? HoraMexico.ALocal(u) : null)).ToList(),
                     deEleventa.Contains(v.Id), new MinimoYMaximoDto(v.InventarioMinimo?.Milesimas, v.InventarioMaximo?.Milesimas),
                     ultimos.TryGetValue(v.Id, out var ultimo) ? ultimo : null,
-                    NombreEnEleventa: enEleventa.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null);
+                    NombreEnEleventa: enEleventa.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null,
+                    EnEleventa: enEleventa.Contains(v.Id));
             }).ToList(),
             deEleventa.Count > 0 ? TrastiendaEnElPiloto.ProductosEnEleventa : null, DeEleventaCompleto(p.Variantes, deEleventa));
     }
@@ -457,10 +459,20 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         // que se cambie a él o se reactive en él. El que ya estaba ahí se sigue guardando mientras no cambie de departamento.
         if (!departamento.Activo && f.Activo && (producto is null || producto.DepartamentoId != departamento.Id || !producto.Activo))
             throw new InvalidOperationException($"El departamento «{departamento.Nombre}» está desactivado: elige otro.");
-        if (CatalogoDeEleventa && producto is not null && await CambiaLoDeEleventaAsync(producto, f, ct))
-            throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
-        // Con el POS mandando en el catálogo (central-catalogo-unico.md, A3): como eleventa, lo que tiene existencia no se da de baja; primero
-        // se ajusta a 0 (dueño, 2026-11-30). Nada se ajusta solo.
+        // Lo de eleventa: con el candado, no; con el interruptor prendido, sí, y si al guardar ya no está prendido no se guarda (M8).
+        if (lecturaDeEleventa && producto is not null && await CambiaLoDeEleventaAsync(producto, f, ct))
+        {
+            if (CatalogoDeEleventa)
+                throw TrastiendaEnElPiloto.CandadoDelCatalogo(db);
+            db.ConElInterruptor = true;
+        }
+        // El código de la pieza de lo que ya está en eleventa no cambia desde aquí, ni con el interruptor prendido: allá es la llave del producto
+        // y la lectura lo regresaría (terminar el puente, sección 7). Se le pueden agregar otros.
+        if (lecturaDeEleventa && !CatalogoDeEleventa && producto is not null && await QuitaElCodigoDeEleventaAsync(producto, f, ct) is { } sinCodigo)
+            throw new InvalidOperationException($"El código de la pieza de «{sinCodigo}» ya está en eleventa: no se cambia desde aquí, porque allá es la "
+                + "llave del producto. Puedes agregarle otros.");
+        // Con el interruptor prendido (central-catalogo-unico.md, A3): como eleventa, lo que tiene existencia no se da de baja; primero se ajusta
+        // a 0 (dueño, 2026-11-30). Nada se ajusta solo.
         if (lecturaDeEleventa && !CatalogoDeEleventa && producto is not null)
             await RevisarBajaConExistenciaAsync(producto, f, s.SucursalId, ct);
         if (producto is null)
@@ -482,7 +494,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
 
         var cambios = new List<string>();
         var costosDeAhora = await UltimosCostos.DeAsync(db, f.Variantes.Where(v => v.Id is not null).Select(v => v.Id!.Value).ToList(), ct);
-        var deEleventaAhora = CatalogoDeEleventa && producto.Variantes.Count > 0
+        var deEleventaAhora = lecturaDeEleventa && producto.Variantes.Count > 0
             ? await TrastiendaEnElPiloto.DeEleventaAsync(db, producto.Variantes.Select(v => v.Id).ToList(), ct) : [];
         bool? veCostos = null;
         var guardadas = new List<(VarianteFichaDto Ficha, Variante Variante)>();
@@ -516,7 +528,11 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                 if (veCostos != true)
                     throw new PermisoRequerido(AccionControlada.VerUtilidad, NivelPermiso.NoPermitido, RegistroAgregarInventario.SinPermisoDelCosto);
                 if (deEleventaAhora.Contains(variante.Id))
-                    throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
+                {
+                    if (CatalogoDeEleventa)
+                        throw TrastiendaEnElPiloto.CandadoDelCatalogo(db);
+                    db.ConElInterruptor = true;
+                }
                 db.CostosCapturados.Add(new CostoCapturado { VarianteId = variante.Id, CostoUnitarioCentavos = costo, UsuarioId = s.UsuarioId, FechaUtc = db.Reloj.GetUtcNow().UtcDateTime });
                 cambios.Add(costosDeAhora.TryGetValue(variante.Id, out var antes)
                     ? $"Costo de «{quien}»: {AlertasTelegram.Dinero(antes)} → {AlertasTelegram.Dinero(costo)}"
@@ -564,8 +580,12 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         var control = new ServicioControl(db);
         if ((await control.EvaluarAsync(s.UsuarioId, s.SucursalId, AccionControlada.EditarCatalogo, ct: ct)).Nivel != NivelPermiso.Permitido)
             throw new PermisoRequerido(AccionControlada.EditarCatalogo, NivelPermiso.NoPermitido, "Los precios los cambian el dueño y el encargado.");
-        if (CatalogoDeEleventa && (await TrastiendaEnElPiloto.DeEleventaAsync(db, [s.VarianteId], ct)).Count > 0)
-            throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
+        if (lecturaDeEleventa && (await TrastiendaEnElPiloto.DeEleventaAsync(db, [s.VarianteId], ct)).Count > 0)
+        {
+            if (CatalogoDeEleventa)
+                throw TrastiendaEnElPiloto.CandadoDelCatalogo(db);
+            db.ConElInterruptor = true;
+        }
         if (s.PrecioCentavos <= 0)
             throw new ArgumentException("Escribe el precio.");
         var variante = await db.Variantes.Include(v => v.Producto).SingleOrDefaultAsync(v => v.Id == s.VarianteId, ct)
@@ -670,6 +690,25 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         var deEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, renombradas.Select(v => v.Id), ct);
         foreach (var variante in renombradas.Where(v => deEleventa.Contains(v.Id)))
             variante.NombreEnEleventa = NombresConEleventa.DeAqui(producto.Nombre, variante.Descripcion);
+    }
+
+    /// <summary>
+    /// Si la ficha le quita a una variante que ya está en eleventa un código de su pieza: regresa su nombre; vacío, a ninguna. Allá el código es
+    /// la llave del producto (terminar el puente, sección 7).
+    /// </summary>
+    private async Task<string?> QuitaElCodigoDeEleventaAsync(Producto producto, FichaProductoDto f, CancellationToken ct)
+    {
+        var deEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, producto.Variantes.Select(v => v.Id), ct);
+        foreach (var variante in producto.Variantes.Where(v => deEleventa.Contains(v.Id)))
+        {
+            if (f.Variantes.FirstOrDefault(x => x.Id == variante.Id) is not { } fv || variante.Presentaciones.FirstOrDefault(x => x.EsBase) is not { } pieza)
+                continue;
+            var enviada = fv.Presentaciones.FirstOrDefault(x => x.Id == pieza.Id);
+            var codigos = (enviada?.Codigos ?? []).Select(c => c.Codigo.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (enviada is not { EsBase: true } || pieza.Codigos.Any(c => !codigos.Contains(c.Codigo)))
+                return Nombre(producto, variante);
+        }
+        return null;
     }
 
     private async Task<bool> CambiaLoDeEleventaAsync(Producto producto, FichaProductoDto f, CancellationToken ct)

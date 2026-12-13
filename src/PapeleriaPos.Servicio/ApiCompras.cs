@@ -24,9 +24,11 @@ public static class ApiCompras
         api.MapGet("/sucursales/{sucursalId:guid}/compras", (Guid sucursalId, Guid usuarioId, PosDbContext db) =>
             new RegistroCompras(db).ListaAsync(sucursalId, usuarioId));
 
-        // En el piloto con eleventa no se abre, no se cuenta lo recibido ni se cierra una compra: el inventario se lleva en
-        // eleventa (TrastiendaEnElPiloto). Lo demás (la nota, los nuevos, cancelar) sigue igual con lo que quedó abierto.
-        api.MapPost("/compras", (SolicitudAbrirCompra s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).AbrirAsync(s));
+        // En el piloto con eleventa, sin el interruptor con eleventa prendido, no se abre, no se cuenta lo recibido ni se cierra una compra: el
+        // inventario se lleva en eleventa (TrastiendaEnElPiloto). Lo demás (la nota, los nuevos, cancelar) sigue igual con lo que quedó abierto.
+        // Cada guardado de estas pantallas recorre los 15 minutos del interruptor (RecorreElInterruptor).
+        api.MapPost("/compras", (SolicitudAbrirCompra s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).AbrirAsync(s))
+            .RecorreElInterruptor();
 
         // Quien cuenta no recibe la nota ni los costos: solo quien los captura, con el conteo ya cerrado.
         api.MapGet("/compras/{compraId:guid}", async (Guid compraId, Guid usuarioId, PosDbContext db) =>
@@ -35,13 +37,16 @@ public static class ApiCompras
                 : Results.NotFound(new ErrorDto("La compra ya no existe.")));
 
         api.MapPost("/compras/{compraId:guid}/conteo", (Guid compraId, SolicitudConteo s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarAsync(compraId, s));
+            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarAsync(compraId, s))
+            .RecorreElInterruptor();
 
         api.MapPost("/compras/{compraId:guid}/terminar-conteo", (Guid compraId, SolicitudCompra s, PosDbContext db) =>
-            new RegistroCompras(db).TerminarConteoAsync(compraId, s.UsuarioId));
+            new RegistroCompras(db).TerminarConteoAsync(compraId, s.UsuarioId))
+            .RecorreElInterruptor();
 
         api.MapPost("/compras/{compraId:guid}/renglones", (Guid compraId, SolicitudRenglonCompra s, PosDbContext db) =>
-            new RegistroCompras(db).RenglonAsync(compraId, s));
+            new RegistroCompras(db).RenglonAsync(compraId, s))
+            .RecorreElInterruptor();
 
         // El XML de la factura o el PDF de la nota llena los renglones (fase 2, entrega 2, parte 2).
         // Con los cargos que se reparten en el costo, como al recibir con la factura.
@@ -51,7 +56,8 @@ public static class ApiCompras
         // ── Todo el pedido desde el documento: lo que no está en el catálogo ──
 
         api.MapPost("/compras/{compraId:guid}/conteo/desconocido", (Guid compraId, SolicitudConteoDesconocido s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarDesconocidoAsync(compraId, s));
+            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarDesconocidoAsync(compraId, s))
+            .RecorreElInterruptor();
 
         api.MapPost("/compras/{compraId:guid}/renglones/{renglonId:guid}/corregir", (Guid compraId, Guid renglonId, SolicitudCorregirRenglon s, PosDbContext db) =>
             new RegistroCompras(db).CorregirRenglonAsync(compraId, renglonId, s));
@@ -71,13 +77,14 @@ public static class ApiCompras
         api.MapPost("/compras/{compraId:guid}/renglones/{renglonId:guid}/quitar", (Guid compraId, Guid renglonId, SolicitudCompra s, PosDbContext db) =>
             new RegistroCompras(db).QuitarRenglonAsync(compraId, renglonId, s.UsuarioId));
 
-        // Con «Recibir mercancía en el POS» lo cerrado va a eleventa: se pide la vuelta ya, antes de que se venda (recibir-mercancia-con-eleventa.md, R2).
+        // Con el interruptor con eleventa prendido lo cerrado va a eleventa: se pide la vuelta ya, antes de que se venda (recibir-mercancia-con-eleventa.md, R2).
         api.MapPost("/compras/{compraId:guid}/cerrar", async (Guid compraId, SolicitudCompra s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
         {
             var compra = await new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).CerrarAsync(compraId, s.UsuarioId);
             envios.Despertar();
             return compra;
-        });
+        })
+            .RecorreElInterruptor();
 
         api.MapPost("/compras/{compraId:guid}/cancelar", (Guid compraId, SolicitudCancelarCompra s, PosDbContext db) =>
             new RegistroCompras(db).CancelarAsync(compraId, s));
@@ -86,7 +93,7 @@ public static class ApiCompras
         // piloto con eleventa, el de un producto de eleventa se cambia allá.
         api.MapPost("/catalogo/precio-menudeo", async (SolicitudPrecioMenudeo s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId), eleventa.Escribir).CambiarMenudeoAsync(s);
+            await new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db), eleventa.Escribir).CambiarMenudeoAsync(s);
             return Results.NoContent();
         });
 
@@ -150,7 +157,8 @@ public static class ApiCompras
             var agregado = await new RegistroAgregarInventario(db, eleventa.Activo, eleventa.Escribir).AgregarAsync(s);
             envios.Despertar();
             return agregado;
-        });
+        })
+            .RecorreElInterruptor();
 
         api.MapGet("/sucursales/{sucursalId:guid}/inventario/agregado-hoy", (Guid sucursalId, Guid usuarioId, PosDbContext db) =>
             new RegistroAgregarInventario(db).HoyAsync(sucursalId, usuarioId));

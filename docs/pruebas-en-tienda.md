@@ -112,12 +112,12 @@ catálogo de eleventa. Las fotos son solo del POS: no tocan los datos de elevent
   Navidad, desde el 20 de noviembre): así se sabe qué productos fotografiar. Quién las toma (con «Productos, precios y
   etiquetas»: el dueño o el encargado) y con qué celular.
 - **En la tienda:**
-  1. El celular, en el Wi-Fi de la tienda. En la caja 2, en Productos (F3), la ficha de un producto, «Con el celular…»
-     enseña el código QR de la página (y su dirección): entrar con el usuario y el PIN y tocar «Fotos».
+  1. El celular, con la app dada de alta: entrar con el usuario y el PIN y tocar «Fotos» (la página del navegador ya no
+     se abre desde la red de la tienda).
   2. Por cada producto: escanear su código (o escribir su nombre), «Tomar la foto», revisar que se vea el producto y
      «Guardar». Con buena luz, de frente, sobre algo liso y llenando la foto.
   3. En la caja 2: Ctrl+M (cada pieza con su foto), buscar uno por su nombre (la foto chica a la izquierda) y F9 (grande).
-- **Qué anotar:** si la cámara se abre directo desde la página y en qué celulares; cuánto tarda cada foto, desde «Tomar la
+- **Qué anotar:** si la cámara se abre directo desde la app y en qué celulares; cuánto tarda cada foto, desde «Tomar la
   foto» hasta «Guardada»; cuánto tarda en salir en la caja 2 y si se reconoce bien el producto en su pantalla; cuántas se
   tomaron y en cuánto tiempo.
 
@@ -416,6 +416,13 @@ en un archivo ni en `servicio.json`. La pone un script, sin que se vea:
   caja nueva va de todos modos a nombre de quien lo vendió, y lo dicen la caja 2, en el chip «Eleventa» de arriba, y el
   registro del servicio (cada envío dice además el cajero de eleventa con que se escribió). **Mirar:** que en eleventa una
   venta de la caja 2 diga el cajero de quien la cobró (el ticket y el reporte de ventas por cajero).
+- **Al instalar la versión con la red cifrada (auditoría 2, 2G), cada quien que administra pone su PIN nuevo de 6 cifras en la
+  caja principal,** justo después de instalar y antes de abrir: entra con su ficha y su PIN de antes, y la caja le pide el nuevo
+  (dos veces, distinto del de antes) antes de cualquier otra cosa. Administra quien tiene en «Puede» «Usuarios y permisos», «Dar
+  de alta y quitar cajas» o «Configuración de la tienda». Hasta ponerlo no entra ni autoriza en las demás cajas (la caja le dice
+  que lo ponga en la principal), y en una caja sin actualizar tampoco entra. Los cajeros siguen con su PIN de 4. Si después se le
+  da uno de esos permisos a un cajero, se le cierra la sesión y al entrar otra vez pone el suyo de 6 en la principal. Si nadie
+  puede entrar ahí (se le olvidó el PIN de antes), `pin-usuario` le pone uno de 6 cifras (abajo).
 - **Si a alguien se le olvida el PIN (también al dueño),** en la caja 2, con el programa del servicio que ya está instalado
   ahí y su misma base (no hacen falta las herramientas). En Inicio › «PowerShell» › «Ejecutar como administrador»:
 
@@ -425,6 +432,18 @@ en un archivo ni en `servicio.json`. La pone un script, sin que se vea:
 
   Lo pide dos veces y sin que se vea, y queda en la bitácora (sin el PIN); sirve al momento, aunque el servicio esté
   corriendo. Si dice que la base no está al día, se arranca el servicio (la pone al día) y se corre otra vez.
+- **Cambiar la llave del servicio, planeado** (auditoría 2, 2G): en la caja principal, con el mismo programa y como
+  administrador. Solo con la transición a la red cifrada ya cerrada (Configuración › Cajas), y una vez cada 7 días como mucho:
+
+  ```
+  & "C:\Program Files\PapeleriaPos\Servicio\PapeleriaPos.Servicio.exe" cambiar-llave
+  Restart-Service PapeleriaPos
+  ```
+
+  La de ahora queda junto a la base como `pos.llave.anterior` y el servicio firma la nueva con ella: cada caja y cada celular
+  que ya habla cifrado la aprende solo al conectarse (la caja lo anota en su bitácora de red). Uno que no se conecte antes del
+  siguiente cambio se da de alta otra vez. **No sirve si se sospecha que la llave se filtró:** entonces, con el servicio
+  detenido, se quita `pos.llave` (al arrancar hace otra, y aparta la anterior) y todos los equipos se dan de alta otra vez.
 
 ### El lector de la caja 2 por puerto COM (piloto alfa)
 
@@ -1003,8 +1022,8 @@ escribe el dueño.** Nada de esto se anota en otro lado ni se manda.
 - **Dónde quedan los datos** (no se borran solos al quitarlo): en `C:\ProgramData\PapeleriaPos` la base (`pos.db`, y junto a
   ella `pos.controlprint`, la huella de Control Print), sus respaldos (`respaldos`), los respaldos de eleventa
   (`respaldos-eleventa`, los últimos 5 días: datos de la tienda), `servicio.json` y los registros (`registros`, 30 días); lo de
-  la caja en `C:\ProgramData\PapeleriaPos\Caja`; y el registro de la caja en `%LocalAppData%\PapeleriaPos\registros` de cada
-  cuenta de Windows. Cuando ya no hagan falta, se borran a mano.
+  la caja en `C:\ProgramData\PapeleriaPos\Caja` y su alta y su copia en `%LocalAppData%\PapeleriaPos\Caja` de la cuenta que
+  la usa; y el registro de la caja en `%LocalAppData%\PapeleriaPos\registros` de cada cuenta de Windows. Cuando ya no hagan falta, se borran a mano.
 
 ### Restaurar un respaldo de eleventa (.fbk)
 
@@ -1645,11 +1664,18 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
      ```
 
   3. Dice la versión que hay y la que pone, respalda, cambia y espera a que el servicio conteste: unos minutos. No cerrar la
-     ventana mientras tanto.
-- **Sale bien si** termina con «Actualizado de 1.0.x a 1.0.y» y «Ya se puede abrir la caja». Después, en la caja:
+     ventana mientras tanto. Al final, si falta, abre en el firewall el puerto cifrado (5082) para la red local: lo dice una vez
+     («Firewall: se abrio el 5082…»).
+- **Sale bien si** dice «Actualizado de 1.0.x a 1.0.y» y «Ya se puede abrir la caja» (la primera vez, después, «Firewall: se abrio el
+  5082…»). Después, en la caja:
   - entrar con la ficha y el PIN: Configuración › Acerca de dice la versión nueva, y regresan los tickets en espera;
   - con el puente prendido, la primera venta sale con el folio de eleventa (si la caja principal contesta) y arriba no hay avisos
     nuevos del puente: su configuración sigue. Con el puente apagado no se vende: la franja dice «Esta caja no le manda a eleventa».
+- **Si dice «AVISO: no se pudo abrir en el firewall el puerto cifrado (5082)»:** la caja quedó actualizada y vende, pero las otras
+  cajas y los celulares siguen sin cifrar (su franja lo dice) hasta abrirlo. Copiar en PowerShell como administrador la línea de
+  `netsh` que da el aviso; si la PC tiene otro firewall (el de un antivirus), abrir ahí el TCP 5082 para la red local. Correr
+  `actualizar.ps1` otra vez también lo intenta. Hay 7 días desde que se actualizó la caja principal: después, al equipo que no entró
+  por la red cifrada se le quita y se da de alta otra vez.
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
 - **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
@@ -1670,8 +1696,10 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   `Start-Service PapeleriaPos`.
 - **Lo que no cambia:** la base (`C:\ProgramData\PapeleriaPos\pos.db`), la configuración de esa PC con el puente
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
-  del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
-- **Otras veces:** con la misma versión no cambia nada; si el servicio está habilitado y detenido, lo arranca, y si no contesta
+  del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en el perfil de la cuenta de Windows que la usa,
+  `%LocalAppData%\PapeleriaPos\Caja`, o en `C:\ProgramData\PapeleriaPos\Caja` si todavía no se abre desde ella).
+- **Otras veces:** con la misma versión no cambia nada (si falta el 5082 en el firewall, lo abre); si el servicio está habilitado y
+  detenido, lo arranca, y si no contesta
   dice «NO VENDAS EN ESTA CAJA» (#347). Una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
 
