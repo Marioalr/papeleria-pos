@@ -180,10 +180,15 @@ public sealed class CostSettings
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
     };
 
-    /// <summary>Copia profunda (vía JSON).</summary>
-    public CostSettings Clone() =>
-        System.Text.Json.JsonSerializer.Deserialize<CostSettings>(
+    /// <summary>Copia profunda (vía JSON), conservando los costos vivos del inventario.</summary>
+    public CostSettings Clone()
+    {
+        var copia = System.Text.Json.JsonSerializer.Deserialize<CostSettings>(
             System.Text.Json.JsonSerializer.Serialize(this, Json), Json)!;
+        for (var i = 0; i < Math.Min(Papers.Count, copia.Papers.Count); i++)
+            copia.Papers[i].InventoryCostPerSheet = Papers[i].InventoryCostPerSheet;
+        return copia;
+    }
 
     public InkCartridge Ink(InkChannel c) => c switch
     {
@@ -303,7 +308,14 @@ public sealed class PaperPrice : System.ComponentModel.INotifyPropertyChanged
         set { packSheets = value; Changed(nameof(PackSheets)); }
     }
 
-    public decimal PricePerSheet => packSheets > 0 ? packPrice / packSheets : 0;
+    /// <summary>
+    /// Costo vivo por hoja en el inventario de la sucursal (auditoría 2, A8-05): se rellena al leer los costos y manda sobre
+    /// <see cref="PackPrice"/> cuando el papel está ligado a un producto que ya tiene costo en el inventario.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? InventoryCostPerSheet { get; set; }
+
+    public decimal PricePerSheet => InventoryCostPerSheet is { } inv and > 0 ? inv : (packSheets > 0 ? packPrice / packSheets : 0);
 
     /// <summary>
     /// El margen propio de este papel (el dueño, 2026-11-16: «que cada papel tenga su margen»); vacío: el margen del papel general
@@ -396,6 +408,20 @@ public sealed class CalibrationSettings
     /// <summary>Solo se usan datos posteriores a esta fecha (se fija al reiniciar la calibración).</summary>
     public DateTime? SinceUtc { get; set; }
     public DateTime? UpdatedUtc { get; set; }
+
+    /// <summary>Ventana máxima en días para seguir el desgaste actual (auditoría 2, A8-04; vacío: <see cref="DefaultWindowDays"/>).</summary>
+    public const int DefaultWindowDays = 60;
+    public int? WindowDays { get; set; }
+
+    /// <summary>Si cada tinta y la caja se calibran solo con el cartucho actual, sin mezclar los anteriores (vacío: sí en el POS).</summary>
+    public bool? SeparateCartridges { get; set; }
+
+    public CalibrationSettings Clone() => new()
+    {
+        Enabled = Enabled, C = C, M = M, Y = Y, K = K,
+        SinceUtc = SinceUtc, UpdatedUtc = UpdatedUtc,
+        WindowDays = WindowDays, SeparateCartridges = SeparateCartridges,
+    };
 
     public double Factor(InkChannel ch) => !Enabled ? 1.0 : ch switch
     {
