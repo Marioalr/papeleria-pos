@@ -211,7 +211,7 @@ public sealed class ServicioControl(PosDbContext db)
     private static readonly HashSet<AccionControlada> LoDelCobro = [AccionControlada.CambiarPrecio, AccionControlada.Descuento, AccionControlada.ExcederLimiteCredito];
 
     /// <summary>Agrega a la bitácora sin guardar.</summary>
-    public void Registrar(
+    public Bitacora Registrar(
         Guid sucursalId, Guid? cajaId, Guid? usuarioId, AccionControlada accion, string detalle, long? monto = null, Guid? ventaId = null,
         Guid? autorizoId = null, ResultadoBitacora resultado = ResultadoBitacora.Hecho) =>
         db.Bitacora.Add(new Bitacora
@@ -226,7 +226,7 @@ public sealed class ServicioControl(PosDbContext db)
             AutorizoId = autorizoId,
             Resultado = resultado,
             FechaUtc = Ahora,
-        });
+        }).Entity;
 
     /// <summary>
     /// Lo que se cambia con la sesión, sin volver a escribir el PIN (la Configuración nueva, entrega 7, como «Usuarios y
@@ -368,16 +368,49 @@ public sealed class ServicioControl(PosDbContext db)
 
     /// <summary>Lo que pasó en la sucursal entre dos momentos, lo más reciente primero.</summary>
     public async Task<List<(Bitacora Registro, string? Usuario, string? Autorizo)>> ConsultarAsync(
-        Guid sucursalId, DateTime desdeUtc, DateTime hastaUtc, CancellationToken ct = default)
+        Guid sucursalId, DateTime desdeUtc, DateTime hastaUtc, AccionControlada? accion = null, Guid? personaId = null, bool soloSinUsuario = false,
+        CancellationToken ct = default)
     {
-        var registros = await db.Bitacora.AsNoTracking()
-            .Where(b => b.SucursalId == sucursalId && b.FechaUtc >= desdeUtc && b.FechaUtc < hastaUtc)
+        var consulta = db.Bitacora.AsNoTracking()
+            .Where(b => b.SucursalId == sucursalId && b.FechaUtc >= desdeUtc && b.FechaUtc < hastaUtc);
+        if (accion is { } a)
+            consulta = consulta.Where(b => b.Accion == a);
+        if (soloSinUsuario)
+            consulta = consulta.Where(b => b.UsuarioId == null && b.AutorizoId == null);
+        else if (personaId is { } p)
+            consulta = consulta.Where(b => b.UsuarioId == p || b.AutorizoId == p);
+
+        var registros = await consulta
             .OrderByDescending(b => b.FechaUtc)
             .Take(BitacoraDto.Tope)
             .ToListAsync(ct);
         var nombres = await db.Usuarios.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
         return registros.Select(r => (r, r.UsuarioId is { } u ? nombres.GetValueOrDefault(u) : null,
-            r.AutorizoId is { } a ? nombres.GetValueOrDefault(a) : null)).ToList();
+            r.AutorizoId is { } auth ? nombres.GetValueOrDefault(auth) : null)).ToList();
+    }
+
+    /// <summary>
+    /// Las personas que aparecen en la bitácora de esa sucursal en ese periodo (como quien hizo la acción o quien la autorizó),
+    /// más «Sin usuario» si hubo renglones sin usuario (como los del interruptor con eleventa).
+    /// </summary>
+    public async Task<List<PersonaBitacoraDto>> PersonasEnBitacoraAsync(
+        Guid sucursalId, DateTime desdeUtc, DateTime hastaUtc, CancellationToken ct = default)
+    {
+        var ids = await db.Bitacora.AsNoTracking()
+            .Where(b => b.SucursalId == sucursalId && b.FechaUtc >= desdeUtc && b.FechaUtc < hastaUtc)
+            .Select(b => new { b.UsuarioId, b.AutorizoId })
+            .ToListAsync(ct);
+        var nombres = await db.Usuarios.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
+        var personas = ids
+            .SelectMany(x => new[] { x.UsuarioId, x.AutorizoId })
+            .OfType<Guid>()
+            .Distinct()
+            .Select(id => new PersonaBitacoraDto(id, nombres.GetValueOrDefault(id, "—")))
+            .OrderBy(p => p.Nombre, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (ids.Any(x => x.UsuarioId is null && x.AutorizoId is null))
+            personas.Add(new PersonaBitacoraDto(null, "Sin usuario"));
+        return personas;
     }
 
     private async Task<Usuario> UsuarioAsync(Guid usuarioId, CancellationToken ct) =>

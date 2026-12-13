@@ -134,6 +134,7 @@ public static class PartidasDelCorte
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.Piloto))] = "No se calcula: lo dice la tienda, y con eso se repite la cuenta.",
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.DeOtroDia))] = "Sale del día y de la hora, que ya son los mismos en los dos lados.",
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.Copias))] = "Texto: el renglón de la cuenta de copias.",
+        [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.IntegridadBitacora))] = "Texto: la comprobación de la cadena de la bitácora.",
 
         [De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.CajaId))] = "Un identificador, no una cuenta: lo cuida la comparación de filas.",
         [De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Caja))] = "Un nombre.",
@@ -156,6 +157,7 @@ public static class PartidasDelCorte
         [De<CierreDelDiaDto>(nameof(CierreDelDiaDto.CerradoLocal))] = "Una hora: de un cierre entra solo que lo haya.",
         [De<CierreDelDiaDto>(nameof(CierreDelDiaDto.CerradoPor))] = "Un nombre.",
         [De<CierreDelDiaDto>(nameof(CierreDelDiaDto.Resumen))] = "Solo viene en la respuesta al cerrar el día.",
+        [De<CierreDelDiaDto>(nameof(CierreDelDiaDto.CambioAlCerrar))] = "Texto: qué decía el día al cerrarlo si luego dejó de cuadrar.",
     };
 
     /// <summary>

@@ -412,13 +412,18 @@ public sealed record CorteInformativoDto(
 /// <param name="RedondeoCentavos">
 /// El redondeo en efectivo de las ventas del día: <see cref="EfectivoCentavos"/> lo incluye y <see cref="VendidoCentavos"/> no.
 /// </param>
+/// <param name="IntegridadBitacora">
+/// Comprobación de la cadena de huellas de la bitácora (<see cref="Control.CadenaBitacora"/>, auditoría 2, A9-10 b):
+/// «La bitácora está completa.» o desde cuándo cambió algo.
+/// </param>
 public sealed record CorteDelDiaDto(
     DateOnly Fecha, IReadOnlyList<TurnoDelDiaDto> Turnos, long VendidoCentavos, int Tickets, long EfectivoCentavos, long TarjetaCentavos,
     long TransferenciaCentavos, long FiadoCentavos, int TransferenciasPorVerificar, IReadOnlyList<SalidaDelDiaDto> Salidas, long EntradasCentavos,
     int Devoluciones, long DevolucionesCentavos, int Cancelaciones, long CancelacionesCentavos, int Abonos, long AbonosCentavos,
     long ImpresionesCentavos, IReadOnlyList<string> PorQueNoSeCierra, IReadOnlyList<string> Avisos, bool Piloto, CierreDelDiaDto? Cierre,
     UtilidadDelDiaDto? Utilidad = null, bool DeOtroDia = false, VentasPorDepartamentoDto? PorDepartamento = null,
-    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null, long RedondeoCentavos = 0);
+    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null, long RedondeoCentavos = 0,
+    string? IntegridadBitacora = null);
 
 /// <param name="Tickets">Los de ese día (de un turno que viene de otro día, solo los de hoy), como lo vendido y las formas de pago.</param>
 /// <param name="EsperadoCentavos">El efectivo que debería haber en todo el turno: el de su corte o, si sigue abierto, el de ahora. Vacío en el piloto.</param>
@@ -522,7 +527,8 @@ public enum EnvioResumen
 }
 
 /// <param name="Resumen">Solo en la respuesta al cerrarlo.</param>
-public sealed record CierreDelDiaDto(DateTime CerradoLocal, string CerradoPor, EnvioResumen? Resumen = null);
+/// <param name="CambioAlCerrar">Si después de cerrar el día ya no cuadra con lo que decía al cerrarlo, qué decía al cerrarlo.</param>
+public sealed record CierreDelDiaDto(DateTime CerradoLocal, string CerradoPor, EnvioResumen? Resumen = null, string? CambioAlCerrar = null);
 
 /// <param name="Fecha">
 /// El día que se ve en la caja al cerrarlo (2026-10-17): si ya no es hoy (pasó la medianoche con el corte abierto), no se
@@ -791,6 +797,13 @@ public sealed record BitacoraDto(DateTime FechaLocal, string? Usuario, AccionCon
     /// <summary>Lo más que trae una consulta, los más recientes: si llega a tantos, se cortó y la pantalla lo dice.</summary>
     public const int Tope = 2000;
 }
+
+/// <summary>Persona con renglones en la bitácora (para filtrar por quién lo hizo o autorizó).</summary>
+public sealed record PersonaBitacoraDto(Guid? Id, string Nombre);
+
+/// <summary>Consulta de la bitácora con filtros y totales (auditoría 2, A9-57).</summary>
+public sealed record ConsultaBitacoraDto(
+    IReadOnlyList<BitacoraDto> Registros, IReadOnlyList<PersonaBitacoraDto> Personas, int TotalRegistros, long TotalMontoCentavos);
 
 // ── Varias cajas (entrega 3) ────────────────────────────────────────────────
 
