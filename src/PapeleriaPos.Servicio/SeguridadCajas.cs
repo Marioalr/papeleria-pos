@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +21,15 @@ namespace PapeleriaPos.Servicio;
 public static partial class SeguridadCajas
 {
     public const string Encabezado = ClienteCaja.EncabezadoLlave;
+    public const string EncabezadoAppProtocolo = "X-App-Protocolo";
+    public const string EncabezadoAppVersion = "X-App-Version";
+    public const string EncabezadoPosProtocolo = "X-Pos-Protocolo";
+    public const string EncabezadoPosMinApp = "X-Pos-Min-App";
+    public const string CodigoActualizaApp = "actualiza-app";
+    public const int ProtocoloActual = 2;
+    public const int ProtocoloMinimoApp = 2;
+    public const string VersionMinimaApp = "0.5.12";
+    private static readonly Version MinApp = Version.Parse(VersionMinimaApp);
     internal const string CajaDeLaLlave = "caja-de-la-llave";
 
     public static IApplicationBuilder UsarLlavesDeCaja(this IApplicationBuilder app) => app.Use(async (contexto, siguiente) =>
@@ -28,6 +38,16 @@ public static partial class SeguridadCajas
         if (!ruta.StartsWithSegments("/api"))
         {
             await siguiente(contexto);
+            return;
+        }
+
+        // Acuerdo de versiones App ↔ POS (auditoría 2, A5-05): cada respuesta dice el protocolo del POS y rechaza con 426 una app incompatible.
+        contexto.Response.Headers[EncabezadoPosProtocolo] = ProtocoloActual.ToString(CultureInfo.InvariantCulture);
+        contexto.Response.Headers[EncabezadoPosMinApp] = VersionMinimaApp;
+        if (AppIncompatible(contexto.Request) is { } motivoVersion)
+        {
+            contexto.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+            await contexto.Response.WriteAsJsonAsync(new ErrorDto(motivoVersion, CodigoActualizaApp));
             return;
         }
 
@@ -104,6 +124,27 @@ public static partial class SeguridadCajas
 
     /// <summary>Lo que se le contesta a una llave nueva por el HTTP de la red.</summary>
     public const string LlaveNuevaSinCifrar = "Este equipo ya habla cifrado: por aquí ya no se conecta.";
+
+    /// <summary>
+    /// Revisa la versión/protocolo que manda la app del celular (<see cref="EncabezadoAppProtocolo"/> o <see cref="EncabezadoAppVersion"/>).
+    /// Las llamadas que no traen esos encabezados (cajas de escritorio, scripts y pruebas de integración) pasan sin problema.
+    /// </summary>
+    internal static string? AppIncompatible(HttpRequest pedido)
+    {
+        var protocoloTexto = pedido.Headers[EncabezadoAppProtocolo].ToString().Trim();
+        if (protocoloTexto.Length > 0
+            && (!int.TryParse(protocoloTexto, NumberStyles.Integer, CultureInfo.InvariantCulture, out var protocolo) || protocolo < ProtocoloMinimoApp))
+        {
+            return "Actualiza la app del celular: esta versión ya no es compatible con Papelería POS.";
+        }
+        var versionTexto = pedido.Headers[EncabezadoAppVersion].ToString().Trim();
+        if (versionTexto.Length > 0
+            && (!Version.TryParse(versionTexto.Split(['+', '-'], 2)[0], out var version) || version < MinApp))
+        {
+            return "Actualiza la app del celular: esta versión ya no es compatible con Papelería POS.";
+        }
+        return null;
+    }
 
     /// <summary>
     /// Si la petición llega por el HTTP de la red (el 5080 desde otra PC, decisión 6): ni TLS ni desde esta misma PC. Sin dirección es una
