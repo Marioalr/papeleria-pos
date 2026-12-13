@@ -84,9 +84,13 @@ public sealed record ConteoRecibidoDto(Guid Id, string De, string? Conto, DateTi
 /// 12.»). Solo avisa: aceptar no cambia. Vacío si no, y en lo que no se aplica (<paramref name="Superado"/>). La pantalla le agrega
 /// qué hace aceptar (2026-12-10).
 /// </param>
+/// <param name="EnOtraLista">
+/// Si otra lista del celular pendiente de revisar en la sucursal también cuenta este producto (auditoría 2, A5-O04): con qué
+/// celular, cuánto contó y cuándo («Este producto también viene en la lista de…»). Solo avisa: no se suman entre listas.
+/// </param>
 public sealed record RenglonPorRevisarDto(
     Guid VarianteId, string Descripcion, string? Codigo, UnidadBase Unidad, string? Detalle, decimal Contado, decimal Desde, decimal Hoy, string? Superado,
-    string? Aviso = null, string? YaContado = null);
+    string? Aviso = null, string? YaContado = null, string? EnOtraLista = null);
 
 /// <summary>
 /// «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): al abrir una lista del celular, la caja dice qué productos ya se
