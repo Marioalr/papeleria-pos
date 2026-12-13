@@ -196,7 +196,8 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
             vigentesDelDia.SelectMany(v => v.Lineas).Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos),
             porQueNo, avisos, piloto, cerrado, utilidad, deOtroDia, ventasPorDepartamento,
             cobrosRechazados.Count + abonosRechazados.Count, cobrosRechazados.Sum(c => c.MontoCentavos) + abonosRechazados.Sum(a => a.MontoCentavos),
-            await CopiasAsync(sucursalId, desde, hasta, deOtroDia, ct));
+            await CopiasAsync(sucursalId, desde, hasta, deOtroDia, ct),
+            vigentesDelDia.Sum(v => v.RedondeoCentavos));
     }
 
     /// <summary>
