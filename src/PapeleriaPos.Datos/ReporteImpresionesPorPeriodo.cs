@@ -37,7 +37,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
     /// hoy), visto desde <paramref name="cajaId"/> por <paramref name="usuarioId"/>. Con <paramref name="conTrabajos"/>, también
     /// cada impresión (para el Excel).
     /// </summary>
-    /// <param name="piloto">El piloto con eleventa: solo se dice (lo de la principal sigue en Control Print).</param>
+    /// <param name="piloto">El piloto con eleventa: mientras se cobra en eleventa.</param>
     /// <param name="porMonto">
     /// Para la bitácora de copias: los productos con que se cobran las impresiones y las copias por monto (en el piloto, IMP y COP). Solo se piden
     /// si la sucursal tiene el rastreo de copias encendido.

@@ -20,8 +20,9 @@ public enum CalibrationQuality
 /// <param name="EstimatedPoints">Puntos que el modelo estimó para los mismos periodos.</param>
 /// <param name="Ratio">Real ÷ estimado (null si no hay datos suficientes).</param>
 /// <param name="Factor">Corrección a aplicar al costo de esta tinta.</param>
+/// <param name="CleaningPoints">Puntos que bajó en intervalos sin impresiones de ese color (limpiezas de cabezal), separados de la calibración.</param>
 public sealed record ChannelCalibration(InkChannel Channel, double ObservedPoints, double EstimatedPoints,
-    double? Ratio, double Factor, CalibrationQuality Quality);
+    double? Ratio, double Factor, CalibrationQuality Quality, double CleaningPoints = 0);
 
 /// <summary>Un consumible cambiado (el nivel subió).</summary>
 public sealed record SupplyChange(DateTime Utc, string Supply, int From, int To);
@@ -76,14 +77,17 @@ public static class Calibrator
 
     static readonly InkChannel[] Channels = [InkChannel.Black, InkChannel.Cyan, InkChannel.Magenta, InkChannel.Yellow];
 
-    public static CalibrationResult Calibrate(IReadOnlyList<PrinterStatus> history, IReadOnlyList<CalibrationJob> jobs, CostSettings cfg)
+    public static CalibrationResult Calibrate(IReadOnlyList<PrinterStatus> history, IReadOnlyList<CalibrationJob> jobs, CostSettings cfg,
+        bool? separateCartridges = null, bool separateCleanings = true)
     {
         var statuses = history.OrderBy(s => s.TakenUtc).ToList();
         var timed = jobs.Select(j => (Time: j.PrintedUtc, Job: j)).OrderBy(t => t.Time).ToList();
         var avg = PerSideAverages(timed.Select(t => t.Job).ToList(), cfg);
+        bool porCartucho = separateCartridges ?? cfg.Calibration.SeparateCartridges ?? false;
 
         var observed = new Dictionary<InkChannel, double>();
         var estimated = new Dictionary<InkChannel, double>();
+        var cleaning = new Dictionary<InkChannel, double>();
         var usedPairs = new Dictionary<InkChannel, int>();
         var changes = new List<SupplyChange>();
         long printerPages = 0, printerColor = 0, printerMono = 0, ourSides = 0, ourColor = 0, extColorTotal = 0, extMonoTotal = 0;
@@ -108,11 +112,14 @@ public static class Calibrator
             ourSides += sides;
             ourColor += colorSides;
 
-            long dLife = a.LifeCount is { } la && b.LifeCount is { } lb ? Math.Max(0, lb - la) : 0;
-            long extColor = 0, extMono = 0;
-            if (a.ColorCount is { } ca && b.ColorCount is { } cb && a.MonoCount is { } ma && b.MonoCount is { } mb)
+            bool hasLifeCounts = a.LifeCount is not null && b.LifeCount is not null;
+            long dLife = hasLifeCounts ? Math.Max(0, b.LifeCount!.Value - a.LifeCount!.Value) : 0;
+            bool hasColorCounts = a.ColorCount is not null && b.ColorCount is not null && a.MonoCount is not null && b.MonoCount is not null;
+            long dColor = 0, extColor = 0, extMono = 0;
+            if (hasColorCounts)
             {
-                long dColor = Math.Max(0, cb - ca), dMono = Math.Max(0, mb - ma);
+                dColor = Math.Max(0, b.ColorCount!.Value - a.ColorCount!.Value);
+                long dMono = Math.Max(0, b.MonoCount!.Value - a.MonoCount!.Value);
                 printerColor += dColor;
                 printerMono += dMono;
                 extColor = Math.Max(0, dColor - colorSides);
@@ -132,12 +139,27 @@ public static class Calibrator
                 if (to - from >= InkReplacementJump)
                 {
                     changes.Add(new SupplyChange(b.TakenUtc, Name(ch), from, to));
+                    if (porCartucho)
+                    {
+                        observed[ch] = 0;
+                        estimated[ch] = 0;
+                        cleaning[ch] = 0;
+                        usedPairs[ch] = 0;
+                    }
                     continue;
                 }
                 double capacity = CostCalculator.Capacity(cfg, ch);
                 if (capacity <= 0) continue;
                 double ours = inInterval.Sum(j => Ink(j, ch));
                 double external = extColor * avg.Color[ch] + extMono * avg.Mono[ch];
+                bool esLimpieza = separateCleanings && from > to && (
+                    (hasLifeCounts && dLife == 0 && sides == 0)
+                    || (ch != InkChannel.Black && hasColorCounts && dColor == 0 && colorSides == 0 && ours == 0));
+                if (esLimpieza)
+                {
+                    cleaning[ch] = cleaning.GetValueOrDefault(ch) + (from - to);
+                    continue;
+                }
                 observed[ch] = observed.GetValueOrDefault(ch) + (from - to);
                 estimated[ch] = estimated.GetValueOrDefault(ch) + (ours + external) / capacity * 100.0;
                 usedPairs[ch] = usedPairs.GetValueOrDefault(ch) + 1;
@@ -148,6 +170,12 @@ public static class Calibrator
                 if (boxTo - boxFrom >= BoxReplacementJump)
                 {
                     changes.Add(new SupplyChange(b.TakenUtc, "Caja de mantenimiento", boxFrom, boxTo));
+                    if (porCartucho)
+                    {
+                        boxObserved = 0;
+                        boxPages = 0;
+                        boxPairs = 0;
+                    }
                 }
                 else
                 {
@@ -160,7 +188,8 @@ public static class Calibrator
 
         var channelResults = Channels.Select(ch =>
         {
-            if (usedPairs.GetValueOrDefault(ch) == 0) return new ChannelCalibration(ch, 0, 0, null, 1.0, CalibrationQuality.NoData);
+            double clean = Math.Round(cleaning.GetValueOrDefault(ch), 2);
+            if (usedPairs.GetValueOrDefault(ch) == 0) return new ChannelCalibration(ch, 0, 0, null, 1.0, CalibrationQuality.NoData, clean);
             double obs = observed[ch], est = estimated[ch];
             double? ratio = obs >= 1 && est >= 0.5 ? obs / est : null;
             var quality = Quality(obs);
@@ -171,7 +200,7 @@ public static class Calibrator
                 var (min, max) = quality == CalibrationQuality.Reliable ? (MinReliable, MaxReliable) : (MinPreliminary, MaxPreliminary);
                 factor = Math.Round(1 + (Math.Clamp(r, min, max) - 1) * weight, 3);
             }
-            return new ChannelCalibration(ch, obs, Math.Round(est, 2), ratio is { } rr ? Math.Round(rr, 3) : null, factor, quality);
+            return new ChannelCalibration(ch, obs, Math.Round(est, 2), ratio is { } rr ? Math.Round(rr, 3) : null, factor, quality, clean);
         }).ToList();
 
         int? pagesPerBox = boxObserved >= 4 && boxPages > 0 ? (int)Math.Round(boxPages * 100.0 / boxObserved) : null;
