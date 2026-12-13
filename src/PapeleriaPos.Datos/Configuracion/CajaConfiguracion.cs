@@ -355,6 +355,7 @@ internal sealed class BitacoraConfiguracion : IEntityTypeConfiguration<Bitacora>
         b.HasOne<Usuario>().WithMany().HasForeignKey(x => x.UsuarioId);
         b.HasIndex(x => new { x.SucursalId, x.FechaUtc });
         b.HasIndex(x => x.VentaId);
+        b.HasIndex(x => x.Huella);
     }
 }
 

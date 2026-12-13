@@ -28,11 +28,12 @@ public sealed class PartidasDelCorteTests
         TransferenciasPorVerificar: 2, Salidas: [new SalidaDelDiaDto("Garrafón", 2, 9_000), new SalidaDelDiaDto("Pasajes", 1, 3_500)],
         EntradasCentavos: 20_000, Devoluciones: 3, DevolucionesCentavos: 6_000, Cancelaciones: 1, CancelacionesCentavos: 4_000, Abonos: 2,
         AbonosCentavos: 15_000, ImpresionesCentavos: 12_000, PorQueNoSeCierra: ["Hay un turno abierto"], Avisos: ["Una transferencia sin verificar"],
-        Piloto: false, Cierre: new CierreDelDiaDto(new DateTime(2026, 3, 10, 21, 0, 0), "Carmen", EnvioResumen.Enviado),
+        Piloto: false, Cierre: new CierreDelDiaDto(new DateTime(2026, 3, 10, 21, 0, 0), "Carmen", EnvioResumen.Enviado, "Cambio de prueba"),
         Utilidad: new UtilidadDelDiaDto(90_000, 50_000, 3_500), DeOtroDia: true,
         PorDepartamento: new VentasPorDepartamentoDto(
             [new DepartamentoDelDiaDto("Escritura", 60_000, 30_000), new DepartamentoDelDiaDto("Cuadernos", 18_000, 12_000)], 12_000, 4_000, 4_000),
-        TransferenciasRechazadas: 1, TransferenciasRechazadasCentavos: 2_500, Copias: "Copias: 40 cobradas", RedondeoCentavos: 50);
+        TransferenciasRechazadas: 1, TransferenciasRechazadasCentavos: 2_500, Copias: "Copias: 40 cobradas", RedondeoCentavos: 50,
+        IntegridadBitacora: "La bitácora está completa.");
 
     /// <summary>Si un tipo es parte del corte: un contrato que no es ni un texto ni una lista ni una enumeración.</summary>
     private static bool EsDelCorte(Type tipo) => tipo.IsClass && tipo != typeof(string) && tipo.Namespace == typeof(CorteDelDiaDto).Namespace;

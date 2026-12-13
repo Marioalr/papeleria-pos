@@ -165,6 +165,20 @@ else
                     <Ico Nombre="check" />
                     <div><span><strong>Día cerrado</strong> a las @cierre.CerradoLocal.ToString("HH:mm") por @cierre.CerradoPor. @CorteDelDiaVisto.TextoResumen(_corte!.Resumen) Mañana empieza otro.</span></div>
                 </div>
+                @if (cierre.CambioAlCerrar is { } cambio)
+                {
+                    <div class="vn-alerta" id="rep-cierre-cambio">
+                        <Ico Nombre="info" />
+                        <div><span>@cambio</span></div>
+                    </div>
+                }
+            }
+            else if (d is { DeOtroDia: true, Cierre: { CambioAlCerrar: { } cambioOtro } })
+            {
+                <div class="vn-alerta" id="rep-cierre-cambio">
+                    <Ico Nombre="info" />
+                    <div><span>@cambioOtro</span></div>
+                </div>
             }
 
             <div class="vn-kpis @(r is not null && d is not null ? "seis" : d is not null ? "cinco" : null)">

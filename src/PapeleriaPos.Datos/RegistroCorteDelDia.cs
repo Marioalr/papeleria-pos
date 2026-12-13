@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Nucleo;
@@ -179,25 +180,60 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
         avisos.AddRange(await MarcaDeLaBandeja.AvisosAsync(db, turnos, ct));
 
         var cierre = await UltimoCierreAsync(sucursalId, desde, hasta, ct);
-        var cerrado = SigueCerrado(cierre, hayAbiertos, turnos.Select(t => t.AbiertoUtc))
-            ? new CierreDelDiaDto(HoraMexico.ALocal(cierre!.FechaUtc), cierre.UsuarioId is { } quien ? nombres.GetValueOrDefault(quien, "—") : "—")
+        var hayCierre = SigueCerrado(cierre, hayAbiertos, turnos.Select(t => t.AbiertoUtc));
+        var vendidoCentavos = vigentesDelDia.Sum(v => v.TotalCentavos);
+        var efectivoCentavos = Forma(cobrosDelDia, FormaPago.Efectivo);
+        var tarjetaCentavos = Forma(cobrosDelDia, FormaPago.Tarjeta);
+        var transferenciaCentavos = Forma(cobrosDelDia, FormaPago.Transferencia);
+        var fiadoCentavos = Forma(cobrosDelDia, FormaPago.Credito);
+        var entradasCentavos = movimientosDelDia.Where(m => m.Tipo == TipoMovimientoCaja.Entrada).Sum(m => m.MontoCentavos);
+        var devolucionesCentavos = devueltas.Sum(d => d.TotalCentavos);
+        var cancelacionesCentavos = canceladas.Sum(d => d.TotalCentavos);
+        var abonosCentavos = deClientes.Sum(a => a.Forma == FormaPago.Efectivo ? a.MontoCentavos + a.RedondeoCentavos : a.MontoCentavos);
+        var impresionesCentavos = vigentesDelDia.SelectMany(v => v.Lineas).Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos);
+        var redondeoCentavos = vigentesDelDia.Sum(v => v.RedondeoCentavos);
+
+        string? cambioAlCerrar = null;
+        if (hayCierre && cierre is not null)
+        {
+            var contenido = await db.DetallesBitacora.AsNoTracking()
+                .Where(d => d.BitacoraId == cierre.Id && d.Tipo == DetalleBitacora.CierreDelDia)
+                .Select(d => d.Contenido)
+                .FirstOrDefaultAsync(ct);
+            if (contenido is not null)
+            {
+                var actual = SnapshotDelDia(
+                    vigentesDelDia.Count, vendidoCentavos, efectivoCentavos, tarjetaCentavos, transferenciaCentavos, fiadoCentavos,
+                    entradasCentavos, salidas.Sum(s => s.Veces), salidas.Sum(s => s.MontoCentavos),
+                    devueltas.Count, devolucionesCentavos, canceladas.Count, cancelacionesCentavos,
+                    deClientes.Count, abonosCentavos, impresionesCentavos, redondeoCentavos,
+                    filas.Count, filas.Sum(t => t.ContadoCentavos ?? 0), filas.Sum(t => t.DiferenciaCentavos ?? 0));
+                cambioAlCerrar = CompararAlCerrar(contenido, actual);
+            }
+        }
+
+        var cerrado = hayCierre
+            ? new CierreDelDiaDto(HoraMexico.ALocal(cierre!.FechaUtc), cierre.UsuarioId is { } quien ? nombres.GetValueOrDefault(quien, "—") : "—",
+                CambioAlCerrar: cambioAlCerrar)
             : null;
+        var integridadBitacora = CadenaBitacora.Verificar(await db.Bitacora.AsNoTracking().ToListAsync(ct)).Mensaje;
 
         VentasPorDepartamentoDto? ventasPorDepartamento = null;
         UtilidadDelDiaDto? utilidad = null;
         if (porDepartamento || conUtilidad)
             (ventasPorDepartamento, utilidad) = await PorDepartamentoAsync(vigentesDelDia, devueltas, conUtilidad, ct);
-        return new CorteDelDiaDto(fecha, filas, vigentesDelDia.Sum(v => v.TotalCentavos), vigentesDelDia.Count, Forma(cobrosDelDia, FormaPago.Efectivo),
-            Forma(cobrosDelDia, FormaPago.Tarjeta), Forma(cobrosDelDia, FormaPago.Transferencia), Forma(cobrosDelDia, FormaPago.Credito), porVerificar, salidas,
-            movimientosDelDia.Where(m => m.Tipo == TipoMovimientoCaja.Entrada).Sum(m => m.MontoCentavos),
-            devueltas.Count, devueltas.Sum(d => d.TotalCentavos), canceladas.Count, canceladas.Sum(d => d.TotalCentavos),
+        return new CorteDelDiaDto(fecha, filas, vendidoCentavos, vigentesDelDia.Count, efectivoCentavos,
+            tarjetaCentavos, transferenciaCentavos, fiadoCentavos, porVerificar, salidas,
+            entradasCentavos,
+            devueltas.Count, devolucionesCentavos, canceladas.Count, cancelacionesCentavos,
             // Lo que entró por abonos: en efectivo con su redondeo, como en el corte y en el resumen.
-            deClientes.Count, deClientes.Sum(a => a.Forma == FormaPago.Efectivo ? a.MontoCentavos + a.RedondeoCentavos : a.MontoCentavos),
-            vigentesDelDia.SelectMany(v => v.Lineas).Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos),
+            deClientes.Count, abonosCentavos,
+            impresionesCentavos,
             porQueNo, avisos, piloto, cerrado, utilidad, deOtroDia, ventasPorDepartamento,
             cobrosRechazados.Count + abonosRechazados.Count, cobrosRechazados.Sum(c => c.MontoCentavos) + abonosRechazados.Sum(a => a.MontoCentavos),
             await CopiasAsync(sucursalId, desde, hasta, deOtroDia, ct),
-            vigentesDelDia.Sum(v => v.RedondeoCentavos));
+            redondeoCentavos,
+            integridadBitacora);
     }
 
     /// <summary>
@@ -340,10 +376,22 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
             throw new InvalidOperationException(dia.PorQueNoSeCierra[0]);
 
         var diferencias = dia.Turnos.Sum(t => t.DiferenciaCentavos ?? 0);
-        control.Registrar(sucursalId, cajaId, usuarioId, AccionControlada.CorteDelDia,
+        var renglonCierre = control.Registrar(sucursalId, cajaId, usuarioId, AccionControlada.CorteDelDia,
             $"Cerró el día {fecha:dd/MM/yyyy}: {dia.Turnos.Count} {(dia.Turnos.Count == 1 ? "turno" : "turnos")}, vendido {AlertasTelegram.Dinero(dia.VendidoCentavos)}, "
             + $"diferencias de corte {AlertasTelegram.Dinero(diferencias)}",
             diferencias);
+        var snapshot = SnapshotDelDia(
+            dia.Tickets, dia.VendidoCentavos, dia.EfectivoCentavos, dia.TarjetaCentavos, dia.TransferenciaCentavos, dia.FiadoCentavos,
+            dia.EntradasCentavos, dia.Salidas.Sum(s => s.Veces), dia.Salidas.Sum(s => s.MontoCentavos),
+            dia.Devoluciones, dia.DevolucionesCentavos, dia.Cancelaciones, dia.CancelacionesCentavos,
+            dia.Abonos, dia.AbonosCentavos, dia.ImpresionesCentavos, dia.RedondeoCentavos,
+            dia.Turnos.Count, dia.Turnos.Sum(t => t.ContadoCentavos ?? 0), diferencias);
+        db.DetallesBitacora.Add(new DetalleBitacora
+        {
+            BitacoraId = renglonCierre.Id,
+            Tipo = DetalleBitacora.CierreDelDia,
+            Contenido = JsonSerializer.Serialize(snapshot),
+        });
         // Los cortes Z del día: el de un turno que está aquí por una venta que subió tarde se hizo otro día.
         var ids = dia.Turnos.Select(t => t.Id).ToList();
         var (desde, hasta) = Rango(fecha);
@@ -399,4 +447,66 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
     }
 
     private static long Forma(IEnumerable<Cobro> cobros, FormaPago forma) => cobros.Where(c => c.Forma == forma).Sum(c => c.MontoCentavos);
+
+    private sealed record SnapshotCierreDia(
+        int Tickets, long VendidoCentavos, long EfectivoCentavos, long TarjetaCentavos, long TransferenciaCentavos, long FiadoCentavos,
+        long EntradasCentavos, int Salidas, long SalidasCentavos, int Devoluciones, long DevolucionesCentavos,
+        int Cancelaciones, long CancelacionesCentavos, int Abonos, long AbonosCentavos, long ImpresionesCentavos, long RedondeoCentavos,
+        int Turnos, long ContadoCentavos, long DiferenciasCentavos);
+
+    private static SnapshotCierreDia SnapshotDelDia(
+        int tickets, long vendidoCentavos, long efectivoCentavos, long tarjetaCentavos, long transferenciaCentavos, long fiadoCentavos,
+        long entradasCentavos, int salidas, long salidasCentavos, int devoluciones, long devolucionesCentavos,
+        int cancelaciones, long cancelacionesCentavos, int abonos, long abonosCentavos, long impresionesCentavos, long redondeoCentavos,
+        int turnos, long contadoCentavos, long diferenciasCentavos) =>
+        new(tickets, vendidoCentavos, efectivoCentavos, tarjetaCentavos, transferenciaCentavos, fiadoCentavos,
+            entradasCentavos, salidas, salidasCentavos, devoluciones, devolucionesCentavos,
+            cancelaciones, cancelacionesCentavos, abonos, abonosCentavos, impresionesCentavos, redondeoCentavos,
+            turnos, contadoCentavos, diferenciasCentavos);
+
+    private static string? CompararAlCerrar(string json, SnapshotCierreDia actual)
+    {
+        SnapshotCierreDia? cerrado;
+        try
+        {
+            cerrado = JsonSerializer.Deserialize<SnapshotCierreDia>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        if (cerrado is null || cerrado == actual)
+            return null;
+
+        var cambios = new List<string>();
+        if (cerrado.VendidoCentavos != actual.VendidoCentavos || cerrado.Tickets != actual.Tickets)
+            cambios.Add($"lo vendido era {AlertasTelegram.Dinero(cerrado.VendidoCentavos)} en {cerrado.Tickets} {(cerrado.Tickets == 1 ? "ticket" : "tickets")} (ahora {AlertasTelegram.Dinero(actual.VendidoCentavos)} en {actual.Tickets})");
+        if (cerrado.EfectivoCentavos != actual.EfectivoCentavos)
+            cambios.Add($"efectivo era {AlertasTelegram.Dinero(cerrado.EfectivoCentavos)} (ahora {AlertasTelegram.Dinero(actual.EfectivoCentavos)})");
+        if (cerrado.TarjetaCentavos != actual.TarjetaCentavos)
+            cambios.Add($"tarjeta era {AlertasTelegram.Dinero(cerrado.TarjetaCentavos)} (ahora {AlertasTelegram.Dinero(actual.TarjetaCentavos)})");
+        if (cerrado.TransferenciaCentavos != actual.TransferenciaCentavos)
+            cambios.Add($"transferencia era {AlertasTelegram.Dinero(cerrado.TransferenciaCentavos)} (ahora {AlertasTelegram.Dinero(actual.TransferenciaCentavos)})");
+        if (cerrado.FiadoCentavos != actual.FiadoCentavos)
+            cambios.Add($"fiado era {AlertasTelegram.Dinero(cerrado.FiadoCentavos)} (ahora {AlertasTelegram.Dinero(actual.FiadoCentavos)})");
+        if (cerrado.EntradasCentavos != actual.EntradasCentavos)
+            cambios.Add($"entradas de efectivo eran {AlertasTelegram.Dinero(cerrado.EntradasCentavos)} (ahora {AlertasTelegram.Dinero(actual.EntradasCentavos)})");
+        if (cerrado.Salidas != actual.Salidas || cerrado.SalidasCentavos != actual.SalidasCentavos)
+            cambios.Add($"salidas de efectivo eran {AlertasTelegram.Dinero(cerrado.SalidasCentavos)} (ahora {AlertasTelegram.Dinero(actual.SalidasCentavos)})");
+        if (cerrado.Devoluciones != actual.Devoluciones || cerrado.DevolucionesCentavos != actual.DevolucionesCentavos)
+            cambios.Add($"devoluciones eran {cerrado.Devoluciones} por {AlertasTelegram.Dinero(cerrado.DevolucionesCentavos)} (ahora {actual.Devoluciones} por {AlertasTelegram.Dinero(actual.DevolucionesCentavos)})");
+        if (cerrado.Cancelaciones != actual.Cancelaciones || cerrado.CancelacionesCentavos != actual.CancelacionesCentavos)
+            cambios.Add($"cancelaciones eran {cerrado.Cancelaciones} por {AlertasTelegram.Dinero(cerrado.CancelacionesCentavos)} (ahora {actual.Cancelaciones} por {AlertasTelegram.Dinero(actual.CancelacionesCentavos)})");
+        if (cerrado.Abonos != actual.Abonos || cerrado.AbonosCentavos != actual.AbonosCentavos)
+            cambios.Add($"abonos eran {cerrado.Abonos} por {AlertasTelegram.Dinero(cerrado.AbonosCentavos)} (ahora {actual.Abonos} por {AlertasTelegram.Dinero(actual.AbonosCentavos)})");
+        if (cerrado.ImpresionesCentavos != actual.ImpresionesCentavos)
+            cambios.Add($"impresiones eran {AlertasTelegram.Dinero(cerrado.ImpresionesCentavos)} (ahora {AlertasTelegram.Dinero(actual.ImpresionesCentavos)})");
+        if (cerrado.RedondeoCentavos != actual.RedondeoCentavos)
+            cambios.Add($"redondeo era {AlertasTelegram.Dinero(cerrado.RedondeoCentavos)} (ahora {AlertasTelegram.Dinero(actual.RedondeoCentavos)})");
+        if (cerrado.Turnos != actual.Turnos || cerrado.ContadoCentavos != actual.ContadoCentavos || cerrado.DiferenciasCentavos != actual.DiferenciasCentavos)
+            cambios.Add($"cortes ({cerrado.Turnos}): contado {AlertasTelegram.Dinero(cerrado.ContadoCentavos)}, diferencias {AlertasTelegram.Dinero(cerrado.DiferenciasCentavos)} (ahora {actual.Turnos}: contado {AlertasTelegram.Dinero(actual.ContadoCentavos)}, diferencias {AlertasTelegram.Dinero(actual.DiferenciasCentavos)})");
+        return cambios.Count == 0
+            ? null
+            : $"Ya no cuadra con lo que decía al cerrarlo: {string.Join("; ", cambios)}.";
+    }
 }

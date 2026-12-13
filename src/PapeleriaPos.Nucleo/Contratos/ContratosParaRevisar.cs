@@ -52,6 +52,18 @@ public enum QueRevisar
     /// manda la caja no cambie de número.
     /// </summary>
     PorRevisar,
+
+    /// <summary>Una salida de efectivo de la caja (auditoría 2, A9-57).</summary>
+    SalidaEfectivo,
+
+    /// <summary>Una reimpresión de ticket o abono, sin contar la primera impresión ni «no salió de la impresora» (A9-57).</summary>
+    Reimpresion,
+
+    /// <summary>Entrada rápida al inventario («Agregar inventario», A9-57).</summary>
+    AgregarInventario,
+
+    /// <summary>Cambio de precio desde el catálogo o «Cambiar varios precios» (A9-57).</summary>
+    PrecioCatalogo,
 }
 
 /// <summary>Un renglón de «Para revisar hoy».</summary>
@@ -138,6 +150,12 @@ public static class ParaRevisar
         AccionControlada.CambiarPrecio => QueRevisar.Precio,
         AccionControlada.VenderBajoCosto => QueRevisar.BajoCosto,
         AccionControlada.Devolucion => QueRevisar.Devolucion,
+        AccionControlada.SalidaEfectivo => QueRevisar.SalidaEfectivo,
+        AccionControlada.Reimprimir when !detalle.StartsWith("Primera impresión", StringComparison.Ordinal)
+            && !detalle.Contains("no salió de la impresora", StringComparison.Ordinal) => QueRevisar.Reimpresion,
+        AccionControlada.AgregarInventario => QueRevisar.AgregarInventario,
+        AccionControlada.EditarCatalogo when detalle.StartsWith("Precio de", StringComparison.Ordinal)
+            || detalle.StartsWith("Cambió el precio de ", StringComparison.Ordinal) => QueRevisar.PrecioCatalogo,
         AccionControlada.Merma when detalle.Contains(" no vendida (", StringComparison.Ordinal) => QueRevisar.NoVendida,
         AccionControlada.Merma => QueRevisar.Merma,
         AccionControlada.AjustarInventario => QueRevisar.Ajuste,
@@ -153,7 +171,8 @@ public static class ParaRevisar
     public static IReadOnlyList<AccionControlada> Acciones { get; } =
     [
         AccionControlada.CancelarTicket, AccionControlada.QuitarProducto, AccionControlada.Descuento, AccionControlada.CambiarPrecio,
-        AccionControlada.VenderBajoCosto, AccionControlada.Devolucion, AccionControlada.Merma, AccionControlada.AjustarInventario,
+        AccionControlada.VenderBajoCosto, AccionControlada.Devolucion, AccionControlada.SalidaEfectivo, AccionControlada.Reimprimir,
+        AccionControlada.AgregarInventario, AccionControlada.EditarCatalogo, AccionControlada.Merma, AccionControlada.AjustarInventario,
         AccionControlada.ContarInventario, AccionControlada.CostearCompra, AccionControlada.RecibirMercancia, AccionControlada.RecibirConFactura,
         AccionControlada.ModificarRecepcionConFactura,
     ];
@@ -173,6 +192,14 @@ public static class ParaRevisar
         (QueRevisar.BajoCosto, false) => "ventas debajo del costo",
         (QueRevisar.Devolucion, true) => "devolución",
         (QueRevisar.Devolucion, false) => "devoluciones",
+        (QueRevisar.SalidaEfectivo, true) => "salida de efectivo",
+        (QueRevisar.SalidaEfectivo, false) => "salidas de efectivo",
+        (QueRevisar.Reimpresion, true) => "reimpresión",
+        (QueRevisar.Reimpresion, false) => "reimpresiones",
+        (QueRevisar.AgregarInventario, true) => "entrada al inventario",
+        (QueRevisar.AgregarInventario, false) => "entradas al inventario",
+        (QueRevisar.PrecioCatalogo, true) => "precio cambiado en catálogo",
+        (QueRevisar.PrecioCatalogo, false) => "precios cambiados en catálogo",
         (QueRevisar.Merma, true) => "merma",
         (QueRevisar.Merma, false) => "mermas",
         (QueRevisar.NoVendida, true) => "impresión no vendida",
@@ -209,6 +236,10 @@ public static class ParaRevisar
         QueRevisar.Precio => "Precio",
         QueRevisar.BajoCosto => "Debajo del costo",
         QueRevisar.Devolucion => "Devolución",
+        QueRevisar.SalidaEfectivo => "Salida de efectivo",
+        QueRevisar.Reimpresion => "Reimpresión",
+        QueRevisar.AgregarInventario => "Agregar inventario",
+        QueRevisar.PrecioCatalogo => "Precio en catálogo",
         QueRevisar.Merma => "Merma",
         QueRevisar.NoVendida => "No vendida",
         QueRevisar.Ajuste => "Ajuste",

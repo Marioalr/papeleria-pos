@@ -2512,6 +2512,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("FechaUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Huella")
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("MontoCentavos")
                         .HasColumnType("INTEGER");
 
@@ -2529,6 +2532,8 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Huella");
 
                     b.HasIndex("UsuarioId");
 

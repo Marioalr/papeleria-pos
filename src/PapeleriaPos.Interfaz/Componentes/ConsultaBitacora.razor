@@ -4,11 +4,33 @@
 @inject ClienteCaja Cliente
 
 <div class="vn-cfg-filtros">
-    <label>Desde <input type="date" @bind="_desde" @bind:after="ConsultarAsync" /></label>
-    <label>Hasta <input type="date" @bind="_hasta" @bind:after="ConsultarAsync" /></label>
+    <label>Desde <input id="bitacora-desde" type="date" @bind="_desde" @bind:after="ConsultarAsync" /></label>
+    <label>Hasta <input id="bitacora-hasta" type="date" @bind="_hasta" @bind:after="ConsultarAsync" /></label>
+    <label>Acción
+        <select id="bitacora-accion" @bind="_accionTexto" @bind:after="ConsultarAsync">
+            <option value="">Todas</option>
+            @foreach (var a in Acciones)
+            {
+                <option value="@a">@Textos.Accion(a)</option>
+            }
+        </select>
+    </label>
+    <label>Persona
+        <select id="bitacora-persona" @bind="_personaTexto" @bind:after="ConsultarAsync">
+            <option value="">Todas</option>
+            @foreach (var p in _personas)
+            {
+                <option value="@(p.Id?.ToString() ?? SinUsuario)">@p.Nombre</option>
+            }
+        </select>
+    </label>
+    @if (HayFiltros)
+    {
+        <button id="bitacora-limpiar" type="button" class="vn-boton chico" @onclick="LimpiarFiltrosAsync">Quitar filtros</button>
+    }
     @if (_registros is not null)
     {
-        <span class="vn-cfg-nota">@(_registros.Count == 1 ? "1 registro" : $"{_registros.Count:N0} registros")</span>
+        <span class="vn-cfg-nota" id="bitacora-totales">@(_totalRegistros == 1 ? "1 registro" : $"{_totalRegistros:N0} registros") · Total: @Formato.Dinero(_totalMontoCentavos)</span>
     }
 </div>
 @if (!Sesion.Puede(AccionControlada.VerUtilidad))
@@ -26,7 +48,7 @@
 }
 @if (_registros is { Count: 0 })
 {
-    <p class="vn-cfg-nota">No hay registros en esas fechas.</p>
+    <p class="vn-cfg-nota">@(HayFiltros ? "No hay registros con esos filtros." : "No hay registros en esas fechas.")</p>
 }
 else if (_registros is not null)
 {
@@ -72,10 +94,21 @@ else if (_error is null)
     public static readonly string SinCostos =
         $"Los costos (de una merma, un conteo, una compra…) solo los ve quien tiene «{Permisos.Nombre(AccionControlada.VerUtilidad)}».";
 
+    private const string SinUsuario = "sin-usuario";
+    private static readonly IReadOnlyList<AccionControlada> Acciones =
+        Enum.GetValues<AccionControlada>().OrderBy(Textos.Accion, StringComparer.CurrentCultureIgnoreCase).ToList();
+
     private DateOnly _desde = Hoy();
     private DateOnly _hasta = Hoy();
+    private string _accionTexto = "";
+    private string _personaTexto = "";
     private List<BitacoraDto>? _registros;
+    private IReadOnlyList<PersonaBitacoraDto> _personas = [];
+    private int _totalRegistros;
+    private long _totalMontoCentavos;
     private string? _error;
+
+    private bool HayFiltros => _accionTexto != "" || _personaTexto != "";
 
     /// <summary>La última consulta: la fecha se cambia por partes (día, mes, año) y una respuesta vieja no tapa a la nueva.</summary>
     private int _consulta;
@@ -83,6 +116,13 @@ else if (_error is null)
     private static DateOnly Hoy() => DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
 
     protected override Task OnInitializedAsync() => ConsultarAsync();
+
+    private async Task LimpiarFiltrosAsync()
+    {
+        _accionTexto = "";
+        _personaTexto = "";
+        await ConsultarAsync();
+    }
 
     private async Task ConsultarAsync()
     {
@@ -93,11 +133,25 @@ else if (_error is null)
             (_error, _registros) = ("La fecha «hasta» va después de «desde».", null);
             return;
         }
+        var accion = Enum.TryParse<AccionControlada>(_accionTexto, out var parsedAccion) ? parsedAccion : (AccionControlada?)null;
+        var soloSinUsuario = _personaTexto == SinUsuario;
+        var personaId = !soloSinUsuario && Guid.TryParse(_personaTexto, out var parsedPersona) ? parsedPersona : (Guid?)null;
         try
         {
-            var registros = await Cliente.ConsultarBitacoraAsync(Caja.Id, Sesion.UsuarioId, _desde, _hasta);
+            var res = await Cliente.ConsultarBitacoraFiltradaAsync(Caja.Id, Sesion.UsuarioId, _desde, _hasta, accion, personaId, soloSinUsuario);
             if (consulta == _consulta)
-                _registros = registros;
+            {
+                _registros = res.Registros.ToList();
+                _personas = res.Personas;
+                _totalRegistros = res.TotalRegistros;
+                _totalMontoCentavos = res.TotalMontoCentavos;
+                if (_personaTexto != "" && _personas.All(p => (p.Id?.ToString() ?? SinUsuario) != _personaTexto))
+                {
+                    _personaTexto = "";
+                    await ConsultarAsync();
+                    return;
+                }
+            }
         }
         catch (ErrorCaja ex)
         {
