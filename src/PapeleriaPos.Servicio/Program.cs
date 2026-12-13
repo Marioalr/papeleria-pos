@@ -56,6 +56,9 @@ if (ModoCentral.Activo(builder.Configuration))
     // El cuadre de cada sucursal: cómo va, sus últimos 30 días y, solo si se pide con --con-importes, el corte de un día sobre su réplica.
     if (args is [PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo, .. var delCuadre])
         return await PapeleriaPos.Servicio.Central.CuadreEnLaConsola.CorrerAsync(builder.Configuration, delCuadre, Console.Out, Console.Error);
+    // Las cuentas del panel de consulta (docs/propuestas/central-panel.md, P1a): alta, contraseña de un solo uso, permisos por sucursal y rastro.
+    if (args is [PapeleriaPos.Servicio.Central.CuentasEnLaConsola.Verbo, .. var deCuentas])
+        return await PapeleriaPos.Servicio.Central.CuentasEnLaConsola.CorrerAsync(builder.Configuration, deCuentas, Console.Out, Console.Error);
     var central = ModoCentral.Armar(builder);
     // Como en la tienda: un trabajo de fondo que truena sale con 1, y systemd lo vuelve a arrancar (auditoría 2, A3-03).
     var caidosDelCentral = TrabajosDeFondoCaidos.Vigilar(central);
@@ -64,7 +67,8 @@ if (ModoCentral.Activo(builder.Configuration))
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
 if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo
-        or PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo or PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo, ..])
+        or PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo or PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo
+        or PapeleriaPos.Servicio.Central.CuentasEnLaConsola.Verbo, ..])
 {
     await Console.Error.WriteLineAsync(PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.SinVerboEnLaTienda);
     return 2;

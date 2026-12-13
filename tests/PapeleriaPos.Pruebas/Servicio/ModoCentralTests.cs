@@ -234,4 +234,22 @@ public sealed class ModoCentralTests : IDisposable
         Assert.Equal(_carpeta, RutasServicio.CarpetaDeDatos(configurada));
         Assert.Equal($"Data Source={Path.Combine(_carpeta, "pos.db")}", RutasServicio.CadenaConexion(configurada));
     }
+
+    [Fact]
+    public void El_panel_viene_apagado_de_fabrica_y_solo_enciende_con_Central_Panel()
+    {
+        Assert.False(ModoCentral.PanelActivo(new ConfigurationBuilder().Build()));
+        foreach (var valor in new[] { "", "false", "False" })
+            Assert.False(ModoCentral.PanelActivo(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [ModoCentral.ClavePanel] = valor }).Build()));
+
+        foreach (var valor in new[] { "true", "True" })
+            Assert.True(ModoCentral.PanelActivo(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { [ModoCentral.ClavePanel] = valor }).Build()));
+
+        var mala = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [ModoCentral.ClavePanel] = "si" }).Build();
+        var error = Assert.Throws<InvalidOperationException>(() => ModoCentral.PanelActivo(mala));
+        Assert.Contains(ModoCentral.ClavePanel, error.Message, StringComparison.Ordinal);
+    }
 }
