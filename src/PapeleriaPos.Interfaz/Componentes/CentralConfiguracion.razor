@@ -55,6 +55,7 @@ else
 {
     <p class="vn-cfg-nota">Enlazada con <strong>@_estado.Direccion</strong>.@(_estado.BandejaEncendida ? "" : " La bandeja está apagada en esta PC (Central:Bandeja): no se marca ni se sube nada.")</p>
     <p id="central-estado" class="@(_estado.Como == "Detenida" ? "vn-cfg-error" : "vn-cfg-nota")" role="status">@Describir(_estado)</p>
+    <p id="central-cuadre" class="@(_estado.CuadreComo == "Diferencia" ? "vn-cfg-error" : "vn-cfg-nota")">@DescribirCuadre(_estado)</p>
     @if (!_estado.SeEnlazaAqui)
     {
         <p id="central-donde" class="vn-cfg-nota" tabindex="-1">Se reintenta y se desenlaza desde la caja principal, en la PC del servicio: ahí, en
@@ -178,6 +179,38 @@ else
             _ when e.Enlazada => "Revisando…",
             _ => "Sin enlazar.",
         };
+    }
+
+    /// <summary>Lo que dice la tarjeta del cuadre diario, en palabras (docs/propuestas/central-cuadre.md, «Lo que se ve»). Sin importes.</summary>
+    public static string DescribirCuadre(EstadoDelCentralDto e, DateTime? ahoraUtc = null)
+    {
+        var hoy = HoraMexico.ALocal(ahoraUtc ?? DateTime.UtcNow).Date;
+        string Cuando(DateTime utc) => HoraMexico.ALocal(utc) is var local && local.Date == hoy ? $"hoy {local:HH:mm}" : $"{local:dd/MM HH:mm}";
+        return e.CuadreComo switch
+        {
+            "Coincide" => e.UltimoCuadreUtc is { } u
+                ? $"Cuadre: {Cuando(u)}. La copia del central es igual a la tienda."
+                : "Cuadre: la copia del central es igual a la tienda.",
+            "Corrigiendo" => ArmarCorrigiendo(e.UltimoCuadreUtc is { } u ? Cuando(u) : null, e.CuadreTablas?.Count ?? 0),
+            "Diferencia" => ArmarDiferencia(e.UltimoCuadreUtc is { } u ? Cuando(u) : null, e.CuadreTablas),
+            "VersionesDistintas" => "Cuadre: en espera. La tienda y el central tienen versiones distintas.",
+            "CentralViejo" => "Cuadre: el central todavía no cuadra.",
+            _ => "Cuadre: todavía no hay.",
+        };
+
+        static string ArmarCorrigiendo(string? cuando, int tablas)
+        {
+            var accion = tablas == 1 ? "Se está corrigiendo 1 tabla; se arregla solo." : $"Se están corrigiendo {tablas} tablas; se arregla solo.";
+            return cuando is null ? $"Cuadre: {char.ToLowerInvariant(accion[0])}{accion[1..]}" : $"Cuadre: {cuando}. {accion}";
+        }
+
+        static string ArmarDiferencia(string? cuando, IReadOnlyList<string>? tablas)
+        {
+            var en = tablas is { Count: > 0 } ? $" en: {string.Join(", ", tablas)}" : "";
+            return cuando is null
+                ? $"Cuadre: no coincide y no se corrigió solo{en}. Avísale al dueño."
+                : $"Cuadre: {cuando}. No coincide y no se corrigió solo{en}. Avísale al dueño.";
+        }
     }
 
     private async Task AlTeclearDireccion(KeyboardEventArgs e)

@@ -37,6 +37,7 @@ public static class PartidasDelCorte
         ["cobros.porVerificar"] = "transferencias por verificar",
         ["cobros.rechazadas"] = "transferencias rechazadas",
         ["cobros.rechazadasImporte"] = "el importe de las transferencias rechazadas",
+        ["cobros.redondeo"] = "el redondeo en efectivo",
         ["movimientos.entradas"] = "entradas de efectivo",
         ["movimientos.salidas"] = "cuántas salidas de efectivo",
         ["movimientos.salidasImporte"] = "salidas de efectivo",
@@ -102,6 +103,7 @@ public static class PartidasDelCorte
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.Utilidad)), De<CorteDelDiaDto>(nameof(CorteDelDiaDto.PorDepartamento)),
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.TransferenciasRechazadas)),
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.TransferenciasRechazadasCentavos)),
+        De<CorteDelDiaDto>(nameof(CorteDelDiaDto.RedondeoCentavos)),
 
         De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Id)), De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.CerradoLocal)),
         De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Tickets)), De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.VendidoCentavos)),
@@ -173,6 +175,7 @@ public static class PartidasDelCorte
             ["cobros.porVerificar"] = corte.TransferenciasPorVerificar,
             ["cobros.rechazadas"] = corte.TransferenciasRechazadas,
             ["cobros.rechazadasImporte"] = corte.TransferenciasRechazadasCentavos,
+            ["cobros.redondeo"] = corte.RedondeoCentavos,
             ["movimientos.entradas"] = corte.EntradasCentavos,
             ["movimientos.salidas"] = corte.Salidas.Sum(s => (long)s.Veces),
             ["movimientos.salidasImporte"] = corte.Salidas.Sum(s => s.MontoCentavos),
