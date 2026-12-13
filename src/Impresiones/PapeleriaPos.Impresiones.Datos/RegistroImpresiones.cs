@@ -20,13 +20,33 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     private DateTime Ahora => pos.Reloj.GetUtcNow().UtcDateTime;
 
     /// <summary>
-    /// Los costos de la sucursal; sin configurar, los valores por omisión de Control Print (WF-6590). Son los de la impresora 1 y de las
-    /// que usan sus cartuchos; los de una impresora en particular, <see cref="ServicioImpresora.CostosAsync"/>.
+    /// Los costos de la sucursal; sin configurar, los valores por omisión de Control Print (WF-6590). Los papeles ligados a un producto del
+    /// inventario toman su costo vivo por hoja (auditoría 2, A8-05). Los de una impresora en particular, <see cref="ServicioImpresora.CostosAsync"/>.
     /// </summary>
-    public async Task<CostSettings> CostosAsync(Guid sucursalId, CancellationToken ct = default) =>
-        await Configuraciones.FindAsync([sucursalId], ct) is { } c
+    public async Task<CostSettings> CostosAsync(Guid sucursalId, CancellationToken ct = default)
+    {
+        var costos = await Configuraciones.FindAsync([sucursalId], ct) is { } c
             ? JsonSerializer.Deserialize<CostSettings>(c.CostosJson, CostSettings.Json) ?? new CostSettings()
             : new CostSettings();
+        await AplicarCostosDelInventarioAsync(sucursalId, costos, ct);
+        return costos;
+    }
+
+    /// <summary>
+    /// Rellena <see cref="PaperPrice.InventoryCostPerSheet"/> en los papeles ligados a un producto del inventario (auditoría 2, A8-05).
+    /// </summary>
+    internal async Task AplicarCostosDelInventarioAsync(Guid sucursalId, CostSettings costos, CancellationToken ct = default)
+    {
+        var variantes = costos.Papers.Select(p => p.VarianteId).OfType<Guid>().Distinct().ToList();
+        if (variantes.Count == 0)
+            return;
+        var porHoja = await pos.CostosPapelPorHojaAsync(sucursalId, variantes, ct);
+        if (porHoja.Count == 0)
+            return;
+        foreach (var p in costos.Papers)
+            if (p.VarianteId is { } v && porHoja.TryGetValue(v, out var pesos) && pesos > 0)
+                p.InventoryCostPerSheet = pesos;
+    }
 
     /// <summary>
     /// Guarda la configuración (por ejemplo, la importada de Control Print). Los costos que reemplaza se quedan en su historial
@@ -231,13 +251,13 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>
-    /// Con un atasco o una cancelación: se cobra solo lo que contó la impresora. Se guarda solo si sigue por cobrar (A8-01), como la marca
-    /// «no vendida».
+    /// Con un atasco o una cancelación: se cobra solo lo que contó la impresora, con los costos de la impresora del trabajo (auditoría 2,
+    /// A8-06). Se guarda solo si sigue por cobrar (A8-01), como la marca «no vendida».
     /// </summary>
     public async Task<TrabajoImpresion> SoloLoQueSalioAsync(Guid trabajoId, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
-        var costos = await CostosAsync(trabajo.SucursalId, ct);
+        var costos = await CostosDelTrabajoAsync(trabajo, ct);
         var (precio, minimoPorPagina) = SoloLoQueSalio(trabajo, costos);
         trabajo.CobrarSoloLoQueSalio(precio ?? 0);
         // La nota del mínimo por página, con las páginas que salieron (segunda revisión del #283).
@@ -262,8 +282,18 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         if (!t.FaltaronCaras || t.CarasContadas is not ({ } contadas and > 0) || t.PrecioCompletoCentavos is not null || t.CostoCentavos <= 0
             || t.PrecioCambiado)
             return (null, null);
+        decimal? margenPapel;
+        if (t.PapelElegido is { } papel)
+        {
+            var costoHoja = papel.CostoHojaCentavos is { } c and > 0 ? c : papel.PrecioHojaCentavos;
+            margenPapel = costoHoja > 0 ? (decimal)papel.PrecioHojaCentavos / costoHoja * 100m - 100m : null;
+        }
+        else
+        {
+            margenPapel = cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent;
+        }
         var conPisos = CostCalculator.PriceWithFloors(t.CostoCentavos / 100m, t.CostoPapelCentavos / 100m, contadas, t.MargenPorcentaje, cfg,
-            cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent);
+            margenPapel);
         var precio = Centavos(conPisos.Price);
         return precio < t.PrecioCentavos ? (precio, conPisos.MinimumPerPage ? contadas : null) : (t.PrecioCentavos, null);
     }
@@ -347,14 +377,27 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         : $"La impresora contó {t.CarasContadas} de {t.Caras} caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, "
             + "cámbiale el precio (Ctrl+E); si faltaron caras, cobra lo que salió.";
 
-    private Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct) =>
+    public Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct = default) =>
         CostosDelTrabajoAsync(trabajo.ImpresoraId, trabajo.SucursalId, ct);
 
-    private async Task<CostSettings> CostosDelTrabajoAsync(Guid? impresoraId, Guid sucursalId, CancellationToken ct)
+    public async Task<CostSettings> CostosDelTrabajoAsync(Guid? impresoraId, Guid sucursalId, CancellationToken ct = default)
     {
         var impresoras = new ServicioImpresora(db, pos);
         var impresora = impresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
         return impresora is null ? await CostosAsync(sucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
+    }
+
+    /// <summary>
+    /// Los costos con que se calcula cada trabajo en esa sucursal (los de la sucursal con lo propio de su impresora encima), resueltos una sola vez.
+    /// </summary>
+    public async Task<Func<TrabajoImpresion, CostSettings>> CostosPorImpresoraAsync(Guid sucursalId, CancellationToken ct = default)
+    {
+        var baseSucursal = await CostosAsync(sucursalId, ct);
+        var impresoras = await db.Set<Impresora>().AsNoTracking().Where(i => i.SucursalId == sucursalId).ToListAsync(ct);
+        var porImpresora = new Dictionary<Guid, CostSettings>(impresoras.Count);
+        foreach (var imp in impresoras)
+            porImpresora[imp.Id] = CostosDeImpresora.Aplicar(baseSucursal, ServicioImpresora.Propios(imp));
+        return t => t.ImpresoraId is { } id && porImpresora.TryGetValue(id, out var c) ? c : baseSucursal;
     }
 
     /// <summary>

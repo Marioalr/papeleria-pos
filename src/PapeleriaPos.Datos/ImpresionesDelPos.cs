@@ -128,6 +128,33 @@ public sealed class PosParaImpresiones(PosDbContext db) : IPosParaImpresiones
     public bool FueraDeHorario(Guid sucursalId, DateTime utc) =>
         AlertasTelegram.Configuracion(db, sucursalId).FueraDeHorario(HoraMexico.ALocal(utc));
 
+    public async Task<IReadOnlyDictionary<Guid, decimal>> CostosPapelPorHojaAsync(Guid sucursalId, IReadOnlyCollection<Guid> variantes,
+        CancellationToken ct = default)
+    {
+        if (variantes.Count == 0)
+            return new Dictionary<Guid, decimal>();
+        var ids = variantes.Distinct().ToList();
+        var resultado = new Dictionary<Guid, decimal>();
+        var existencias = await db.Existencias.AsNoTracking()
+            .Where(e => e.SucursalId == sucursalId && ids.Contains(e.VarianteId))
+            .ToListAsync(ct);
+        foreach (var e in existencias)
+            if (e.CostoPromedio is { } promedio and > 0)
+                resultado[e.VarianteId] = promedio / 100m;
+        var faltan = ids.Where(id => !resultado.ContainsKey(id)).ToList();
+        if (faltan.Count > 0)
+        {
+            var ultimos = await db.ProveedoresVariantes.AsNoTracking()
+                .Where(p => faltan.Contains(p.VarianteId) && p.UltimoCostoCentavos > 0)
+                .OrderByDescending(p => p.UltimaCompraUtc)
+                .ToListAsync(ct);
+            foreach (var p in ultimos)
+                if (p.UltimoCostoCentavos is { } costo and > 0)
+                    resultado.TryAdd(p.VarianteId, costo / 100m);
+        }
+        return resultado;
+    }
+
     /// <summary>Cada aviso del módulo con su tipo de alerta, el que la sucursal puede apagar.</summary>
     private static TipoAlerta Alerta(AvisoImpresiones tipo) => tipo switch
     {

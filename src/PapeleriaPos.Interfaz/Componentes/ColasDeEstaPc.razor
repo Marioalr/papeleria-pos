@@ -363,6 +363,7 @@
         try
         {
             var antes = new Dictionary<string, int?>(_guardadas, StringComparer.OrdinalIgnoreCase);
+            var sinConservar = _filas.Where(f => f.DeEstaPc && !f.Conserva).Select(f => f.Nombre).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var problemas = await _pc!.GuardarAsync(Elegidas());
             var cambios = _numero.Where(p => antes.GetValueOrDefault(p.Key) != p.Value).Select(p => (Cola: p.Key, Antes: antes.GetValueOrDefault(p.Key), Despues: p.Value))
                 .Concat(antes.Where(p => !_numero.ContainsKey(p.Key)).Select(p => (Cola: p.Key, Antes: p.Value, Despues: (int?)null))).ToList();
@@ -372,8 +373,28 @@
                 Anotar($"Colas de esta PC: {Sesion.Nombre} puso «{cola}» {(a is { } n ? $"como la impresora {n}" : "sin vigilar")} (antes: {(de is { } m ? $"la impresora {m}" : "no se vigilaba")}); guardado.");
                 bitacora &= await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, cola, AccionColaDeCaja.Vigilar, de, a));
             }
+            var sinConservarAviso = new List<string>();
+            foreach (var (cola, de, a) in cambios)
+            {
+                if (a is null || !sinConservar.Contains(cola))
+                    continue;
+                var resultado = await _pc.ConservarAsync(cola, true);
+                if (resultado == ResultadoConservar.Quedo)
+                {
+                    Anotar($"Colas de esta PC: {Sesion.Nombre}, Activar «Conservar documentos impresos» en «{cola}» al vigilarla: quedó.");
+                    bitacora &= await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, cola, AccionColaDeCaja.Conservar, Quedo: true));
+                }
+                else
+                {
+                    Anotar($"Colas de esta PC: no se pudo activar «Conservar documentos impresos» en «{cola}» al vigilarla ({resultado}).");
+                    sinConservarAviso.Add(cola);
+                }
+            }
             Releer();
             _resultado = "Guardado: la caja ya vigila estas colas, sin cerrarla."
+                + (sinConservarAviso.Count > 0
+                    ? $" No se pudo activar «Conservar documentos impresos» en {string.Join(", ", sinConservarAviso.Select(c => $"«{c}»"))}: Windows lo negó; abre su detalle (→) para activarlo como administrador."
+                    : "")
                 + (problemas.Count > 0 ? " " + string.Join(" ", problemas) + " Cierra y abre la caja." : "")
                 + (bitacora ? "" : " No se anotó en la bitácora: sin conexión con la caja principal, o es de una versión de antes.");
         }

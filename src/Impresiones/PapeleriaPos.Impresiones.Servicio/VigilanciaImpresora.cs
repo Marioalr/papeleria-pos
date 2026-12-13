@@ -87,6 +87,7 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
 
     /// <summary>La lectura que va de cada impresora: cada una por su cuenta, para que una apagada (unos 12 s sin respuesta) no atrase a las demás.</summary>
     private readonly ConcurrentDictionary<Guid, Task> _leyendo = new();
+    private DateOnly? _podadoElDia;
 
     private DateTime Ahora => reloj.GetUtcNow().UtcDateTime;
     private Estado De(Guid impresoraId) => _impresoras.GetOrAdd(impresoraId, _ => new Estado());
@@ -172,6 +173,7 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
                 using (var alcance = alcances.CreateScope())
                 {
                     var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+                    await PodarSiTocaAsync(db, ct);
                     foreach (var impresora in await ImpresionesDelPos.Impresora(db).ConImpresoraAsync(ct))
                     {
                         var e = De(impresora.Id);
@@ -194,6 +196,25 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
             }
         }
         await Task.WhenAll(_leyendo.Values).ContinueWith(_ => { }, CancellationToken.None);
+    }
+
+    /// <summary>Una vez al día: poda las lecturas de la impresora con más de <see cref="ServicioImpresora.DiasDeLecturas"/> días (A8-06).</summary>
+    private async Task PodarSiTocaAsync(PosDbContext db, CancellationToken ct)
+    {
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(Ahora));
+        if (_podadoElDia == hoy)
+            return;
+        _podadoElDia = hoy;
+        try
+        {
+            var podadas = await ImpresionesDelPos.Impresora(db).PodarLecturasAsync(Ahora.AddDays(-ServicioImpresora.DiasDeLecturas), ct);
+            if (podadas > 0)
+                log.LogInformation("Se podaron {Podadas} lecturas de impresora de hace más de {Dias} días.", podadas, ServicioImpresora.DiasDeLecturas);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            log.LogWarning(ex, "No se pudieron podar las lecturas viejas de la impresora.");
+        }
     }
 
     /// <summary>La lectura de una impresora en la vuelta de la vigilancia: lo que falle se registra y la vigilancia sigue.</summary>
