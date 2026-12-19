@@ -1,5 +1,10 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Datos;
+using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Central;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
 
@@ -386,4 +391,130 @@ public static class Cuadre
     private static readonly System.Globalization.CultureInfo Mexico = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
 
     public static long Milesimas(decimal unidades) => (long)Math.Round(unidades * Cantidad.Escala, MidpointRounding.AwayFromZero);
+
+    // ── Paso 7: el cuadre con el central ───────────────────────────────────
+
+    /// <summary>Lo que se compara por cada sucursal al final del día con el central levantado.</summary>
+    public sealed record SucursalEnElCentral(
+        Guid SucursalId, string Nombre, int PendientesEnTienda, EstadoDelCuadre? EstadoDelCentral,
+        IReadOnlyList<string> DiferenciasConReplica, EstadoDelCentralDto? EstadoEnTienda = null,
+        RespuestaDelCuadre? RespuestaDelCuadre = null);
+
+    /// <summary>
+    /// Compara la base de la tienda contra su <c>replica.db</c> en el central: resumen de todas las tablas que suben (<see cref="ResumenDeLaBase"/>),
+    /// totales de ventas, devoluciones, turnos, cortes, movimientos y existencias, y las partidas de los últimos días (<see cref="DiasDelCuadre"/>).
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> CompararTiendaYReplicaAsync(PosDbContext tienda, string carpetaCentral, Guid sucursalId,
+        CancellationToken ct = default)
+    {
+        var diferencias = new List<string>();
+        var archivoReplica = Path.Combine(carpetaCentral, ReplicasDelCentral.CarpetaSucursales, sucursalId.ToString("D"), ReplicasDelCentral.Archivo);
+        if (!File.Exists(archivoReplica))
+            return [$"No existe la réplica ({archivoReplica}) de la sucursal en el central."];
+
+        var resumenTienda = await ResumenDeLaBase.DeLaTiendaAsync(tienda, ct: ct);
+        if (resumenTienda is null)
+            diferencias.Add("La tienda todavía tiene cambios sin subir o confirmar en el central (no se pudo tomar su resumen al día).");
+
+        var cadenaReplica = new SqliteConnectionStringBuilder
+        {
+            DataSource = archivoReplica,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString();
+
+        await using var conReplica = new SqliteConnection(cadenaReplica);
+        await conReplica.OpenAsync(ct);
+        var resumenReplica = await ResumenDeLaBase.DeLaReplicaAsync(conReplica, ct: ct);
+        if (resumenTienda is not null)
+        {
+            if (resumenTienda.Epoca != resumenReplica.Epoca || resumenTienda.Hasta != resumenReplica.Hasta)
+                diferencias.Add($"La réplica va en otro instante (tienda {resumenTienda.Epoca}:{resumenTienda.Hasta}, réplica {resumenReplica.Epoca}:{resumenReplica.Hasta}).");
+            var deReplica = resumenReplica.Tablas.ToDictionary(t => t.Tabla, StringComparer.Ordinal);
+            foreach (var t in resumenTienda.Tablas)
+            {
+                if (!deReplica.TryGetValue(t.Tabla, out var r))
+                    diferencias.Add($"Tabla {t.Tabla}: falta en el resumen de la réplica.");
+                else if (t.Filas != r.Filas || t.Suma != r.Suma)
+                    diferencias.Add($"Tabla {t.Tabla}: en tienda {t.Filas} filas ({t.Suma}), en réplica {r.Filas} filas ({r.Suma}).");
+            }
+        }
+
+        await using var replicaDb = new PosDbContext(BaseDeDatos.Opciones(cadenaReplica));
+        var ventasT = await tienda.Ventas.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), T = g.Sum(v => v.TotalCentavos) }).FirstOrDefaultAsync(ct);
+        var ventasR = await replicaDb.Ventas.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), T = g.Sum(v => v.TotalCentavos) }).FirstOrDefaultAsync(ct);
+        if ((ventasT?.N ?? 0, ventasT?.T ?? 0) != (ventasR?.N ?? 0, ventasR?.T ?? 0))
+            diferencias.Add($"Ventas: en tienda {ventasT?.N ?? 0} ({Formato.Dinero(ventasT?.T ?? 0)}), en réplica {ventasR?.N ?? 0} ({Formato.Dinero(ventasR?.T ?? 0)}).");
+
+        var devT = await tienda.Devoluciones.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), T = g.Sum(d => d.TotalCentavos) }).FirstOrDefaultAsync(ct);
+        var devR = await replicaDb.Devoluciones.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), T = g.Sum(d => d.TotalCentavos) }).FirstOrDefaultAsync(ct);
+        if ((devT?.N ?? 0, devT?.T ?? 0) != (devR?.N ?? 0, devR?.T ?? 0))
+            diferencias.Add($"Devoluciones: en tienda {devT?.N ?? 0} ({Formato.Dinero(devT?.T ?? 0)}), en réplica {devR?.N ?? 0} ({Formato.Dinero(devR?.T ?? 0)}).");
+
+        var cortesT = await tienda.Cortes.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), D = g.Sum(c => c.DiferenciaCentavos ?? 0) }).FirstOrDefaultAsync(ct);
+        var cortesR = await replicaDb.Cortes.AsNoTracking().GroupBy(_ => 1).Select(g => new { N = g.Count(), D = g.Sum(c => c.DiferenciaCentavos ?? 0) }).FirstOrDefaultAsync(ct);
+        if ((cortesT?.N ?? 0, cortesT?.D ?? 0) != (cortesR?.N ?? 0, cortesR?.D ?? 0))
+            diferencias.Add($"Cortes: en tienda {cortesT?.N ?? 0} (dif. {Formato.Dinero(cortesT?.D ?? 0)}), en réplica {cortesR?.N ?? 0} (dif. {Formato.Dinero(cortesR?.D ?? 0)}).");
+
+        var exT = (await tienda.Existencias.AsNoTracking().Select(e => e.Cantidad).ToListAsync(ct)).Sum(c => c.Milesimas);
+        var exR = (await replicaDb.Existencias.AsNoTracking().Select(e => e.Cantidad).ToListAsync(ct)).Sum(c => c.Milesimas);
+        if (exT != exR)
+            diferencias.Add($"Existencias: en tienda {new Cantidad(exT)}, en réplica {new Cantidad(exR)}.");
+
+        return diferencias;
+    }
+
+    /// <summary>
+    /// Verifica el cuadre del central con dos o más sucursales simuladas: cada sucursal sin pendientes por subir, su réplica igual a la tienda,
+    /// y el cuadre del central (<see cref="CuadreDelCentral"/>) en coincidencia sin diferencias ni referencias sueltas.
+    /// </summary>
+    public static List<Revision> RevisarCentral(IReadOnlyList<SucursalEnElCentral> sucursales)
+    {
+        var revisiones = new List<Revision>();
+        var distintas = sucursales.Select(s => s.SucursalId).Distinct().Count();
+        var difSucursales = sucursales.Count < 2 || distintas < 2
+            ? new List<string> { $"Se esperaban al menos 2 sucursales distintas y hubo {distintas} (de {sucursales.Count})." }
+            : [];
+        revisiones.Add(Revision.De("Central: por lo menos dos sucursales distintas", difSucursales,
+            $"Las {sucursales.Count} sucursales tienen identidades distintas ({distintas})."));
+
+        foreach (var s in sucursales)
+        {
+            var difPendientes = new List<string>();
+            if (s.PendientesEnTienda > 0)
+                difPendientes.Add($"En {s.Nombre} quedaron {s.PendientesEnTienda} cambios pendientes en PorSubir.");
+            if (s.EstadoEnTienda is { Pendientes: > 0 } ep)
+                difPendientes.Add($"La API del servicio de {s.Nombre} reporta {ep.Pendientes} pendientes.");
+            revisiones.Add(Revision.De($"Central · {s.Nombre}: subida sin pendientes", difPendientes,
+                $"{s.Nombre} subió todo al central sin dejar cambios pendientes."));
+
+            revisiones.Add(Revision.De($"Central · {s.Nombre}: réplica igual a la tienda", s.DiferenciasConReplica.ToList(),
+                $"La réplica de {s.Nombre} coincide fila por fila y en totales con su base."));
+
+            var difCuadre = new List<string>();
+            if (s.RespuestaDelCuadre is { } resp && resp.Resultado != ResultadoDelCuadre.Cuadra)
+                difCuadre.Add($"La respuesta del cuadre fue {resp.Resultado}"
+                    + (resp.Distintas.Count > 0 ? $" (tablas: {string.Join(", ", resp.Distintas)})" : "")
+                    + (resp.Dias.Count > 0 ? $" (días: {string.Join(", ", resp.Dias.Select(d => $"{d.Fecha}: {string.Join("/", d.Partidas)}"))})" : "") + ".");
+            if (s.EstadoDelCentral is null)
+                difCuadre.Add($"El central no tiene registro de cuadre para {s.Nombre}.");
+            else
+            {
+                if (s.EstadoDelCentral.ComparadoUtc is null)
+                    difCuadre.Add($"{s.Nombre}: el central todavía no compara ningún cuadre (último: {s.EstadoDelCentral.Ultimo ?? "ninguno"}).");
+                if (s.EstadoDelCentral.ConDiferencia)
+                    difCuadre.Add($"{s.Nombre}: el cuadre del central marcó diferencia ({s.EstadoDelCentral.Ultimo}).");
+                if (s.EstadoDelCentral.ConDiaDistinto)
+                    difCuadre.Add($"{s.Nombre}: el corte del día no coincide ({string.Join("; ", s.EstadoDelCentral.DiasDistintos.Select(d => $"{d.Fecha}: {string.Join(", ", d.Partidas)}"))}).");
+                if (s.EstadoDelCentral.Falla)
+                    difCuadre.Add($"{s.Nombre}: el estado del cuadre en el central marca falla (último: {s.EstadoDelCentral.Ultimo}).");
+            }
+            if (s.EstadoEnTienda is { CuadreComo: { } como } && como != "Coincide")
+                difCuadre.Add($"{s.Nombre}: en la tienda el cuadre dice {como}"
+                    + (s.EstadoEnTienda.CuadreTablas is { Count: > 0 } t ? $" ({string.Join(", ", t)})" : "") + ".");
+            revisiones.Add(Revision.De($"Central · {s.Nombre}: cuadre del central", difCuadre,
+                $"El cuadre del central de {s.Nombre} coincide en filas y en el corte del día."));
+        }
+        return revisiones;
+    }
 }

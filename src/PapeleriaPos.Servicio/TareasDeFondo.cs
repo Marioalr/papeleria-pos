@@ -67,13 +67,28 @@ public static class RutasServicio
             : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(cadenaConexion).DataSource)) ?? ".", "registros");
 
     /// <summary>
-    /// "respaldos", junto a la base, salvo que se configure otra carpeta (Respaldos:Carpeta). Para una copia fuera de este disco
-    /// (auditoría 2, A12-04) va además la segunda carpeta (<see cref="OpcionesRespaldos.SegundaCarpeta"/>).
+    /// "respaldos", junto a la base, salvo que se configure otra carpeta (Respaldos:Carpeta; si es relativa, se resuelve junto a la base,
+    /// igual que en los scripts). Para una copia fuera de este disco (auditoría 2, A12-04) va además la segunda carpeta
+    /// (<see cref="OpcionesRespaldos.SegundaCarpeta"/>).
     /// </summary>
     public static string CarpetaRespaldos(IConfiguration configuracion, string cadenaConexion) =>
-        configuracion["Respaldos:Carpeta"] is { Length: > 0 } carpeta
-            ? carpeta
+        configuracion["Respaldos:Carpeta"]?.Trim() is { Length: > 0 } carpeta
+            ? ResolverJuntoALaBase(carpeta, cadenaConexion)
             : Path.Combine(CarpetaDeLaBase(cadenaConexion), "respaldos");
+
+    private static string ResolverJuntoALaBase(string carpeta, string cadenaConexion)
+    {
+        if (Path.IsPathRooted(carpeta))
+            return carpeta;
+        try
+        {
+            return Path.GetFullPath(carpeta, CarpetaDeLaBase(cadenaConexion));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or System.Security.SecurityException)
+        {
+            return carpeta;
+        }
+    }
 
     /// <summary>
     /// El piloto: los respaldos que hace el puente de eleventa (Eleventa:CarpetaRespaldos), por omisión en

@@ -20,10 +20,10 @@ namespace PapeleriaPos.Servicio;
 /// <summary>Varias cajas (entrega 3): saber si el servicio está vivo, dar de alta un equipo como caja y quitarlo.</summary>
 public static partial class ApiCajas
 {
-    private static readonly string Version =
+    internal static readonly string Version =
         typeof(ApiCajas).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
 
-    private static readonly string VersionMayor = Version.Split('.', '-')[0] is { Length: > 0 } mayor ? mayor : "0";
+    internal static readonly string VersionMayor = Version.Split('.', '-')[0] is { Length: > 0 } mayor ? mayor : "0";
 
     public static void MapearApiCajas(this IEndpointRouteBuilder app)
     {

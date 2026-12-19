@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
@@ -45,7 +46,11 @@ public static class BandejaDelCatalogo
     /// Pone en la bandeja esas variantes, solo las de mercancía que no esperan ya. Una variante que ya espera no entra otra vez: lo que se
     /// manda es lo que dice el POS al mandarlo. No guarda. Regresa cuántas entraron.
     /// </summary>
-    public static async Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct = default)
+    public static Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct = default) =>
+        PonerInternoAsync(db, variantes, ahoraUtc, escalonar: true, ct);
+
+    private static async Task<int> PonerInternoAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, bool escalonar,
+        CancellationToken ct)
     {
         if (variantes.Count == 0)
             return 0;
@@ -59,7 +64,8 @@ public static class BandejaDelCatalogo
         foreach (var id in deMercancia.Order())
         {
             db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = id, CreadoUtc = creado });
-            creado = creado.AddTicks(1);
+            if (escalonar)
+                creado = creado.AddTicks(1);
         }
         return deMercancia.Count;
     }
@@ -125,7 +131,11 @@ public static class BandejaDelCatalogo
             if (faltan.Count > 0)
                 variantes.UnionWith(await db.Presentaciones.AsNoTracking().Where(p => faltan.Contains(p.Id)).Select(p => p.VarianteId).ToListAsync(ct));
         }
-        await PonerAsync(db, await LasQueEntranAsync(db, variantes, prendido, ct), db.Reloj.GetUtcNow().UtcDateTime, ct);
+        // La hora de la edición que acaba de anotar PrepararCambios, sin escalonar ticks: así VueltaAsync sabe que este envío viene de una edición real.
+        var ahora = deLaCopia.Select(e => (e.Entity as IVersionado)?.ModificadoUtc).FirstOrDefault(t => t is not null)
+            ?? db.ChangeTracker.Entries<CostoCapturado>().Where(e => e.State == EntityState.Added).Select(e => (DateTime?)e.Entity.FechaUtc).FirstOrDefault()
+            ?? db.Reloj.GetUtcNow().UtcDateTime;
+        await PonerInternoAsync(db, await LasQueEntranAsync(db, variantes, prendido, ct), ahora, escalonar: false, ct);
     }
 
     /// <summary>

@@ -255,6 +255,12 @@ public sealed class CatalogoMandadoAEleventaTests
         // a lo que eleventa ya tiene va al final a propósito (VueltaAsync; central-catalogo-unico.md, paso A3), y con carga no cabía en la
         // espera (59 de 60, 2026-12-06).
         var sesenta = new List<Guid>();
+        var envioServicio = servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>();
+        // La vuelta inicial del arranque ya terminó antes de sembrar los sesenta: así no corre una de más con la que pide la prueba.
+        var esperaArranque = DateTime.UtcNow.AddSeconds(30);
+        while (envioServicio.Vueltas.Terminada < 1 && DateTime.UtcNow < esperaArranque)
+            await Task.Delay(50);
+        using (await envioServicio.CandadoAsync(default))
         await using (var db = servicio.Base())
         {
             var variantes = await db.Variantes.Where(v => v.JuntadaEnId == null && db.Productos.Any(p => p.Id == v.ProductoId && p.Tipo == TipoProducto.Mercancia)
