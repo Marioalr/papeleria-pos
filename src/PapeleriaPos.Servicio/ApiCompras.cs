@@ -130,8 +130,12 @@ public static class ApiCompras
         api.MapPost("/sucursales/{sucursalId:guid}/sugerido/orden", (Guid sucursalId, SolicitudOrdenSugerida s, PosDbContext db) =>
             new RegistroSugerido(db).OrdenAsync(sucursalId, s));
 
-        api.MapPost("/aperturas", (SolicitudAbrirPaquete s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroAperturas(db, eleventa.Activo).AbrirAsync(s));
+        api.MapPost("/aperturas", async (SolicitudAbrirPaquete s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
+        {
+            var apertura = await new RegistroAperturas(db, eleventa.Activo, eleventa.Escribir).AbrirAsync(s);
+            envios.Despertar();
+            return apertura;
+        });
 
         api.MapGet("/sucursales/{sucursalId:guid}/aperturas", (Guid sucursalId, PosDbContext db) => new RegistroAperturas(db).RecientesAsync(sucursalId));
 

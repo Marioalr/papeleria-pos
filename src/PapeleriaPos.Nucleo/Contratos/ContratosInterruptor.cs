@@ -24,8 +24,7 @@ public enum EstadoDelInterruptor
 }
 
 /// <summary>
-/// Las pantallas donde se prende y donde cuenta quién está (sección 6). «Abrir un paquete», la sexta, llega con el PR 4: hasta entonces
-/// sigue cerrada en el piloto.
+/// Las seis pantallas donde se prende y donde cuenta quién está (sección 6).
 /// </summary>
 public enum PantallaDelInterruptor
 {
@@ -35,6 +34,7 @@ public enum PantallaDelInterruptor
     RecibirMercancia,
     ComprasYNotas,
     RecibirConFactura,
+    AbrirPaquete,
 }
 
 /// <summary>Por qué se apagó.</summary>
@@ -126,6 +126,7 @@ public static class TextosDelInterruptor
         PantallaDelInterruptor.RecibirMercancia => "Recibir mercancía",
         PantallaDelInterruptor.ComprasYNotas => "Compras y notas",
         PantallaDelInterruptor.RecibirConFactura => "Recibir con factura",
+        PantallaDelInterruptor.AbrirPaquete => "Abrir un paquete",
         _ => pantalla.ToString(),
     };
 
@@ -140,6 +141,7 @@ public static class TextosDelInterruptor
         PantallaDelInterruptor.RecibirMercancia => AccionControlada.RecibirMercancia,
         PantallaDelInterruptor.ComprasYNotas => AccionControlada.CostearCompra,
         PantallaDelInterruptor.RecibirConFactura => AccionControlada.RecibirConFactura,
+        PantallaDelInterruptor.AbrirPaquete => AccionControlada.AbrirPaquete,
         _ => throw new ArgumentOutOfRangeException(nameof(pantalla)),
     };
 

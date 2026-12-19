@@ -1,9 +1,28 @@
 @* Abrir paquete: cuando el paquete y la pieza son productos distintos (como vienen de eleventa), sale el paquete y entran
    sus piezas con el mismo costo. Se propone lo de la última vez que se abrió ese paquete. De corrido con el teclado: el paquete, la
-   pieza, cuántos y Enter; un código escaneado en los números (data-rafaga) no se toma como número. *@
+   pieza, cuántos y Enter; un código escaneado en los números (data-rafaga) no se toma como número.
+   Terminar el puente con eleventa (sección 6; PR 4): en el piloto, arriba va la franja del «Interruptor con eleventa» (Alt+E). Sin él prendido la
+   pantalla se ve, pero no abre paquetes: una línea dice cómo prenderlo. Si se apaga a media captura, la caja principal no guarda y aquí se ofrece
+   prenderlo otra vez, con lo tecleado a salvo (SeApagoAMediaCaptura). *@
 @implements IAsyncDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
+
+<FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="PantallaDelInterruptor.AbrirPaquete"
+                      Apagado="Eleventa manda: lo de esta pantalla se hace allá. Para hacerlo aquí, préndelo." AlCambiar="AlCambiarElInterruptor"
+                      AlSoltar="AlSoltarElInterruptorAsync" />
+@if (_seApago is { } seApago)
+{
+    <SeApagoAMediaCaptura Mensaje="@seApago" Franja="_franja" AlPrender="PrendidoOtraVez" AlSalir="SalirSinGuardar" />
+}
+else if (_franja?.Estado is { EnElPiloto: true, Estado: EstadoDelInterruptor.TerminandoDeMandar })
+{
+    <p id="paquete-sin-interruptor" class="nota">Mientras termina de mandar, aquí no se abre ningún paquete. Si hace falta, préndelo otra vez arriba (Alt+E).</p>
+}
+else if (_franja?.NoCaptura == true)
+{
+    <p id="paquete-sin-interruptor" class="nota">Con el interruptor apagado no se abre ningún paquete aquí: préndelo arriba (Alt+E), o hazlo en eleventa.</p>
+}
 
 @if (_origen is null)
 {
@@ -76,7 +95,9 @@ else
     private bool _ocupado;
     private string? _error;
     private string? _aviso;
+    private string? _seApago;
     private string? _enfocar;
+    private FranjaDelInterruptor? _franja;
     private DotNetObjectReference<AbrirPaquete>? _referencia;
 
     protected override async Task OnAfterRenderAsync(bool primera)
@@ -193,6 +214,10 @@ else
             _recientes = await Cliente.AperturasAsync(Caja.SucursalId);
             (_origen, _destino, _cantidad, _piezas) = (null, null, "1", "");
         }
+        catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoApagado)
+        {
+            _seApago = ex.Message;
+        }
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
@@ -201,6 +226,23 @@ else
         {
             _ocupado = false;
         }
+    }
+
+    private void AlCambiarElInterruptor(InterruptorDto _) => StateHasChanged();
+
+    private async Task AlSoltarElInterruptorAsync() => await Js.EnfocarAsync(_destino is null ? "#codigo-compra" : "#cantidad-paquetes");
+
+    private void PrendidoOtraVez()
+    {
+        _seApago = null;
+        _aviso = "Ya está prendido otra vez: revisa lo que tecleaste y ábrelo con Enter.";
+        _enfocar = _destino is null ? "#codigo-compra" : "#cantidad-paquetes";
+    }
+
+    private void SalirSinGuardar()
+    {
+        (_seApago, _origen, _destino, _cantidad, _piezas, _error) = (null, null, null, "1", "", null);
+        _enfocar = "#codigo-compra";
     }
 
     private void Reiniciar() => (_origen, _destino, _cantidad, _piezas, _error) = (null, null, "1", "", null);
