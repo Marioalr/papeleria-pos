@@ -182,32 +182,41 @@ internal static class ExcelDeProductos
             throw new ArgumentException($"{Mayuscula(nombre)} pesa {Megas(datos.Length)}: se importan archivos de hasta {Megas(ProductosEnExcel.BytesMaximos)} "
                 + "(unos 10,000 productos). Pártelo en dos, o exporta un departamento a la vez.");
         RevisarComprimido(datos, nombre);
+        using var flujo = new MemoryStream(datos, writable: false);
         XLWorkbook libro;
         try
         {
-            libro = new XLWorkbook(new MemoryStream(datos));
+            libro = new XLWorkbook(flujo);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             throw new ArgumentException($"No se pudo abrir {nombre} como libro de Excel: ábrelo en Excel y guárdalo como «Libro de Excel (*.xlsx)», sin "
                 + "contraseña. Luego vuelve a importarlo.");
         }
-        using (libro)
+        try
         {
-            var hojas = libro.Worksheets.ToList();
-            var productos = hojas.Where(h => Texto.Normalizar(h.Name) == Texto.Normalizar(ProductosEnExcel.HojaProductos)).Concat(hojas)
-                .Select(h => (Hoja: h, Fila: FilaDeTitulos(h, t => ProductosEnExcel.CampoDe(t) == CampoDeProducto.Codigo)))
-                .FirstOrDefault(x => x.Fila is not null);
-            if (productos.Hoja is null)
-                throw new ArgumentException($"{Mayuscula(nombre)} no es el Excel de los productos: ninguna hoja trae la columna «{ProductosEnExcel.Titulo(CampoDeProducto.Codigo)}». "
-                    + "Exporta los productos con «Exportar a Excel» y cambia ese archivo.");
-            var presentaciones = hojas.Where(h => h != productos.Hoja && Texto.Normalizar(h.Name) == Texto.Normalizar(ProductosEnExcel.HojaPresentaciones))
-                .Select(h => (Hoja: h, Fila: FilaDeTitulos(h, t => ProductosEnExcel.CampoDePresentacionDe(t) == CampoDePresentacion.CodigoDelProducto)))
-                .FirstOrDefault(x => x.Fila is not null);
-            return new LibroDeProductos(
-                LeerHoja(productos.Hoja, productos.Fila!.Value, ProductosEnExcel.CampoDe),
-                presentaciones.Hoja is null ? null : LeerHoja(presentaciones.Hoja, presentaciones.Fila!.Value, ProductosEnExcel.CampoDePresentacionDe),
-                Exportacion(libro));
+            using (libro)
+            {
+                var hojas = libro.Worksheets.ToList();
+                var productos = hojas.Where(h => Texto.Normalizar(h.Name) == Texto.Normalizar(ProductosEnExcel.HojaProductos)).Concat(hojas)
+                    .Select(h => (Hoja: h, Fila: FilaDeTitulos(h, t => ProductosEnExcel.CampoDe(t) == CampoDeProducto.Codigo)))
+                    .FirstOrDefault(x => x.Fila is not null);
+                if (productos.Hoja is null)
+                    throw new ArgumentException($"{Mayuscula(nombre)} no es el Excel de los productos: ninguna hoja trae la columna «{ProductosEnExcel.Titulo(CampoDeProducto.Codigo)}». "
+                        + "Exporta los productos con «Exportar a Excel» y cambia ese archivo.");
+                var presentaciones = hojas.Where(h => h != productos.Hoja && Texto.Normalizar(h.Name) == Texto.Normalizar(ProductosEnExcel.HojaPresentaciones))
+                    .Select(h => (Hoja: h, Fila: FilaDeTitulos(h, t => ProductosEnExcel.CampoDePresentacionDe(t) == CampoDePresentacion.CodigoDelProducto)))
+                    .FirstOrDefault(x => x.Fila is not null);
+                return new LibroDeProductos(
+                    LeerHoja(productos.Hoja, productos.Fila!.Value, ProductosEnExcel.CampoDe),
+                    presentaciones.Hoja is null ? null : LeerHoja(presentaciones.Hoja, presentaciones.Fila!.Value, ProductosEnExcel.CampoDePresentacionDe),
+                    Exportacion(libro));
+            }
+        }
+        finally
+        {
+            if (datos.Length >= 512 * 1024)
+                LibroExcel.SoltarObjetosGrandes();
         }
     }
 

@@ -101,7 +101,7 @@ public sealed record GuionDelDia(
             .OrderByDescending(x => x.Peso).ThenBy(x => x.Producto.VarianteId)
             .Select(x => x.Producto)
             .FirstOrDefault();
-        var precioNuevo = precioQueCambia is null ? 0 : Subir(precioQueCambia.Precios[0].PrecioCentavos);
+        var precioNuevo = precioQueCambia is null ? 0 : SiguientePrecio(precioQueCambia.Precios[0].PrecioCentavos);
 
         var conocidos = copia.Codigos.Select(c => c.Codigo).ToHashSet(StringComparer.OrdinalIgnoreCase);
         string codigoNuevo;
@@ -288,8 +288,23 @@ public sealed record GuionDelDia(
         return Math.Min((minuto - 9 * 60) / (11.5 * 60), 0.999);
     }
 
-    /// <summary>Un precio 10 % más caro, al medio peso, y al menos un peso más.</summary>
-    private static long Subir(long centavos) => Math.Max(centavos + 100, (long)Math.Round(centavos * 1.10m / 50, MidpointRounding.AwayFromZero) * 50);
+    /// <summary>Tope de precio del simulador ($500.00): al repetir simular-cajas sobre la misma base nunca sube sin límite.</summary>
+    public const long TopePrecioCentavos = 50_000;
+
+    /// <summary>
+    /// Un precio ~10 % distinto, al medio peso y distinto al actual: sube hasta <see cref="TopePrecioCentavos"/> y, al llegar,
+    /// baja para que simulaciones repetidas sobre la misma base nunca inflen precios sin tope.
+    /// </summary>
+    public static long SiguientePrecio(long centavos)
+    {
+        if (centavos < TopePrecioCentavos)
+        {
+            var subido = Math.Max(centavos + 100, (long)Math.Round(centavos * 1.10m / 50, MidpointRounding.AwayFromZero) * 50);
+            return Math.Min(subido, TopePrecioCentavos);
+        }
+        var bajado = Math.Min(centavos - 100, (long)Math.Round(centavos * 0.90m / 50, MidpointRounding.AwayFromZero) * 50);
+        return Math.Max(100, bajado);
+    }
 
     private static HashSet<int> Tomar(List<int> de, int cuantos, Random r)
     {

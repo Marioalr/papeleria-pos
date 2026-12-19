@@ -858,13 +858,19 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
 
     public Task<ComprobanteDevolucionDto> DevolverAsync(Guid ventaId, SolicitudDevolucion solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<ComprobanteDevolucionDto>($"api/ventas/{ventaId}/devoluciones", solicitud), null,
-            (l, comprobante) => l.DevolucionEnLineaAsync(comprobante));
+            async (l, comprobante) =>
+            {
+                await l.DevolucionEnLineaAsync(comprobante);
+                if (!comprobante.EsCancelacion && comprobante.AlCreditoCentavos > 0)
+                    await l.RefrescarTurnoEnLineaAsync(refrescarCredito: true);
+            });
 
     public Task<List<TransferenciaDto>> TransferenciasAsync(Guid sucursalId) =>
         ConRespaldoAsync(async () => await _http.GetAsync<List<TransferenciaDto>>($"api/sucursales/{sucursalId}/transferencias") ?? []);
 
     public Task VerificarTransferenciaAsync(Guid cobroId, SolicitudVerificacion solicitud) =>
-        ConRespaldoAsync(() => _http.PostAsync<object>($"api/cobros/{cobroId}/verificacion", solicitud, sinRespuesta: true));
+        ConRespaldoAsync(() => _http.PostAsync<object>($"api/cobros/{cobroId}/verificacion", solicitud, sinRespuesta: true),
+            trasEnLinea: solicitud.Llego ? null : (l, _) => l.RefrescarTurnoEnLineaAsync());
 
     /// <summary>La bitácora de la sucursal entre dos días, para quien entró con «Consultar la bitácora».</summary>
     public Task<List<BitacoraDto>> ConsultarBitacoraAsync(Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta) =>
@@ -1653,7 +1659,8 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         ConRespaldoAsync(() => _http.PostAsync<object>($"api/creditos/revisiones/{revisionId}", s, sinRespuesta: true));
 
     public Task VerificarAbonoAsync(Guid abonoId, SolicitudVerificacion s) =>
-        ConRespaldoAsync(() => _http.PostAsync<object>($"api/abonos/{abonoId}/verificacion", s, sinRespuesta: true));
+        ConRespaldoAsync(() => _http.PostAsync<object>($"api/abonos/{abonoId}/verificacion", s, sinRespuesta: true),
+            trasEnLinea: s.Llego ? null : (l, _) => l.RefrescarTurnoEnLineaAsync(refrescarCredito: true));
 
     // ── Descuentos ──
 
@@ -1826,10 +1833,15 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
     }
 
-    private readonly ConcurrentDictionary<long, string> _miniaturasControlPrint = new();
+    internal const int TopeCantidadMiniaturas = 400;
+    internal const long TopeBytesMiniaturas = 16L * 1024 * 1024;
+    internal const long TopeBytesMiniaturasChicas = 4L * 1024 * 1024;
+
+    private readonly CacheMiniaturas<long> _miniaturasControlPrint = new(TopeCantidadMiniaturas, TopeBytesMiniaturas);
 
     /// <summary>
-    /// La miniatura de una tarjeta de Control Print («data:image/png;…»), cuando se va a mostrar: se pide una vez y queda en la caja.
+    /// La miniatura de una tarjeta de Control Print («data:image/png;…»), cuando se va a mostrar: se pide una vez y queda en la caja,
+    /// con tope tanto de cantidad como de tamaño en memoria para que no crezca sin límite.
     /// Vacía si todavía no tiene (se analiza) o no contestó: se vuelve a pedir la próxima vez.
     /// </summary>
     public async Task<string?> MiniaturaControlPrintAsync(long id)
@@ -1847,20 +1859,17 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
         if (png is not { Length: > 0 })
             return null;
-        // Son chicas, pero no se guardan sin fin: las de un día de trabajo caben de sobra.
-        if (_miniaturasControlPrint.Count >= 400)
-            _miniaturasControlPrint.Clear();
-        return _miniaturasControlPrint[id] = "data:image/png;base64," + Convert.ToBase64String(png);
+        return _miniaturasControlPrint.Guardar(id, "data:image/png;base64," + Convert.ToBase64String(png));
     }
 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
     public string? MiniaturaControlPrintGuardada(long id) => _miniaturasControlPrint.GetValueOrDefault(id);
 
-    private readonly ConcurrentDictionary<Guid, string> _miniaturasDelModulo = new();
+    private readonly CacheMiniaturas<Guid> _miniaturasDelModulo = new(TopeCantidadMiniaturas, TopeBytesMiniaturas);
 
     /// <summary>
     /// La miniatura de una impresión del módulo por cobrar, cuando F2 la va a mostrar (revisión de #155: la lista ya no las trae, unos 50 KB
-    /// cada una). Vacía si no tiene o si la caja principal es de antes (entonces viene en la lista).
+    /// cada una), con tope de cantidad y tamaño. Vacía si no tiene o si la caja principal es de antes (entonces viene en la lista).
     /// </summary>
     public async Task<string?> MiniaturaImpresionAsync(Guid id)
     {
@@ -1877,33 +1886,109 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
         if (png is not { Length: > 0 })
             return null;
-        if (_miniaturasDelModulo.Count >= 400)
-            _miniaturasDelModulo.Clear();
-        return _miniaturasDelModulo[id] = "data:image/png;base64," + Convert.ToBase64String(png);
+        return _miniaturasDelModulo.Guardar(id, "data:image/png;base64," + Convert.ToBase64String(png));
     }
 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
     public string? MiniaturaImpresionGuardada(Guid id) => _miniaturasDelModulo.GetValueOrDefault(id);
 
-    private readonly ConcurrentDictionary<string, string> _miniaturasChicas = new();
+    private readonly CacheMiniaturas<string> _miniaturasChicas = new(TopeCantidadMiniaturas, TopeBytesMiniaturasChicas, StringComparer.Ordinal);
 
     /// <summary>
     /// La miniatura achicada para la tarjeta de F2 (<see cref="Interfaz.MiniaturaChica"/>), una vez por tarjeta (<paramref name="clave"/>): F2
     /// se vuelve a abrir seguido y no la achica cada vez. Las de tarjetas que ya no están las quita <see cref="OlvidarMiniaturasChicas"/>.
     /// </summary>
     public string MiniaturaChica(string clave, string completa) =>
-        _miniaturasChicas.TryGetValue(clave, out var chica) ? chica : _miniaturasChicas[clave] = Interfaz.MiniaturaChica.De(completa);
+        _miniaturasChicas.TryGetValue(clave, out var chica) ? chica : _miniaturasChicas.Guardar(clave, Interfaz.MiniaturaChica.De(completa));
 
     /// <summary>
     /// Al armar las tarjetas de F2: olvida las achicadas de las que ya no están (revisión de #306: antes, al llegar a 400 se borraban
     /// todas y se volvían a achicar las de la lista, en el hilo de la pantalla).
     /// </summary>
-    public void OlvidarMiniaturasChicas(IEnumerable<string> vigentes)
+    public void OlvidarMiniaturasChicas(IEnumerable<string> vigentes) => _miniaturasChicas.Olvidar(vigentes);
+
+    internal sealed class CacheMiniaturas<TClave>(int maximoCantidad, long maximosBytes, IEqualityComparer<TClave>? comparador = null) where TClave : notnull
     {
-        var siguen = vigentes.ToHashSet(StringComparer.Ordinal);
-        foreach (var clave in _miniaturasChicas.Keys)
-            if (!siguen.Contains(clave))
-                _miniaturasChicas.TryRemove(clave, out _);
+        private readonly object _candado = new();
+        private readonly Dictionary<TClave, string> _datos = new(comparador);
+        private readonly Queue<TClave> _orden = new();
+        private long _bytes;
+
+        public int Cantidad
+        {
+            get { lock (_candado) return _datos.Count; }
+        }
+
+        public long Bytes
+        {
+            get { lock (_candado) return _bytes; }
+        }
+
+        public bool TryGetValue(TClave clave, out string valor)
+        {
+            lock (_candado)
+                return _datos.TryGetValue(clave, out valor!);
+        }
+
+        public string? GetValueOrDefault(TClave clave)
+        {
+            lock (_candado)
+                return _datos.GetValueOrDefault(clave);
+        }
+
+        public string Guardar(TClave clave, string valor)
+        {
+            var tamano = (long)valor.Length * sizeof(char);
+            lock (_candado)
+            {
+                if (_datos.TryGetValue(clave, out var anterior))
+                {
+                    _bytes -= (long)anterior.Length * sizeof(char);
+                    _datos[clave] = valor;
+                    _bytes += tamano;
+                    Recortar(clave);
+                    return valor;
+                }
+                _datos[clave] = valor;
+                _orden.Enqueue(clave);
+                _bytes += tamano;
+                Recortar(clave);
+                return valor;
+            }
+        }
+
+        public void Olvidar(IEnumerable<TClave> vigentes)
+        {
+            var siguen = vigentes.ToHashSet(_datos.Comparer);
+            lock (_candado)
+            {
+                foreach (var clave in _datos.Keys.Where(k => !siguen.Contains(k)).ToList())
+                {
+                    if (_datos.Remove(clave, out var anterior))
+                        _bytes -= (long)anterior.Length * sizeof(char);
+                }
+            }
+        }
+
+        private void Recortar(TClave recienGuardada)
+        {
+            while ((_datos.Count > maximoCantidad || _bytes > maximosBytes) && _orden.Count > 0)
+            {
+                var vieja = _orden.Dequeue();
+                if (_datos.Comparer.Equals(vieja, recienGuardada))
+                {
+                    if (_orden.Count == 0)
+                    {
+                        _orden.Enqueue(vieja);
+                        break;
+                    }
+                    _orden.Enqueue(vieja);
+                    continue;
+                }
+                if (_datos.Remove(vieja, out var quitada))
+                    _bytes -= (long)quitada.Length * sizeof(char);
+            }
+        }
     }
 
     // ── La impresora (la lee la caja principal) ──
