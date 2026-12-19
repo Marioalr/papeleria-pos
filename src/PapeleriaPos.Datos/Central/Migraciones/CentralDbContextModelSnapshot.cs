@@ -96,6 +96,12 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("CobraEnEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("CortaEnEleventa")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Desconocidas")
                         .HasColumnType("INTEGER");
 

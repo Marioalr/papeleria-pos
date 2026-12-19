@@ -601,6 +601,51 @@ public sealed partial class PanelDelCentralTests : IDisposable
             Assert.DoesNotContain(secreto, logs, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Inicio_muestra_solo_sucursales_permitidas_y_otra_contesta_no_encontrado()
+    {
+        const string Clave = "ClaveInicioPermisos#1";
+        await CrearCuentaConClavePropiaAsync("encargado", Clave);
+
+        var enlace = new EnlaceDeSucursales(_carpeta, _reloj);
+        var permitidaId = Guid.NewGuid();
+        var ajenaId = Guid.NewGuid();
+        Assert.IsType<ResultadoDelEnlace.Enlazada>(
+            await enlace.EnlazarAsync((await enlace.GenerarCodigoAsync()).Codigo, permitidaId, "Sucursal Permitida"));
+        Assert.IsType<ResultadoDelEnlace.Enlazada>(
+            await enlace.EnlazarAsync((await enlace.GenerarCodigoAsync()).Codigo, ajenaId, "Sucursal Ajena"));
+
+        var cuentas = new CuentasDelPanel(_carpeta, _reloj);
+        await cuentas.EstablecerPermisosAsync("encargado", permitidaId, verSucursal: true, verCostosYGanancia: false);
+
+        await using var fabrica = CrearCentral();
+        using var anonimo = CrearClienteHttps(fabrica);
+        var sinSesion = await anonimo.GetAsync($"/sucursal/{permitidaId:D}");
+        Assert.Equal(HttpStatusCode.Redirect, sinSesion.StatusCode);
+        Assert.Equal("/entrar", RutaDe(sinSesion.Headers.Location));
+
+        using var cliente = CrearClienteHttps(fabrica);
+        Assert.Equal(HttpStatusCode.Redirect, (await EntrarPorFormularioAsync(cliente, "encargado", Clave)).StatusCode);
+
+        var inicioResp = await cliente.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, inicioResp.StatusCode);
+        var inicioHtml = System.Net.WebUtility.HtmlDecode(await inicioResp.Content.ReadAsStringAsync());
+        Assert.Contains("Sucursal Permitida", inicioHtml);
+        Assert.DoesNotContain("Sucursal Ajena", inicioHtml);
+        Assert.Contains("Todavía no ha subido nada", inicioHtml);
+
+        var ajenaResp = await cliente.GetAsync($"/sucursal/{ajenaId:D}");
+        Assert.Equal(HttpStatusCode.NotFound, ajenaResp.StatusCode);
+        AfirmarCabeceras(ajenaResp);
+
+        var propiaResp = await cliente.GetAsync($"/sucursal/{permitidaId:D}");
+        Assert.Equal(HttpStatusCode.OK, propiaResp.StatusCode);
+        AfirmarCabeceras(propiaResp);
+        var propiaHtml = System.Net.WebUtility.HtmlDecode(await propiaResp.Content.ReadAsStringAsync());
+        Assert.Contains("Sucursal Permitida", propiaHtml);
+        Assert.Contains("Todavía no ha subido nada", propiaHtml);
+    }
+
     private static string RutaDe(Uri? location) =>
         location is null ? "" : location.IsAbsoluteUri ? location.AbsolutePath : location.OriginalString.Split('?', 2)[0];
 

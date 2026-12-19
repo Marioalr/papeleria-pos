@@ -105,6 +105,16 @@ public static class PanelDelCentral
             p.GetRequiredService<CuentasDelPanel>(),
             p.GetRequiredService<TimeProvider>(),
             p.GetRequiredService<ILogger<IntentosDelPanel>>()));
+        builder.Services.TryAddSingleton(p => new ReplicasDelCentral(
+            carpeta,
+            p.GetRequiredService<TimeProvider>(),
+            registro: p.GetRequiredService<ILogger<ReplicasDelCentral>>()));
+        builder.Services.TryAddSingleton(p => new LecturaDeReplicas(
+            p.GetRequiredService<ReplicasDelCentral>()));
+        builder.Services.TryAddSingleton(p => new QueTanAlDia(
+            carpeta,
+            p.GetRequiredService<ReplicasDelCentral>(),
+            p.GetRequiredService<TimeProvider>()));
     }
 
     private static async Task RechazarAsync(Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext contexto)
@@ -163,15 +173,45 @@ public static class PanelDelCentral
     {
         app.MapGet("/panel.css", () => Results.Bytes(CssBytes.Value, "text/css; charset=utf-8")).AllowAnonymous();
 
-        app.MapGet("/", [Authorize] (HttpContext contexto, IAntiforgery antiforgery) =>
+        app.MapGet("/", [Authorize] async (HttpContext contexto, CuentasDelPanel cuentas, QueTanAlDia alDia, IAntiforgery antiforgery) =>
         {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var permitidas = await cuentas.SucursalesPermitidasAsync(cuentaId, contexto.RequestAborted);
+            var estados = await alDia.ConsultarPermitidasAsync(permitidas, contexto.RequestAborted);
             var ficha = antiforgery.GetAndStoreTokens(contexto);
             var cuenta = contexto.User.Identity?.Name ?? "";
-            return new RazorComponentResult<Bienvenida>(new Dictionary<string, object?>
+            return (IResult)new RazorComponentResult<Inicio>(new Dictionary<string, object?>
             {
-                [nameof(Bienvenida.Cuenta)] = cuenta,
-                [nameof(Bienvenida.TokenNombre)] = ficha.FormFieldName,
-                [nameof(Bienvenida.TokenValor)] = ficha.RequestToken,
+                [nameof(Inicio.Cuenta)] = cuenta,
+                [nameof(Inicio.Sucursales)] = estados,
+                [nameof(Inicio.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Inicio.TokenValor)] = ficha.RequestToken,
+            });
+        });
+
+        app.MapGet("/sucursal/{id:guid}", [Authorize] async (Guid id, HttpContext contexto, CuentasDelPanel cuentas, QueTanAlDia alDia, IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<Inicio>(new Dictionary<string, object?>
+            {
+                [nameof(Inicio.Cuenta)] = cuenta,
+                [nameof(Inicio.SucursalSeleccionada)] = estado,
+                [nameof(Inicio.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Inicio.TokenValor)] = ficha.RequestToken,
             });
         });
 

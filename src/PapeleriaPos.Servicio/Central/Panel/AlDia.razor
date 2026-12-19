@@ -1,0 +1,14 @@
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+
+<section class="franja-al-dia @Estado.NivelCss" aria-label="Qué tan al día está @Estado.Nombre">
+    <p class="franja-mensaje">@Estado.Mensaje</p>
+    @if (Estado.DetalleTecnico is { } detalle)
+    {
+        <p class="franja-detalle">@detalle</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+}

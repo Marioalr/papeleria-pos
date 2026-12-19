@@ -190,6 +190,118 @@ a:focus-visible {
     border: 1px solid var(--bien-borde);
 }
 
+.tarjeta-ancha {
+    max-width: 720px;
+}
+
+.contenedor-panel:has(.tarjeta-ancha) {
+    max-width: 752px;
+}
+
+.lista-sucursales {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.item-sucursal {
+    border: 1px solid var(--borde);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.encabezado-sucursal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nombre-sucursal {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--azul);
+    text-decoration: none;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.nombre-sucursal:hover {
+    text-decoration: underline;
+}
+
+.nombre-sucursal.sin-abrir {
+    color: var(--suave);
+}
+
+.liga-compacta {
+    color: var(--azul);
+    text-decoration: underline;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+}
+
+.franja-al-dia {
+    border-radius: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--borde);
+    font-size: 0.95rem;
+}
+
+.franja-al-dia.bien {
+    background: var(--bien-fondo);
+    color: var(--bien-texto);
+    border-color: var(--bien-borde);
+}
+
+.franja-al-dia.aviso {
+    background: #fff6e5;
+    color: #704400;
+    border-color: #f0d090;
+}
+
+.franja-al-dia.error {
+    background: var(--error-fondo);
+    color: var(--error-texto);
+    border-color: var(--error-borde);
+}
+
+.franja-mensaje {
+    margin: 0;
+}
+
+.franja-detalle {
+    margin: 4px 0 0;
+    font-size: 0.82rem;
+    opacity: 0.88;
+}
+
+.etiquetas-estado {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0 0;
+}
+
+.etiqueta {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    background: var(--fondo);
+    color: var(--suave);
+    border: 1px solid var(--borde);
+}
+
 @media (max-width: 520px) {
     .contenedor-panel {
         margin: 16px auto;

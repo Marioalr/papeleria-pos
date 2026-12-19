@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Servicio.Central.Panel;
 
 namespace PapeleriaPos.Pruebas.Interfaz;
@@ -155,5 +156,72 @@ public sealed partial class PanelTecladoTests
         var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
         Assert.Equal("panel-cambiar-contrasena", focoInicial.Id);
         Assert.Equal([null, "panel-salir", "panel-cambiar-contrasena"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task Inicio_pone_el_foco_en_la_primera_sucursal_abrible_y_respeta_Tab()
+    {
+        var s0 = new QueTanAlDiaDeSucursal(
+            Guid.NewGuid(), "Sucursal en subida", EstadoAlDia.PrimeraSubidaSinCuadre, "Todavía no ha terminado de subir.",
+            PuedeAbrirConsultas: false, RecibidoUtc: null, Hasta: null, Epoca: null, UltimoCuadreUtc: null,
+            UltimoCuadreResultado: null, CortaEnEleventa: null, CobraEnEleventa: null);
+        var s1 = new QueTanAlDiaDeSucursal(
+            Guid.NewGuid(), "Sucursal 2", EstadoAlDia.AlDiaYCuadrada, "Sucursal 2 · Lo último llegó hoy 10:39 (hace 3 min)",
+            PuedeAbrirConsultas: true, RecibidoUtc: DateTime.UtcNow, Hasta: 42, Epoca: Guid.NewGuid(), UltimoCuadreUtc: DateTime.UtcNow,
+            UltimoCuadreResultado: "cuadra", CortaEnEleventa: true, CobraEnEleventa: true);
+
+        var (html, etiquetas) = await DibujarHtmlAsync<Inicio>(new()
+        {
+            ["Cuenta"] = "encargado",
+            ["Sucursales"] = new[] { s0, s1 },
+            ["TokenValor"] = "ficha-prueba",
+        });
+        AfirmarSinScriptsNiEstilosInline(html, etiquetas);
+
+        var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
+        Assert.Equal("panel-sucursal-1", focoInicial.Id);
+        Assert.Equal([null, "panel-salir", "panel-sucursal-1", "panel-cambiar-contrasena"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task Inicio_sin_sucursales_abribles_pone_el_foco_en_cambiar_contrasena()
+    {
+        var (html, etiquetas) = await DibujarHtmlAsync<Inicio>(new()
+        {
+            ["Cuenta"] = "encargado",
+            ["Sucursales"] = Array.Empty<QueTanAlDiaDeSucursal>(),
+            ["TokenValor"] = "ficha-prueba",
+        });
+        AfirmarSinScriptsNiEstilosInline(html, etiquetas);
+
+        var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
+        Assert.Equal("panel-cambiar-contrasena", focoInicial.Id);
+        Assert.Equal([null, "panel-salir", "panel-cambiar-contrasena"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task Inicio_con_sucursal_seleccionada_muestra_volver_y_franja_en_orden_de_Tab()
+    {
+        var s = new QueTanAlDiaDeSucursal(
+            Guid.NewGuid(), "Sucursal 2", EstadoAlDia.AlDiaYCuadrada,
+            "Sucursal 2 · Lo último llegó hoy 10:39 (hace 3 min) · Cuadre: hoy 10:02, igual a la tienda",
+            PuedeAbrirConsultas: true, RecibidoUtc: DateTime.UtcNow, Hasta: 120, Epoca: Guid.NewGuid(), UltimoCuadreUtc: DateTime.UtcNow,
+            UltimoCuadreResultado: "cuadra", CortaEnEleventa: true, CobraEnEleventa: null);
+
+        var (html, etiquetas) = await DibujarHtmlAsync<Inicio>(new()
+        {
+            ["Cuenta"] = "encargado",
+            ["SucursalSeleccionada"] = s,
+            ["TokenValor"] = "ficha-prueba",
+        });
+        AfirmarSinScriptsNiEstilosInline(html, etiquetas);
+
+        Assert.Contains("Corta en eleventa", html);
+        Assert.Contains("Cobra en eleventa", html);
+        Assert.Contains("Hasta cambio 120", html);
+
+        var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
+        Assert.Equal("panel-cambiar-contrasena", focoInicial.Id);
+        Assert.Equal([null, "panel-salir", "panel-volver-inicio", "panel-cambiar-contrasena"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
     }
 }

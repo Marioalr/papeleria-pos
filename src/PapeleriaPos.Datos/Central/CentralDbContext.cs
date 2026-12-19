@@ -343,6 +343,19 @@ public class CuadreDeSucursal
     /// programa; nunca un importe ni una cantidad. Nulo si el día no se comparó.
     /// </summary>
     public string? Dias { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que corta en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.Piloto"/>) en este cuadre.
+    /// Nulo si es un cuadre de antes de P2 o si el resumen no se leyó completo (versión del cuadre más nueva).
+    /// </summary>
+    public bool? CortaEnEleventa { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que cobra en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.CobraEnEleventa"/>) en este
+    /// cuadre. Opcional: nulo si una tienda anterior no lo manda o si es un cuadre de antes de P2; el panel entonces cuenta como si
+    /// cobrara en eleventa.
+    /// </summary>
+    public bool? CobraEnEleventa { get; set; }
 }
 
 /// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
