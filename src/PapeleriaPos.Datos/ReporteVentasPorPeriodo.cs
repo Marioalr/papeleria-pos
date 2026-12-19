@@ -76,6 +76,17 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
         CancellationToken ct = default) =>
         LeerAsync(cajaId, usuarioId, desde, hasta, deCaja, pagina: null, piloto, ct, maximo);
 
+    /// <summary>
+    /// Entrada exclusiva del panel del central (docs/propuestas/central-panel.md, §2, paso P4): no revisa usuario ni permisos de la
+    /// tienda (el llamador en <c>Datos/Central</c> exige un <see cref="Central.PaseDelPanel"/>) y usa la hora del central
+    /// (<paramref name="ahoraUtc"/>) en lugar del reloj de la réplica. Es <c>internal</c> para que ninguna ruta de la tienda pueda alcanzarla.
+    /// </summary>
+    internal Task<VentasPorPeriodoDto> ArmarParaPanelAsync(
+        Guid sucursalId, DateOnly? desde, DateOnly? hasta, Guid? deCaja, int pagina, bool piloto, DateTime ahoraUtc,
+        int? tamanoPagina = null, CancellationToken ct = default) =>
+        LeerSucursalAsync(sucursalId, desde, hasta, deCaja, Math.Clamp(pagina, 0, UltimaPagina), piloto,
+            DateTime.SpecifyKind(ahoraUtc, DateTimeKind.Utc), tamanoPagina ?? TicketsPorPagina, ct, MaximoTicketsEnExcel);
+
     private async Task<VentasPorPeriodoDto> LeerAsync(
         Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, Guid? deCaja, int? pagina, bool piloto, CancellationToken ct,
         int maximo = MaximoTicketsEnExcel)
@@ -84,7 +95,16 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
         var sucursal = caja.SucursalId;
         // Consultar no se autoriza: «Puede», o no se ve (también dice si quien entró sigue activo).
         await new ServicioControl(db).ExigirParaVerAsync(usuarioId, sucursal, AccionControlada.VerReportes, ct);
-        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(db.Reloj.GetUtcNow().UtcDateTime));
+        var ahoraUtc = db.Reloj.GetUtcNow().UtcDateTime;
+        return await ReportesDeVentas.EnUnMismoMomentoAsync(db,
+            () => LeerSucursalAsync(sucursal, desde, hasta, deCaja, pagina, piloto, ahoraUtc, TicketsPorPagina, ct, maximo), ct);
+    }
+
+    private async Task<VentasPorPeriodoDto> LeerSucursalAsync(
+        Guid sucursal, DateOnly? desde, DateOnly? hasta, Guid? deCaja, int? pagina, bool piloto, DateTime ahoraUtc, int tamanoPagina,
+        CancellationToken ct, int maximo)
+    {
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(ahoraUtc));
         var primero = desde ?? hasta ?? hoy;
         var ultimo = hasta ?? (desde is null ? hoy : primero);
         if (primero > hoy)
@@ -103,25 +123,22 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
             throw new ArgumentException("Esa caja no es de esta tienda.");
 
         var rango = new Rango(HoraMexico.AUtc(primero.ToDateTime(TimeOnly.MinValue)), HoraMexico.AUtc(ultimo.AddDays(1).ToDateTime(TimeOnly.MinValue)));
-        return await ReportesDeVentas.EnUnMismoMomentoAsync(db, async () =>
-        {
-            var (dias, listados) = await PorDiaAsync(sucursal, rango, deCaja, ct);
-            var totales = Sumar(null, dias);
-            if (pagina is null && listados > maximo)
-                throw new ArgumentException(
-                    $"Son {listados.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))} tickets, y el Excel lleva hasta "
-                    + $"{maximo.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))}: elige menos días o una caja.");
-            // En el piloto, lo de eleventa dentro de la marca del historial; sin marca, nada.
-            var marca = piloto ? await ReportesDeVentas.MarcaAsync(db, sucursal, ct) : null;
-            var cuenta = !piloto ? ReportesDeVentas.HistorialQueCuenta.Todo : ReportesDeVentas.HistorialQueCuenta.De(marca);
-            var (historialTickets, historialCentavos) = cuenta?.Recortar(rango.DesdeUtc, rango.HastaUtc) is (var desde, var hasta) && desde < hasta
-                ? await HistorialAsync(sucursal, new Rango(desde, hasta), ct)
-                : (0, 0L);
-            var tamano = pagina is null ? Math.Max(listados, 1) : TicketsPorPagina;
-            var ventas = await TicketsAsync(sucursal, rango, deCaja, pagina is { } p ? (p * TicketsPorPagina, TicketsPorPagina) : null, ct);
-            return new VentasPorPeriodoDto(primero, ultimo, hoy, deCaja, cajas, ventas, listados, pagina ?? 0, tamano, totales, dias, historialTickets,
-                historialCentavos, piloto, ReportesDeVentas.EnElReporte(marca, compara: false));
-        }, ct);
+        var (dias, listados) = await PorDiaAsync(sucursal, rango, deCaja, ct);
+        var totales = Sumar(null, dias);
+        if (pagina is null && listados > maximo)
+            throw new ArgumentException(
+                $"Son {listados.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))} tickets, y el Excel lleva hasta "
+                + $"{maximo.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))}: elige menos días o una caja.");
+        // En el piloto, lo de eleventa dentro de la marca del historial; sin marca, nada.
+        var marca = piloto ? await ReportesDeVentas.MarcaAsync(db, sucursal, ct) : null;
+        var cuenta = !piloto ? ReportesDeVentas.HistorialQueCuenta.Todo : ReportesDeVentas.HistorialQueCuenta.De(marca);
+        var (historialTickets, historialCentavos) = cuenta?.Recortar(rango.DesdeUtc, rango.HastaUtc) is (var d, var h) && d < h
+            ? await HistorialAsync(sucursal, new Rango(d, h), ct)
+            : (0, 0L);
+        var tamano = pagina is null ? Math.Max(listados, 1) : tamanoPagina;
+        var ventas = await TicketsAsync(sucursal, rango, deCaja, pagina is { } p ? (p * tamanoPagina, tamanoPagina) : null, ahoraUtc, ct);
+        return new VentasPorPeriodoDto(primero, ultimo, hoy, deCaja, cajas, ventas, listados, pagina ?? 0, tamano, totales, dias, historialTickets,
+            historialCentavos, piloto, ReportesDeVentas.EnElReporte(marca, compara: false));
     }
 
     /// <summary>Desde, hasta (sin incluirlo), en UTC.</summary>
@@ -188,7 +205,8 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
     /// <see cref="VentasDeOtrosDias"/>); con <paramref name="pagina"/>, solo esos. Un año entero, sin traer cada renglón: con la
     /// papelería ficticia, unos 20 mil tickets se leían en 3.5 s trayendo cada venta con sus renglones.
     /// </summary>
-    private async Task<List<VentaDeUnDiaDto>> TicketsAsync(Guid sucursal, Rango r, Guid? caja, (int Saltar, int Tomar)? pagina, CancellationToken ct)
+    private async Task<List<VentaDeUnDiaDto>> TicketsAsync(
+        Guid sucursal, Rango r, Guid? caja, (int Saltar, int Tomar)? pagina, DateTime ahora, CancellationToken ct)
     {
         // Los lugares de la página van después de los de la caja.
         var lugar = caja is null ? 3 : 4;
@@ -200,7 +218,6 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
         var cajas = await db.Cajas.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
         var personas = tickets.Select(t => t.CajeroId).Distinct().ToList();
         var nombres = await db.Usuarios.AsNoTracking().Where(u => personas.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
-        var ahora = db.Reloj.GetUtcNow().UtcDateTime;
         var filas = new List<VentaDeUnDiaDto>(tickets.Count);
         foreach (var grupo in tickets.Chunk(DeAUnaVez))
         {

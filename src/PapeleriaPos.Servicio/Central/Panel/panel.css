@@ -311,3 +311,185 @@ a:focus-visible {
         padding: 20px 16px;
     }
 }
+
+/* ── Central Panel P4: Ventas ── */
+
+.pestanas-panel {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.pestana {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--borde);
+    background: var(--fondo);
+    color: var(--texto);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.pestana:hover {
+    background: #e8eef5;
+}
+
+.pestana.activa {
+    background: var(--azul);
+    border-color: var(--azul);
+    color: #ffffff;
+}
+
+.barra-filtros {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin: 16px 0;
+}
+
+.campo-filtro {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 140px;
+    flex: 1 1 140px;
+}
+
+.control-filtro {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    font: inherit;
+    color: var(--texto);
+    background: #ffffff;
+    border: 1px solid #9aa7b4;
+    border-radius: 8px;
+}
+
+.control-filtro:focus-visible,
+.pestana:focus-visible,
+.liga-tabla:focus-visible {
+    outline: 3px solid var(--azul);
+    outline-offset: 2px;
+}
+
+.bloque-panel {
+    margin-top: 20px;
+}
+
+.subtitulo-bloque {
+    margin: 0 0 10px;
+    font-size: 1.05rem;
+    color: var(--texto);
+}
+
+.cuadricula-kpi {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+}
+
+.kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px;
+    border: 1px solid var(--borde);
+    border-radius: 8px;
+    background: var(--fondo);
+}
+
+.kpi-etiqueta {
+    font-size: 0.82rem;
+    color: var(--suave);
+}
+
+.kpi-valor {
+    font-size: 1.25rem;
+    line-height: 1.2;
+}
+
+.kpi-valor-chico {
+    font-size: 1rem;
+    line-height: 1.25;
+}
+
+.kpi-detalle {
+    font-size: 0.82rem;
+    color: var(--suave);
+}
+
+.tabla-envoltorio {
+    overflow-x: auto;
+}
+
+.tabla-panel {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+}
+
+.tabla-panel th,
+.tabla-panel td {
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--borde);
+    text-align: left;
+    vertical-align: top;
+}
+
+.tabla-panel th {
+    font-size: 0.85rem;
+    color: var(--suave);
+    font-weight: 600;
+}
+
+.tabla-panel th.num,
+.tabla-panel td.num {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.liga-tabla {
+    color: var(--azul);
+    font-weight: 600;
+    text-decoration: underline;
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+}
+
+.detalle-renglon {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--suave);
+}
+
+.paginacion-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.paginacion-texto {
+    font-size: 0.9rem;
+    color: var(--suave);
+}
+
+@media (max-width: 520px) {
+    .barra-filtros {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .cuadricula-kpi {
+        grid-template-columns: 1fr;
+    }
+}
