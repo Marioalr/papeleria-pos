@@ -412,10 +412,6 @@
                     {
                         <button class="vn-boton chico" @onclick="() => EsUnFolioAsync(folioImpreso)">Es un folio: devolver o cancelar</button>
                     }
-                    @if (_codigoNuevo is not null && Ve(AccionControlada.AltaRapida))
-                    {
-                        <button class="vn-boton chico" @onclick="() => Abrir(Ventanas.AltaRapida)">Darlo de alta aquí</button>
-                    }
                     @if (_codigoNuevo is not null && Ve(AccionControlada.ArticuloComun))
                     {
                         <button class="vn-boton chico" @onclick="() => Abrir(Ventanas.Comun)">Venderlo como artículo común</button>
@@ -1162,7 +1158,7 @@
     private enum Ventanas
     {
         Ninguna, Comun, Entrada, Salida, Verificador, Salir, VentasDelDia, VistaPrevia, Configuracion, Motivo, Devolucion,
-        Transferencias, Impresiones, Cotizar, Descuento, AltaRapida, Mayoreo, ElegirCliente,
+        Transferencias, Impresiones, Cotizar, Descuento, Mayoreo, ElegirCliente,
         AutorizarCosto, Abono, AutorizarCredito,
 
         /// <summary>Ctrl+M: el mostrador y la temporada (entrega 13).</summary>
@@ -1185,7 +1181,7 @@
     private static readonly HashSet<Ventanas> VentanasEnPanel =
     [
         Ventanas.AutorizarCosto, Ventanas.Comun, Ventanas.Entrada, Ventanas.Salida, Ventanas.Mayoreo, Ventanas.Verificador,
-        Ventanas.VentasDelDia, Ventanas.Devolucion, Ventanas.Impresiones, Ventanas.AltaRapida, Ventanas.Descuento,
+        Ventanas.VentasDelDia, Ventanas.Devolucion, Ventanas.Impresiones, Ventanas.Descuento,
         Ventanas.ElegirCliente, Ventanas.Abono, Ventanas.Cotizar, Ventanas.Motivo, Ventanas.VistaPrevia, Ventanas.Transferencias,
         Ventanas.AutorizarCredito, Ventanas.Mostrador, Ventanas.Varios, Ventanas.Servicios, Ventanas.Tramite,
     ];
@@ -5796,7 +5792,7 @@
         {
             // Sin conexión (o mientras sube lo que hizo sin ella, que también se vende con la copia): como antes, lo que sus
             // permisos le dejan (el artículo común se vende sin conexión).
-            var elige = Ve(AccionControlada.AltaRapida) || Ve(AccionControlada.ArticuloComun);
+            var elige = Ve(AccionControlada.ArticuloComun);
             Avisar($"«{buscando.Codigo}» no está en la copia de esta caja y ahora se vende sin la caja principal. Revisa el código{(elige ? " o elige:" : ".")}");
             (_codigoNuevo, _cantidadNueva) = (buscando.Codigo, buscando.Cantidad);
             NoEntro(buscando.Codigo);
@@ -5820,7 +5816,7 @@
     /// <summary>Como el prototipo: bajo el aviso, darlo de alta o venderlo como artículo común, si sus permisos lo dejan.</summary>
     private void NoExiste(string codigo, Cantidad cantidad)
     {
-        var elige = Ve(AccionControlada.AltaRapida) || Ve(AccionControlada.ArticuloComun);
+        var elige = Ve(AccionControlada.ArticuloComun);
         NoEntro(codigo);
         Avisar($"No existe «{codigo}». Revisa el código{(elige ? " o elige:" : ".")}");
         (_codigoNuevo, _cantidadNueva) = (codigo, cantidad);
@@ -7814,11 +7810,6 @@
                                           Grande="_impresionesGrande" @ref="_impresionesPorCobrar"
                                           CursorEn="_impresionesDesdeElTicket.Cursor" Aviso="@_impresionesDesdeElTicket.Aviso" Volver="_f2Vuelve" />
                 </ChildContent>
-            </Ventana>
-            break;
-        case Ventanas.AltaRapida when _codigoNuevo is { } codigoNuevo:
-            <Ventana Titulo="Dar de alta" AlCerrar="Cerrar">
-                <AltaRapida Codigo="@codigoNuevo" Caja="Caja" Sesion="Sesion" AlDarDeAlta="DadoDeAltaAsync" />
             </Ventana>
             break;
         case Ventanas.Descuento:

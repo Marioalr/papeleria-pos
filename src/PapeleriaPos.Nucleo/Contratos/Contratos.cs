@@ -1301,17 +1301,22 @@ public sealed record MinimoYMaximoDto(long? MinimoMilesimas, long? MaximoMilesim
 /// cero: sin inventario. Al leer la ficha no viene.
 /// </param>
 /// <param name="NombreEnEleventa">
-/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (terminar el puente, sección 1): la ficha lo enseña
-/// de solo lectura, «En eleventa: …». Vacío si todavía no está allá o la lectura no lo ha traído. Al guardar no se lee.
+/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (de solo lectura, «En eleventa: …») o el nombre
+/// que llevará allá al darla de alta mientras no haya habido primer intento (editable, hasta 255 letras; terminar el puente, secciones 1 y 3.1).
 /// </param>
 /// <param name="EnEleventa">
 /// En el piloto, ya está en eleventa (tenga o no su candado): el código de su pieza no cambia desde aquí, ni con el interruptor con eleventa
 /// prendido, porque allá es la llave del producto (terminar el puente, sección 7). Se le pueden agregar otros.
 /// </param>
+/// <param name="AltaIntentada">
+/// Ya hubo un primer intento de alta en eleventa (<c>Variante.HoraDelAltaUtc</c> llena): el <paramref name="NombreEnEleventa"/> ya está fijo
+/// y no se puede editar.
+/// </param>
 public sealed record VarianteFichaDto(
     Guid? Id, string Descripcion, UnidadBase Unidad, bool Activa, IReadOnlyList<PresentacionFichaDto> Presentaciones, IReadOnlyList<PrecioFichaDto> Precios,
     decimal? Existencia = null, decimal? CostoPromedioCentavos = null, IReadOnlyList<ProveedorFichaDto>? Proveedores = null, bool DeEleventa = false,
-    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false);
+    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false,
+    bool AltaIntentada = false);
 
 /// <summary>La ficha de un producto en F3: lo que se edita junto (el producto, sus variantes, presentaciones, códigos y precios).</summary>
 /// <param name="Marca">Por nombre: si no existe, se da de alta.</param>

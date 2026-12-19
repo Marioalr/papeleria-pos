@@ -535,3 +535,17 @@ internal sealed class AperturaEleventaConfiguracion : IEntityTypeConfiguration<A
         b.HasIndex(a => a.AjusteDestinoEleventa);
     }
 }
+
+internal sealed class ExistenciaInicialEleventaConfiguracion : IEntityTypeConfiguration<ExistenciaInicialEleventa>
+{
+    public void Configure(EntityTypeBuilder<ExistenciaInicialEleventa> b)
+    {
+        b.ToTable("ExistenciasInicialesEnEleventa");
+        b.HasOne<EnvioAEleventa>().WithMany().HasForeignKey(e => e.EnvioId);
+        b.HasIndex(e => e.EnvioId).IsUnique();
+        b.HasOne<Variante>().WithMany().HasForeignKey(e => e.VarianteId);
+        b.HasIndex(e => e.VarianteId);
+        b.HasIndex(e => new { e.MarcaUtc, e.ProductoEleventa }).IsUnique();
+        b.HasIndex(e => e.AjusteEleventa);
+    }
+}

@@ -428,6 +428,12 @@ public sealed class EnvioVentasEleventa(
                     && await EnvioEleventa.BuscarAperturaAsync(servidor, apertura, nunca).WaitAsync(opciones.EsperaMaxima) is { } yaAbierta
                     ? new YaEnEleventa(null, null, yaAbierta.AjusteOrigenId)
                     : null;
+            case TipoEnvioEleventa.ExistenciaInicial:
+                return (await ExistenciasInicialesParaEleventa.ArmarAsync(db, envio)).Ajuste is { } inicial
+                    && await EnvioEleventa.BuscarAjusteAsync(servidor, inicial.ProductoId, inicial.MarcaLocal, inicial.Diferencia, nunca).WaitAsync(opciones.EsperaMaxima)
+                        is { } yaInicial
+                    ? new YaEnEleventa(null, null, yaInicial)
+                    : null;
             case TipoEnvioEleventa.AjusteDeConteo:
                 return (await ConteosParaEleventa.ArmarAsync(db, envio.ConteoRenglonId!.Value)).Ajuste is { } ajuste
                     && await EnvioEleventa.BuscarAjusteAsync(servidor, ajuste.ProductoId, ajuste.MarcaLocal, ajuste.Diferencia, nunca).WaitAsync(opciones.EsperaMaxima)
@@ -718,7 +724,7 @@ public sealed class EnvioVentasEleventa(
     {
         // Un producto del catálogo no es de ninguna caja: va como la principal (su recibo de alta lleva su caja y su cajero de eleventa).
         // Una recepción o una apertura de paquete tampoco: van como la principal, a nombre de la caja y del cajero de la configuración (como los ajustes).
-        TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.Recepcion or TipoEnvioEleventa.AperturaDePaquete => null,
+        TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.Recepcion or TipoEnvioEleventa.AperturaDePaquete or TipoEnvioEleventa.ExistenciaInicial => null,
         TipoEnvioEleventa.Cancelacion or TipoEnvioEleventa.Devolucion when envio.DevolucionId is { } devolucion =>
             await db.Devoluciones.AsNoTracking().Where(d => d.Id == devolucion).Select(d => (Guid?)d.CajaId).FirstOrDefaultAsync(ct),
         _ => (await DondeAsync(db, envio)).Caja,
@@ -782,8 +788,8 @@ public sealed class EnvioVentasEleventa(
         if (envio.DevolucionDeEleventaId is { } idaId
             && await db.Set<DevolucionDeEleventa>().AsNoTracking().Where(d => d.Id == idaId).Select(d => new { d.SucursalId, d.CajaId }).FirstOrDefaultAsync() is { } ida)
             return (ida.SucursalId, ida.CajaId);
-        // Un producto o un departamento del catálogo: la sucursal de esta instalación (la de su eleventa), sin caja.
-        if (envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento)
+        // Un producto, un departamento del catálogo o una existencia inicial: la sucursal de esta instalación (la de su eleventa), sin caja.
+        if (envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.ExistenciaInicial)
             return (await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db), null);
         // Una recepción: la sucursal de su compra o su entrada (la de esta instalación), sin caja.
         if (envio.Tipo == TipoEnvioEleventa.Recepcion)
@@ -871,6 +877,9 @@ public sealed class EnvioVentasEleventa(
         var aperturas = new Dictionary<Guid, string>();
         foreach (var e in porAtender.Where(e => e.Tipo == TipoEnvioEleventa.AperturaDePaquete))
             aperturas[e.Id] = await AperturasParaEleventa.QueEsAsync(db, e);
+        var iniciales = new Dictionary<Guid, string>();
+        foreach (var e in porAtender.Where(e => e.Tipo == TipoEnvioEleventa.ExistenciaInicial))
+            iniciales[e.Id] = await ExistenciasInicialesParaEleventa.QueEsAsync(db, e);
 
         EnvioEleventaDto Dto(EnvioAEleventa e)
         {
@@ -898,6 +907,7 @@ public sealed class EnvioVentasEleventa(
                 TipoEnvioEleventa.Departamento => ("Departamento del catálogo", e.CreadoUtc, 0L),
                 TipoEnvioEleventa.Recepcion => (recepciones.GetValueOrDefault(e.Id, "Recepción de mercancía"), e.CreadoUtc, 0L),
                 TipoEnvioEleventa.AperturaDePaquete => (aperturas.GetValueOrDefault(e.Id, "Apertura de paquete"), e.CreadoUtc, 0L),
+                TipoEnvioEleventa.ExistenciaInicial => (iniciales.GetValueOrDefault(e.Id, "Existencia inicial"), e.CreadoUtc, 0L),
                 _ => ("Cierre del turno", e.CreadoUtc, 0L),
             };
             return new EnvioEleventaDto(e.Id, e.Tipo, descripcion, HoraMexico.ALocal(fecha), total, e.Estado, e.Intentos, e.Error, e.FolioEleventa);
@@ -1576,6 +1586,7 @@ public sealed class EnvioVentasEleventa(
         // Los recibos de una recepción.
         RecepcionEnEleventa? recibida = null;
         AperturaEnEleventa? abierta = null;
+        AjusteEnEleventa? inicialHecha = null;
         switch (envio.Tipo)
         {
             case TipoEnvioEleventa.Venta:
@@ -1760,6 +1771,24 @@ public sealed class EnvioVentasEleventa(
                         abierta = await EnvioEleventa.AbrirPaqueteAsync(conexion, caja, paraAbrir, escritura);
                         escrito = !abierta.YaEstaba;
                         envio.IdEleventa = abierta.AjusteOrigenId;
+                        return null;
+                    };
+                break;
+            case TipoEnvioEleventa.ExistenciaInicial:
+                // La existencia inicial de un alta que insertó de verdad (terminar el puente, sección 3.4, PR 5): ajuste relativo «del POS».
+                cajero = null;
+                var inicialArmada = await ExistenciasInicialesParaEleventa.ArmarAsync(db, envio, ct);
+                (porRevisar, descartada) = (inicialArmada.PorRevisar ?? (inicialArmada.Descartada ? "Ya no queda la existencia inicial que iba a eleventa." : null), inicialArmada.Descartada);
+                if (inicialArmada.Ajuste is { } paraInicial)
+                    escribir = async () =>
+                    {
+                        await using var conexion = new FbConnection(servidor.Cadena());
+                        await conexion.OpenAsync(escritura);
+                        if (Volatile.Read(ref perdido) == 1)
+                            return null;
+                        inicialHecha = await EnvioEleventa.AjustarInventarioAsync(conexion, caja, paraInicial, escritura);
+                        escrito = !inicialHecha.YaEstaba;
+                        envio.IdEleventa = inicialHecha.AjusteId;
                         return null;
                     };
                 break;
@@ -2051,6 +2080,10 @@ public sealed class EnvioVentasEleventa(
         await RecepcionesParaEleventa.AlQuedarAsync(db, envio, recibida?.Renglones, CancellationToken.None);
         // Una apertura de paquete: sus dos ajustes, o el aviso de Inventario si quedó por revisar.
         await AperturasParaEleventa.AlQuedarAsync(db, envio, abierta, CancellationToken.None);
+        // Una existencia inicial: guardar su INVENTARIO_AJUSTES.ID para que los conteos del celular la reconozcan como «del POS».
+        if (envio is { Tipo: TipoEnvioEleventa.ExistenciaInicial, Estado: EstadoEnvioEleventa.Enviada } && inicialHecha is not null
+            && await db.ExistenciasInicialesEnEleventa.SingleOrDefaultAsync(x => x.EnvioId == envio.Id, CancellationToken.None) is { } ei)
+            ei.AjusteEleventa = inicialHecha.AjusteId;
         // Un departamento: su aviso (un nombre de más de 20 letras no se escribe) se pone o se quita.
         // Un producto que entró: su PRODUCTOS.ID (desde ahí sus ventas ya no van como artículo común) y su departamento emparejado. Si allá
         // sigue con un código que aquí ya no tiene, queda por revisar (lo demás sí se escribió).
@@ -2142,7 +2175,7 @@ public sealed class EnvioVentasEleventa(
     private static string DeQuien(EnvioAEleventa envio, int? cajero, int cajeroDeLaCaja) =>
         envio.Tipo is TipoEnvioEleventa.MovimientoDeCaja or TipoEnvioEleventa.CierreDeTurno ? ""
         : envio.Tipo.SinTurno()
-            ? $" · cajero {cajeroDeLaCaja} (el de la configuración: {envio.Tipo switch { TipoEnvioEleventa.AjusteDeConteo => "un conteo", TipoEnvioEleventa.Recepcion => "una recepción", TipoEnvioEleventa.AperturaDePaquete => "una apertura de paquete", _ => "el catálogo" }} no lleva el nombre de quien lo hizo)"
+            ? $" · cajero {cajeroDeLaCaja} (el de la configuración: {envio.Tipo switch { TipoEnvioEleventa.AjusteDeConteo => "un conteo", TipoEnvioEleventa.Recepcion => "una recepción", TipoEnvioEleventa.AperturaDePaquete => "una apertura de paquete", TipoEnvioEleventa.ExistenciaInicial => "una existencia inicial", _ => "el catálogo" }} no lleva el nombre de quien lo hizo)"
         : $" · cajero {cajero ?? cajeroDeLaCaja}{(cajero is null ? " (el de la configuración)" : "")}";
 
     /// <summary>«412 ms», «1,250 ms».</summary>
@@ -2195,6 +2228,8 @@ public sealed class EnvioVentasEleventa(
                 return await RecepcionesParaEleventa.QueEsAsync(db, envio, ct);
             case TipoEnvioEleventa.AperturaDePaquete:
                 return await AperturasParaEleventa.QueEsAsync(db, envio, ct);
+            case TipoEnvioEleventa.ExistenciaInicial:
+                return await ExistenciasInicialesParaEleventa.QueEsAsync(db, envio, ct);
             default:
                 return "Cierre del turno";
         }

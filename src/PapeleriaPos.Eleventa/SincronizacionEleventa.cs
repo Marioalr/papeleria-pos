@@ -951,7 +951,7 @@ public static class SincronizacionEleventa
     {
         var horas = contado.Values.Distinct().Order().ToArray();
         TipoEnvioEleventa[] tipos = [TipoEnvioEleventa.Venta, TipoEnvioEleventa.Cancelacion, TipoEnvioEleventa.Devolucion, TipoEnvioEleventa.DevolucionDeEleventa,
-            TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete];
+            TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete, TipoEnvioEleventa.ExistenciaInicial];
         var desde = horas[0];
         var envios = (await db.EnviosAEleventa.AsNoTracking()
                 .Where(x => tipos.Contains(x.Tipo) && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar
@@ -979,7 +979,7 @@ public static class SincronizacionEleventa
             lista.Add(movido);
         }
 
-        var porDocumento = envios.Where(x => x.Tipo is not (TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Recepcion or TipoEnvioEleventa.AperturaDePaquete) && x.Documento is not null)
+        var porDocumento = envios.Where(x => x.Tipo is not (TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Recepcion or TipoEnvioEleventa.AperturaDePaquete or TipoEnvioEleventa.ExistenciaInicial) && x.Documento is not null)
             .ToLookup(x => x.Documento!.Value, x => x.Movido);
         foreach (var grupo in porDocumento.Select(g => g.Key).Chunk(500))
             foreach (var m in await db.MovimientosInventario.AsNoTracking()
@@ -1017,6 +1017,14 @@ public static class SincronizacionEleventa
                     if (contado.ContainsKey(a.DestinoId))
                         Agregar(a.DestinoId, movido);
                 }
+
+        var porInicial = envios.Where(x => x.Tipo == TipoEnvioEleventa.ExistenciaInicial).ToLookup(x => x.Id, x => x.Movido);
+        foreach (var grupo in porInicial.Select(g => g.Key).Chunk(500))
+            foreach (var i in await db.ExistenciasInicialesEnEleventa.AsNoTracking()
+                         .Where(x => grupo.Contains(x.EnvioId) && variantes.Contains(x.VarianteId))
+                         .Select(x => new { x.EnvioId, x.VarianteId }).ToListAsync(ct))
+                foreach (var movido in porInicial[i.EnvioId])
+                    Agregar(i.VarianteId, movido);
         return porVariante;
 
         // Si alguno de los conteos fue entre que se puso en la bandeja y que llegó.
@@ -1069,6 +1077,7 @@ public static class SincronizacionEleventa
         await AjustesDeConteosAsync(db, bandeja, mandados, rechazados, ct);
         await RecepcionesAsync(db, bandeja, mandados, rechazados, ct);
         await AperturasDePaqueteAsync(db, bandeja, mandados, rechazados, ct);
+        await ExistenciasInicialesAsync(db, bandeja, mandados, rechazados, ct);
         if (envios.Count == 0)
             return bandeja;
 
@@ -1180,6 +1189,40 @@ public static class SincronizacionEleventa
                 bandeja.SinLlegar[a.OrigenId] = bandeja.SinLlegar.GetValueOrDefault(a.OrigenId) - a.CantidadOrigen;
                 bandeja.SinLlegar[a.DestinoId] = bandeja.SinLlegar.GetValueOrDefault(a.DestinoId) + a.CantidadDestino;
             }
+        }
+    }
+
+    /// <summary>
+    /// Lo que todavía no llega a eleventa de una variante (con signo): usa la misma <see cref="BandejaAsync"/> que la lectura, para que
+    /// la existencia inicial de un alta deje a la lectura siguiente sin nada que mover (terminar el puente, sección 3.4, M1).
+    /// </summary>
+    public static async Task<Cantidad> SinLlegarDeAsync(PosDbContext db, Guid varianteId, CancellationToken ct = default)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursalId)
+            return Cantidad.Cero;
+        var bandeja = await BandejaAsync(db, sucursalId, new HashSet<Guid>(), new HashSet<Guid>(), [], ct);
+        return bandeja.SinLlegar.GetValueOrDefault(varianteId);
+    }
+
+    /// <summary>
+    /// Las existencias iniciales encoladas tras un alta que insertó de verdad (<see cref="ExistenciasInicialesParaEleventa"/>,
+    /// terminar el puente, sección 3.4): mientras está pendiente o por revisar, la lectura la cuenta como cualquier envío que no ha llegado.
+    /// </summary>
+    private static async Task ExistenciasInicialesAsync(PosDbContext db, Bandeja bandeja, IReadOnlySet<Guid> mandados, IReadOnlySet<Guid> rechazados,
+        CancellationToken ct)
+    {
+        var vistos = mandados.ToList();
+        var iniciales = await (from x in db.EnviosAEleventa.AsNoTracking()
+                               join i in db.ExistenciasInicialesEnEleventa.AsNoTracking() on x.Id equals i.EnvioId
+                               where x.Tipo == TipoEnvioEleventa.ExistenciaInicial
+                                   && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar || vistos.Contains(x.Id))
+                               select new { x.Id, x.Estado, x.Intentos, i.VarianteId, i.Cantidad }).ToListAsync(ct);
+        foreach (var i in iniciales)
+        {
+            if (mandados.Contains(i.Id) || i.Estado == EstadoEnvioEleventa.Pendiente && i.Intentos > 0 && !rechazados.Contains(i.Id))
+                bandeja.EnCamino.Add(i.VarianteId);
+            else
+                bandeja.SinLlegar[i.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(i.VarianteId) + i.Cantidad;
         }
     }
 }

@@ -92,15 +92,15 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
     }
 
     /// <summary>
-    /// Productos › «Nuevo producto» con «¿Cuántas hay?» (2026-11-21; en eleventa, «Hay»): lo que ya hay de la variante que se acaba
-    /// de dar de alta entra como un «Agregar inventario» (las mismas revisiones, la entrada, el kardex y la bitácora), sin guardar:
-    /// lo guarda quien llama, en la transacción del alta, para que se guarden los dos o ninguno. Antes, <see cref="PuedeAsync"/>.
-    /// La variante ya debe estar guardada en esa transacción.
+    /// Productos › «Nuevo producto» con «¿Cuántas hay?» (terminar el puente, sección 3.4, PR 5): lo que ya hay de la variante que se acaba
+    /// de dar de alta entra como un «Agregar inventario» aquí en el POS (las mismas revisiones, la entrada, el kardex y la bitácora), sin
+    /// guardar y <b>sin encolar una recepción aparte</b>: al entrar el alta en eleventa, su existencia sale como <c>ExistenciaInicial</c>.
+    /// Por eso se permite aunque el «Interruptor con eleventa» esté apagado (solo exige el permiso <see cref="ExigirAsync"/>).
     /// </summary>
     public async Task AlDarDeAltaAsync(SolicitudAgregarInventario s, CancellationToken ct = default)
     {
         var (variante, _) = await RevisarAsync(s, ct);
-        await AsentarAsync(s, variante, ct);
+        await AsentarAsync(s, variante, encolarRecepcion: false, ct);
     }
 
     /// <summary>
@@ -129,7 +129,10 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
     /// La entrada, como la deja una compra: el movimiento del kardex con lo que vale lo que entra (la existencia lo suma y ahí sale
     /// el promedio), el documento y la bitácora. Sin guardar. Regresa la entrada y la existencia que queda.
     /// </summary>
-    private async Task<(EntradaInventario Entrada, Cantidad Despues)> AsentarAsync(SolicitudAgregarInventario s, Variante variante, CancellationToken ct)
+    private async Task<(EntradaInventario Entrada, Cantidad Despues)> AsentarAsync(SolicitudAgregarInventario s, Variante variante, CancellationToken ct) =>
+        await AsentarAsync(s, variante, encolarRecepcion: true, ct);
+
+    private async Task<(EntradaInventario Entrada, Cantidad Despues)> AsentarAsync(SolicitudAgregarInventario s, Variante variante, bool encolarRecepcion, CancellationToken ct)
     {
         var cantidad = new Cantidad(s.CantidadMilesimas);
         var inventario = new RegistroInventario(db);
@@ -148,7 +151,8 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
             documentoTipo: nameof(EntradaInventario), documentoId: entrada.Id), ct);
         db.EntradasInventario.Add(entrada);
         // En el piloto, con el interruptor con eleventa prendido (ya revisado en PuedeAsync): va también a eleventa, como su F4.
-        if (lecturaDeEleventa)
+        // En el alta de un producto nuevo (encolarRecepcion == false), no va como recepción: sale como ExistenciaInicial al entrar el alta.
+        if (lecturaDeEleventa && encolarRecepcion)
             await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(variante, cantidad, entrada.CostoCentavos, entrada.CostoEscrito)], ahora, ct);
         var despues = await db.Existencias.FindAsync([s.SucursalId, variante.Id], ct)
             ?? throw new InvalidOperationException("La existencia no quedó guardada.");
@@ -177,7 +181,7 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
     /// <summary>
     /// Quien agrega tiene «Agregar inventario» en «Puede» (no se autoriza: o puede o no puede). Si no, el error dice quién lo tiene.
     /// </summary>
-    private async Task ExigirAsync(Guid usuarioId, Guid sucursalId, CancellationToken ct)
+    internal async Task ExigirAsync(Guid usuarioId, Guid sucursalId, CancellationToken ct)
     {
         var control = new ServicioControl(db);
         if ((await control.EvaluarAsync(usuarioId, sucursalId, AccionControlada.AgregarInventario, ct: ct)).Nivel == NivelPermiso.Permitido)
