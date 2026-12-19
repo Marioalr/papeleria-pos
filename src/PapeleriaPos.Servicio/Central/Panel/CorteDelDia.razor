@@ -1,0 +1,297 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo
+@using PapeleriaPos.Nucleo.Contratos
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Corte del día · @Estado.Nombre</h1>
+            <a id="corte-volver-sucursal" href="@($"/sucursal/{Estado.SucursalId:D}")" class="liga-compacta">Volver a @Estado.Nombre</a>
+        </div>
+
+        <AlDia Estado="@Estado" />
+
+        <nav class="nav-consulta" aria-label="Consultas de cortes">
+            <a id="corte-ir-historial"
+               href="@($"/sucursal/{Estado.SucursalId:D}/cortes?fecha={FechaTexto}")"
+               class="liga-compacta">Ver turnos de este día</a>
+        </nav>
+
+        @if (!Estado.PuedeAbrirConsultas)
+        {
+            <p class="nota">Las consultas de esta sucursal todavía no se pueden abrir.</p>
+        }
+        else
+        {
+            <form method="get" action="@($"/sucursal/{Estado.SucursalId:D}/corte-del-dia")" class="filtro-linea">
+                <div class="campo">
+                    <label for="corte-fecha">Fecha</label>
+                    <input id="corte-fecha"
+                           name="fecha"
+                           type="date"
+                           value="@FechaTexto"
+                           max="@HoyTexto"
+                           autofocus />
+                </div>
+                <button id="corte-ver" type="submit" class="boton principal">Ver</button>
+            </form>
+
+            @if (!string.IsNullOrEmpty(Error))
+            {
+                <p class="aviso-error" role="alert">@Error</p>
+            }
+            else if (Corte is { } corte)
+            {
+                @if (corte.Piloto)
+                {
+                    <p class="etiquetas-estado">
+                        <span class="etiqueta">Corta en eleventa</span>
+                    </p>
+                }
+
+                <section class="bloque-consulta" aria-label="Resumen del día">
+                    <h2>@EtiquetaVendido</h2>
+                    <p class="cifra-principal">@Dinero(corte.VendidoCentavos)</p>
+                    <p class="nota-chica">@corte.Tickets @(corte.Tickets == 1 ? "ticket" : "tickets")</p>
+
+                    <dl class="resumen-grid">
+                        <div><dt>Efectivo</dt><dd>@Dinero(corte.EfectivoCentavos)</dd></div>
+                        <div><dt>Tarjeta</dt><dd>@Dinero(corte.TarjetaCentavos)</dd></div>
+                        <div><dt>Transferencia</dt><dd>@Dinero(corte.TransferenciaCentavos)</dd></div>
+                        <div><dt>Crédito (fiado)</dt><dd>@Dinero(corte.FiadoCentavos)</dd></div>
+                        @if (corte.RedondeoCentavos != 0)
+                        {
+                            <div><dt>Redondeo</dt><dd>@Dinero(corte.RedondeoCentavos)</dd></div>
+                        }
+                        <div><dt>Entradas</dt><dd>@Dinero(corte.EntradasCentavos)</dd></div>
+                        <div><dt>Salidas</dt><dd>@Dinero(corte.Salidas.Sum(s => s.MontoCentavos))</dd></div>
+                        <div><dt>Devoluciones (@corte.Devoluciones)</dt><dd>@Dinero(corte.DevolucionesCentavos)</dd></div>
+                        <div><dt>Cancelaciones (@corte.Cancelaciones)</dt><dd>@Dinero(corte.CancelacionesCentavos)</dd></div>
+                        <div><dt>Abonos (@corte.Abonos)</dt><dd>@Dinero(corte.AbonosCentavos)</dd></div>
+                        <div><dt>Impresiones</dt><dd>@Dinero(corte.ImpresionesCentavos)</dd></div>
+                    </dl>
+
+                    @if (corte.TransferenciasPorVerificar > 0)
+                    {
+                        <p class="nota-chica">Transferencias por verificar: @corte.TransferenciasPorVerificar</p>
+                    }
+                    @if (corte.TransferenciasRechazadas > 0)
+                    {
+                        <p class="nota-chica">Transferencias rechazadas (@corte.TransferenciasRechazadas): @Dinero(corte.TransferenciasRechazadasCentavos)</p>
+                    }
+                    @if (corte.Cierre is { } cierre)
+                    {
+                        <p class="nota-chica">Día cerrado a las @cierre.CerradoLocal.ToString("HH:mm", EsMx) por @cierre.CerradoPor.</p>
+                    }
+                    @if (!string.IsNullOrEmpty(corte.Copias))
+                    {
+                        <p class="nota-chica">@corte.Copias</p>
+                    }
+                </section>
+
+                @if (corte.Utilidad is { } utilidad)
+                {
+                    <section class="bloque-consulta" aria-label="Utilidad del día">
+                        <h2>Utilidad del día</h2>
+                        <dl class="resumen-grid">
+                            <div><dt>Venta con costo</dt><dd>@Dinero(utilidad.VentaCentavos)</dd></div>
+                            <div><dt>Costo</dt><dd>@Dinero(utilidad.CostoCentavos)</dd></div>
+                            <div><dt>Utilidad</dt><dd>@Dinero(utilidad.UtilidadCentavos)</dd></div>
+                            <div><dt>Margen</dt><dd>@Margen(utilidad.MargenCentesimas)</dd></div>
+                        </dl>
+                    </section>
+                }
+
+                @if (corte.Salidas.Count > 0)
+                {
+                    <section class="bloque-consulta" aria-label="Salidas de efectivo">
+                        <h2>Salidas de efectivo</h2>
+                        <div class="tabla-contenedor">
+                            <table class="tabla-panel">
+                                <thead>
+                                    <tr>
+                                        <th>Motivo</th>
+                                        <th class="num">Veces</th>
+                                        <th class="num">Monto</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var s in corte.Salidas)
+                                    {
+                                        <tr>
+                                            <td>@s.Motivo</td>
+                                            <td class="num">@s.Veces</td>
+                                            <td class="num">@Dinero(s.MontoCentavos)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                }
+
+                @if (corte.PorDepartamento is { } porDepto && (porDepto.Departamentos.Count > 0 || porDepto.ImpresionesCentavos != 0 || porDepto.ArticuloComunCentavos != 0))
+                {
+                    var mostrarCostos = corte.Utilidad is not null;
+                    <section class="bloque-consulta" aria-label="Ventas por departamento">
+                        <h2>Por departamento</h2>
+                        <div class="tabla-contenedor">
+                            <table class="tabla-panel">
+                                <thead>
+                                    <tr>
+                                        <th>Departamento</th>
+                                        <th class="num">Venta</th>
+                                        @if (mostrarCostos)
+                                        {
+                                            <th class="num">Costo</th>
+                                            <th class="num">Utilidad</th>
+                                            <th class="num">Margen</th>
+                                        }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var d in porDepto.Departamentos)
+                                    {
+                                        <tr>
+                                            <td>@d.Departamento</td>
+                                            <td class="num">@Dinero(d.VentaCentavos)</td>
+                                            @if (mostrarCostos)
+                                            {
+                                                <td class="num">@(d.CostoCentavos is { } c ? Dinero(c) : "—")</td>
+                                                <td class="num">@(d.UtilidadCentavos is { } u ? Dinero(u) : "—")</td>
+                                                <td class="num">@Margen(d.MargenCentesimas)</td>
+                                            }
+                                        </tr>
+                                    }
+                                    @if (porDepto.ImpresionesCentavos != 0 || (mostrarCostos && porDepto.ImpresionesCostoCentavos is not null))
+                                    {
+                                        <tr>
+                                            <td>Impresiones</td>
+                                            <td class="num">@Dinero(porDepto.ImpresionesCentavos)</td>
+                                            @if (mostrarCostos)
+                                            {
+                                                <td class="num">@(porDepto.ImpresionesCostoCentavos is { } ic ? Dinero(ic) : "—")</td>
+                                                <td class="num">@(porDepto.ImpresionesUtilidadCentavos is { } iu ? Dinero(iu) : "—")</td>
+                                                <td class="num">@Margen(porDepto.ImpresionesMargenCentesimas)</td>
+                                            }
+                                        </tr>
+                                    }
+                                    @if (porDepto.ArticuloComunCentavos != 0)
+                                    {
+                                        <tr>
+                                            <td>Artículo común</td>
+                                            <td class="num">@Dinero(porDepto.ArticuloComunCentavos)</td>
+                                            @if (mostrarCostos)
+                                            {
+                                                <td class="num">—</td>
+                                                <td class="num">—</td>
+                                                <td class="num">—</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                }
+
+                <section class="bloque-consulta" aria-label="Turnos del día">
+                    <h2>Turnos del día</h2>
+                    @if (corte.Turnos.Count == 0)
+                    {
+                        <p class="nota">No hubo turnos en este día.</p>
+                    }
+                    else
+                    {
+                        <ul class="lista-turnos">
+                            @foreach (var t in corte.Turnos)
+                            {
+                                <li class="item-turno">
+                                    <div class="encabezado-sucursal">
+                                        <strong>@t.Caja · @t.Cajero</strong>
+                                        <span class="nota-chica">@t.AbiertoLocal.ToString("HH:mm", EsMx) – @(t.CerradoLocal is { } fin ? fin.ToString("HH:mm", EsMx) : "abierto")</span>
+                                    </div>
+                                    <dl class="resumen-grid">
+                                        <div><dt>Tickets</dt><dd>@t.Tickets</dd></div>
+                                        <div><dt>Vendido</dt><dd>@Dinero(t.VendidoCentavos)</dd></div>
+                                        <div><dt>Tarjeta</dt><dd>@Dinero(t.TarjetaCentavos)</dd></div>
+                                        <div><dt>Transferencia</dt><dd>@Dinero(t.TransferenciaCentavos)</dd></div>
+                                        @if (t.EsperadoCentavos is { } esp)
+                                        {
+                                            <div><dt>Esperado</dt><dd>@Dinero(esp)</dd></div>
+                                        }
+                                        @if (t.ContadoCentavos is { } cont)
+                                        {
+                                            <div><dt>Contado</dt><dd>@Dinero(cont)</dd></div>
+                                        }
+                                        @if (t.DiferenciaCentavos is { } dif)
+                                        {
+                                            <div><dt>Diferencia</dt><dd>@Dinero(dif)</dd></div>
+                                        }
+                                        else if (corte.Piloto && t.ContadoCentavos is null)
+                                        {
+                                            <div><dt>Corte</dt><dd>Corte en eleventa</dd></div>
+                                        }
+                                    </dl>
+                                    @if (t.EnContingencia)
+                                    {
+                                        <p class="etiquetas-estado"><span class="etiqueta">En contingencia</span></p>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+
+                @if (corte.Avisos.Count > 0)
+                {
+                    <section class="bloque-consulta" aria-label="Avisos">
+                        <h2>Avisos</h2>
+                        <ul class="lista-avisos">
+                            @foreach (var aviso in corte.Avisos)
+                            {
+                                <li>@aviso</li>
+                            }
+                        </ul>
+                    </section>
+                }
+            }
+        }
+    </section>
+</Plantilla>
+
+@code {
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public CorteDelDiaDto? Corte { get; set; }
+    [Parameter] public DateOnly FechaSeleccionada { get; set; }
+    [Parameter] public DateOnly Hoy { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private string Titulo => $"Corte del día · {Estado.Nombre} · Panel del central";
+    private string FechaTexto => FechaSeleccionada.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private string HoyTexto => Hoy.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private string EtiquetaVendido
+    {
+        get
+        {
+            if (FechaSeleccionada == Hoy && Estado.RecibidoUtc is { } recibidoUtc)
+            {
+                var horaLocal = HoraMexico.ALocal(recibidoUtc).ToString("HH:mm", EsMx);
+                return $"Vendido hoy, hasta las {horaLocal}";
+            }
+            return FechaSeleccionada == Hoy ? "Vendido hoy" : $"Vendido el {FechaSeleccionada.ToString("dd/MM/yyyy", EsMx)}";
+        }
+    }
+
+    private static string Dinero(long centavos) => (centavos / 100m).ToString("C2", EsMx);
+
+    private static string Margen(int? centesimas) => centesimas is { } m ? $"{(m / 100m).ToString("0.0", EsMx)} %" : "—";
+}

@@ -36,6 +36,16 @@ public sealed class HistorialDeCortes(PosDbContext db)
     {
         var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
         await ExigirAsync(usuarioId, caja.SucursalId, ct);
+        return await DelDiaSinPermisoAsync(caja.SucursalId, fecha, deCaja, cajero, piloto, ct);
+    }
+
+    /// <summary>
+    /// Entrada sin usuario de la tienda, solo para el panel del central (<c>CortesDelPanel</c>, que exige un <c>PaseDelPanel</c>).
+    /// Es <c>internal</c> para que ninguna ruta de la tienda pueda saltarse <see cref="ExigirAsync"/>.
+    /// </summary>
+    internal async Task<HistorialCortesDto> DelDiaSinPermisoAsync(
+        Guid sucursalId, DateOnly? fecha, Guid? deCaja, Guid? cajero, bool piloto = false, CancellationToken ct = default)
+    {
         var hoy = Hoy;
         var dia = fecha ?? hoy;
         if (dia > hoy)
@@ -44,7 +54,7 @@ public sealed class HistorialDeCortes(PosDbContext db)
         var desde = HoraMexico.AUtc(dia.ToDateTime(TimeOnly.MinValue));
         var hasta = HoraMexico.AUtc(dia.AddDays(1).ToDateTime(TimeOnly.MinValue));
         var consulta = db.Turnos.AsNoTracking()
-            .Where(t => t.SucursalId == caja.SucursalId && t.AbiertoUtc < hasta && (t.CerradoUtc == null || t.CerradoUtc >= desde));
+            .Where(t => t.SucursalId == sucursalId && t.AbiertoUtc < hasta && (t.CerradoUtc == null || t.CerradoUtc >= desde));
         if (deCaja is { } soloCaja)
             consulta = consulta.Where(t => t.CajaId == soloCaja);
         // El filtro ofrece a los cajeros de los turnos de ese día en esas cajas, aunque se haya elegido a uno.
@@ -57,7 +67,7 @@ public sealed class HistorialDeCortes(PosDbContext db)
         // El corte del turno es el Z (el último, como en el corte del día).
         var cortes = (await db.Cortes.AsNoTracking().Where(c => c.Tipo == TipoCorte.Z && ids.Contains(c.TurnoId)).ToListAsync(ct))
             .GroupBy(c => c.TurnoId).ToDictionary(g => g.Key, g => g.MaxBy(c => c.FechaUtc)!);
-        var cajas = await db.Cajas.AsNoTracking().Where(c => c.SucursalId == caja.SucursalId).ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
+        var cajas = await db.Cajas.AsNoTracking().Where(c => c.SucursalId == sucursalId).ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
         // Las entradas y salidas canceladas de cada turno (2026-10-22): su corte lo dice, como al cerrarlo.
         var canceladas = await RegistroCaja.CanceladasAsync(db, ids, ct);
         var personas = turnos.Select(t => t.CajeroId).Concat(cortes.Values.Select(c => c.RealizadoPorId)).Distinct().ToList();
@@ -78,7 +88,7 @@ public sealed class HistorialDeCortes(PosDbContext db)
         }).ToList();
         if (cajero is { } elegido)
             cajeros.Add(elegido);
-        return new HistorialCortesDto(dia, hoy, filas, await VentasDeOtrosDias.CajasDeAsync(db, caja.SucursalId, ct),
+        return new HistorialCortesDto(dia, hoy, filas, await VentasDeOtrosDias.CajasDeAsync(db, sucursalId, ct),
             await VentasDeOtrosDias.NombresDeAsync(db, cajeros, ct), piloto);
     }
 
