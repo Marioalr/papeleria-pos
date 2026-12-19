@@ -33,7 +33,9 @@ public sealed class PartidasDelCorteTests
         PorDepartamento: new VentasPorDepartamentoDto(
             [new DepartamentoDelDiaDto("Escritura", 60_000, 30_000), new DepartamentoDelDiaDto("Cuadernos", 18_000, 12_000)], 12_000, 4_000, 4_000),
         TransferenciasRechazadas: 1, TransferenciasRechazadasCentavos: 2_500, Copias: "Copias: 40 cobradas", RedondeoCentavos: 50,
-        IntegridadBitacora: "La bitácora está completa.");
+        IntegridadBitacora: "La bitácora está completa.",
+        CobradoEnEleventa: new CobradoEnEleventaDto(6, 42_000, new DateTime(2026, 3, 10, 18, 0, 0), new DateTime(2026, 3, 10, 8, 0, 0)),
+        CuadreConEleventa: new CuadreConEleventaDto(EstadoCuadreEleventa.Cuadrado, 4, 30_000, 30_000, 1, 1, 1, "Cuadra con eleventa."));
 
     /// <summary>Si un tipo es parte del corte: un contrato que no es ni un texto ni una lista ni una enumeración.</summary>
     private static bool EsDelCorte(Type tipo) => tipo.IsClass && tipo != typeof(string) && tipo.Namespace == typeof(CorteDelDiaDto).Namespace;
@@ -69,11 +71,12 @@ public sealed class PartidasDelCorteTests
     public void Cada_propiedad_del_corte_es_una_partida_o_esta_excluida_a_proposito()
     {
         var delCorte = PropiedadesDelCorte();
-        // Se llega a los siete tipos: el corte, sus turnos, sus salidas, la utilidad, los departamentos y el cierre.
+        // Se llega a los nueve tipos: el corte, sus turnos, sus salidas, la utilidad, los departamentos, el cierre y los de eleventa.
         Assert.Equal(
             new[]
             {
-                nameof(CierreDelDiaDto), nameof(CorteDelDiaDto), nameof(DepartamentoDelDiaDto), nameof(SalidaDelDiaDto), nameof(TurnoDelDiaDto),
+                nameof(CierreDelDiaDto), nameof(CobradoEnEleventaDto), nameof(CorteDelDiaDto), nameof(CuadreConEleventaDto),
+                nameof(DepartamentoDelDiaDto), nameof(SalidaDelDiaDto), nameof(TurnoDelDiaDto),
                 nameof(UtilidadDelDiaDto), nameof(VentasPorDepartamentoDto),
             },
             TiposDelCorte().Select(t => t.Name).Order(StringComparer.Ordinal));
@@ -133,9 +136,10 @@ public sealed class PartidasDelCorteTests
         // El nombre de un departamento no viaja en el nombre de su partida: va su huella.
         Assert.DoesNotContain(partidas.Keys, nombre => nombre.Contains("Escritura", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(4, partidas.Keys.Count(nombre => nombre.StartsWith("departamentos.", StringComparison.Ordinal) && nombre.Count(c => c == '.') == 2));
-        Assert.Equal((11L, 100_000L, 80_000L, 3L, 12_500L, 1L, 2L, 2L),
+        Assert.Equal((11L, 100_000L, 80_000L, 3L, 12_500L, 1L, 2L, 2L, 6L, 42_000L),
             (partidas["ventas.tickets"], partidas["ventas.vendido"], partidas["cobros.efectivo"], partidas["movimientos.salidas"],
-                partidas["movimientos.salidasImporte"], partidas["dia.cerrado"], partidas["turnos.cuantos"], partidas["departamentos.cuantos"]));
+                partidas["movimientos.salidasImporte"], partidas["dia.cerrado"], partidas["turnos.cuantos"], partidas["departamentos.cuantos"],
+                partidas["eleventa.tickets"], partidas["eleventa.cobrado"]));
         Assert.Equal((7L, 111_500L, -500L, 1L, 0L),
             (partidas[$"turnos.{TurnoCerrado:D}.tickets"], partidas[$"turnos.{TurnoCerrado:D}.contado"], partidas[$"turnos.{TurnoCerrado:D}.diferencia"],
                 partidas[$"turnos.{TurnoCerrado:D}.cerrado"], partidas[$"turnos.{TurnoCerrado:D}.contingencia"]));
@@ -153,10 +157,11 @@ public sealed class PartidasDelCorteTests
         Assert.Equal((77_000L, 0L, 1L),
             (partidas[$"turnos.{TurnoAbierto:D}.esperado"], partidas[$"turnos.{TurnoAbierto:D}.cerrado"], partidas[$"turnos.{TurnoAbierto:D}.contingencia"]));
 
-        // Sin la utilidad, sin los departamentos y sin cierre: sus partidas no están (y «el día se cerró» dice que no).
-        var sinNada = PartidasDelCorte.De(corte with { Utilidad = null, PorDepartamento = null, Cierre = null });
+        // Sin la utilidad, sin los departamentos, sin lo de eleventa y sin cierre: sus partidas no están (y «el día se cerró» dice que no).
+        var sinNada = PartidasDelCorte.De(corte with { Utilidad = null, PorDepartamento = null, Cierre = null, CobradoEnEleventa = null });
         Assert.DoesNotContain(sinNada.Keys, nombre => nombre.StartsWith("utilidad.", StringComparison.Ordinal));
         Assert.DoesNotContain(sinNada.Keys, nombre => nombre.StartsWith("departamentos.", StringComparison.Ordinal));
+        Assert.DoesNotContain(sinNada.Keys, nombre => nombre.StartsWith("eleventa.", StringComparison.Ordinal));
         Assert.Equal(0L, sinNada["dia.cerrado"]);
 
         // Un turno sin lo esperado (el piloto) y un departamento sin su costo: tampoco.

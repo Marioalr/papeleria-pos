@@ -212,4 +212,31 @@ public sealed class CorteDelDiaVisto(ClienteCaja cliente, IImpresora impresora, 
         EnvioResumen.Apagado => "El resumen del día está apagado en los avisos de Telegram.",
         _ => "",
     };
+
+    /// <summary>« (hasta las 14:35)» o rango parcial del historial de eleventa en el corte del día (A9-56).</summary>
+    public static string NotaRangoEleventa(CobradoEnEleventaDto c) => (c.DesdeLocal, c.HastaLocal) switch
+    {
+        ({ } desde, { } hasta) => $" (de {desde:HH:mm} a {hasta:HH:mm})",
+        (null, { } hasta) => $" (hasta las {hasta:HH:mm})",
+        ({ } desde, null) => $" (desde las {desde:HH:mm})",
+        _ => "",
+    };
+
+    /// <summary>Etiqueta corta del estado del cuadre con eleventa (A11-56).</summary>
+    public static string EstadoCuadreEleventaTexto(EstadoCuadreEleventa? estado) => estado switch
+    {
+        EstadoCuadreEleventa.Cuadrado => "Cuadra",
+        EstadoCuadreEleventa.Pendientes => "Con pendientes",
+        EstadoCuadreEleventa.Diferencias => "Diferencias",
+        _ => "Sin consultar",
+    };
+
+    /// <summary>Clase CSS de insignia para el estado del cuadre con eleventa.</summary>
+    public static string ClaseCuadreEleventa(EstadoCuadreEleventa? estado) => estado switch
+    {
+        EstadoCuadreEleventa.Cuadrado => "vn-etiq",
+        EstadoCuadreEleventa.Pendientes => "vn-etiq ambar",
+        EstadoCuadreEleventa.Diferencias => "vn-etiq rojo",
+        _ => "vn-etiq gris",
+    };
 }

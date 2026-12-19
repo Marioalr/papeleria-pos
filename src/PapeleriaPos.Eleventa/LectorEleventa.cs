@@ -4,6 +4,7 @@ using System.Text;
 using System.Net.Sockets;
 using FirebirdSql.Data.FirebirdClient;
 using FirebirdSql.Data.Services;
+using PapeleriaPos.Datos;
 
 namespace PapeleriaPos.Eleventa;
 
@@ -424,6 +425,20 @@ public static class LectorEleventa
             tickets.AddRange(await Leer(conexion, tx, $"{ColumnasDeLosTickets} WHERE ID IN ({grupo})", Ticket, ct));
         await tx.CommitAsync(ct);
         return tickets;
+    }
+
+    /// <summary>
+    /// Lee los tickets de eleventa indicados para el cuadre de punta a punta del corte del día (auditoría 2, A11-56), en solo lectura.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<int, TicketEnEleventaParaCuadre>> LeerParaCuadreAsync(
+        ServidorEleventa servidor, IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0)
+            return new Dictionary<int, TicketEnEleventaParaCuadre>();
+        var leidos = await LeerTicketsAsync(servidor, ids, ct);
+        return leidos.ToDictionary(
+            t => t.Id,
+            t => new TicketEnEleventaParaCuadre(t.Id, t.Folio, ReglasEleventa.Centavos(t.Total), t.Cancelado, t.CreadoEn));
     }
 
     private static async Task<DatosDelHistorial> LeerDelHistorialAsync(FbConnection c, FbTransaction tx, ConsultaDelHistorial consulta, CancellationToken ct)
