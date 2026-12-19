@@ -64,9 +64,12 @@ public static class LectorCfdi
         if (lineas.Count == 0)
             throw new InvalidOperationException("La factura no trae conceptos.");
         // Cada concepto se redondea por su lado: hasta un centavo por concepto no es diferencia.
+        // Si la factura trae impuestos retenidos (p. ej. en flete o servicios), el Total ya los descuenta (auditoría 2, A13-57).
+        var retencionesCentavos = Retenciones(raiz, cfd, tipoCambio);
+        var sumaLineas = lineas.Sum(l => l.ImporteCentavos);
         if (Numero(raiz, "Total") is { } totalFactura && LectorDocumentos.Centavos(totalFactura * tipoCambio) is var totalDeLaFactura
-            && Math.Abs(lineas.Sum(l => l.ImporteCentavos) - totalDeLaFactura) > lineas.Count)
-            avisos.Add($"La suma de los conceptos ({AlertasTelegram.Dinero(lineas.Sum(l => l.ImporteCentavos))}) no es el total de la factura ({AlertasTelegram.Dinero(totalDeLaFactura)}): "
+            && Math.Abs(sumaLineas - retencionesCentavos - totalDeLaFactura) > lineas.Count)
+            avisos.Add($"La suma de los conceptos ({AlertasTelegram.Dinero(sumaLineas)}) no es el total de la factura ({AlertasTelegram.Dinero(totalDeLaFactura)}): "
                 + "puede traer retenciones o un descuento general. Revisa los costos.");
 
         var sustituye = Sustituidos(raiz, cfd);
@@ -77,6 +80,15 @@ public static class LectorCfdi
             emisor is null ? null : Texto(emisor, "Rfc")?.ToUpperInvariant(), emisor is null ? null : Texto(emisor, "Nombre"),
             Numero(raiz, "Total") is { } total ? LectorDocumentos.Centavos(total * tipoCambio) : null, lineas, avisos,
             sustituye.Count == 0 ? null : sustituye);
+    }
+
+    private static long Retenciones(XElement raiz, XNamespace cfd, decimal tipoCambio)
+    {
+        var delComprobante = raiz.Element(cfd + "Impuestos") is { } impuestos ? Numero(impuestos, "TotalImpuestosRetenidos") : null;
+        var retenciones = delComprobante ?? raiz.Elements(cfd + "Conceptos").Elements(cfd + "Concepto")
+            .Elements(cfd + "Impuestos").Elements(cfd + "Retenciones").Elements(cfd + "Retencion")
+            .Sum(r => Numero(r, "Importe") ?? 0);
+        return retenciones > 0 ? LectorDocumentos.Centavos(retenciones * tipoCambio) : 0;
     }
 
     /// <summary>
