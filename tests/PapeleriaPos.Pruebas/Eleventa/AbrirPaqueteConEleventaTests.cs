@@ -160,6 +160,29 @@ public class AbrirPaqueteConEleventaTests
     }
 
     [Fact]
+    public async Task MismoId_NoRepiteAperturaNiEnvioAEleventa()
+    {
+        await using var basePrueba = await BaseEnMemoria.CrearAsync();
+        var interruptor = new InterruptorDePrueba(EstadoDelInterruptor.Prendido, daDeAlta: true);
+        await using var db = basePrueba.ContextoCon(interruptor);
+        var (sucursal, usuario, paquete, pieza) = await PrepararAsync(db);
+
+        var registro = new RegistroAperturas(db, lecturaDeEleventa: true, escribeAEleventa: true);
+        var id = Ids.Nuevo();
+        var solicitud = new SolicitudAbrirPaquete(usuario, sucursal, paquete.Id, 1_000, pieza.Id, 12_000, id);
+        var primera = await registro.AbrirAsync(solicitud);
+        var segunda = await registro.AbrirAsync(solicitud);
+
+        Assert.Equal(primera, segunda);
+        Assert.Equal(Cantidad.Unidades(4), (await db.Existencias.SingleAsync(e => e.VarianteId == paquete.Id)).Cantidad);
+        Assert.Equal(Cantidad.Unidades(22), (await db.Existencias.SingleAsync(e => e.VarianteId == pieza.Id)).Cantidad);
+        Assert.Equal(1, await db.AperturasPaquete.CountAsync(a => a.Id == id));
+        Assert.Equal(1, await db.EnviosAEleventa.CountAsync(e => e.Tipo == TipoEnvioEleventa.AperturaDePaquete && e.AperturaPaqueteId == id));
+        Assert.Equal(1, await db.AperturasEnEleventa.CountAsync());
+        await Assert.ThrowsAsync<SolicitudDistinta>(() => registro.AbrirAsync(solicitud with { CantidadMilesimas = 2_000, CantidadDestinoMilesimas = 24_000 }));
+    }
+
+    [Fact]
     public void ClasificacionYPantalla_IncluyenAbrirPaquete()
     {
         Assert.Contains(TareaInventario.Paquete, PaginasDeAtras.Reciben);

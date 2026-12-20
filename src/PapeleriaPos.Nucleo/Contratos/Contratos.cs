@@ -1518,7 +1518,8 @@ public sealed record SolicitudOrdenDeCompra(Guid UsuarioId, Guid? OrdenId);
 
 /// <param name="CantidadMilesimas">Paquetes que se abren, en la unidad del paquete.</param>
 /// <param name="CantidadDestinoMilesimas">Piezas que salieron de todos, en la unidad de la pieza.</param>
-public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas);
+/// <param name="Id">Id de la apertura (lo pone la caja): un segundo intento con el mismo Id regresa lo ya abierto sin repetirlo (A13-04).</param>
+public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas, Guid? Id = null);
 
 public sealed record AperturaDto(DateTime FechaLocal, string Origen, decimal Cantidad, string Destino, decimal CantidadDestino, string Usuario);
 
