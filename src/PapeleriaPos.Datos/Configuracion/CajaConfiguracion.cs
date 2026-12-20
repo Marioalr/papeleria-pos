@@ -136,6 +136,9 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         b.HasIndex(e => e.CompraId).IsUnique();
         b.HasOne<PapeleriaPos.Nucleo.Inventario.EntradaInventario>().WithMany().HasForeignKey(e => e.EntradaInventarioId);
         b.HasIndex(e => e.EntradaInventarioId).IsUnique();
+        // Una apertura de paquete va a eleventa una sola vez.
+        b.HasOne<PapeleriaPos.Nucleo.Inventario.AperturaPaquete>().WithMany().HasForeignKey(e => e.AperturaPaqueteId);
+        b.HasIndex(e => e.AperturaPaqueteId).IsUnique();
         // La bandeja se recorre por estado y en orden; una devolución busca el ticket por el folio de eleventa.
         b.HasIndex(e => new { e.Estado, e.CreadoUtc });
         // Lo que fue a cada turno del puente (A11-61): quién escribió en él y qué sigue sin confirmarse ahí.
@@ -513,5 +516,22 @@ internal sealed class RecepcionEleventaRenglonConfiguracion : IEntityTypeConfigu
         b.HasIndex(r => new { r.MarcaUtc, r.ProductoEleventa }).IsUnique();
         // El kardex del conteo y la huella buscan los recibos que escribió el POS.
         b.HasIndex(r => r.ReciboEleventa);
+    }
+}
+
+internal sealed class AperturaEleventaConfiguracion : IEntityTypeConfiguration<AperturaEleventa>
+{
+    public void Configure(EntityTypeBuilder<AperturaEleventa> b)
+    {
+        b.ToTable("AperturasEnEleventa");
+        b.HasOne<EnvioAEleventa>().WithMany().HasForeignKey(a => a.EnvioId);
+        b.HasIndex(a => a.EnvioId).IsUnique();
+        b.HasOne<Variante>().WithMany().HasForeignKey(a => a.OrigenId);
+        b.HasOne<Variante>().WithMany().HasForeignKey(a => a.DestinoId);
+        b.HasIndex(a => a.OrigenId);
+        b.HasIndex(a => a.DestinoId);
+        b.HasIndex(a => a.MarcaUtc);
+        b.HasIndex(a => a.AjusteOrigenEleventa);
+        b.HasIndex(a => a.AjusteDestinoEleventa);
     }
 }

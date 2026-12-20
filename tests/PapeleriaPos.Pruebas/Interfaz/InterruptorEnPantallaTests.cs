@@ -360,11 +360,11 @@ public sealed class InterruptorEnPantallaTests
         await using (var p = await InventarioAsync(t, t.Encargado))
         {
             await p.EsperarElementoAsync("tarea-Agregar");
-            // Las cuatro de sus pantallas, también apagado (M8); «Abrir un paquete» llega con el PR 4, y los ajustes siguen en eleventa.
-            foreach (var tarea in new[] { "Agregar", "Recibir", "Compras", "Factura" })
+            // Las cinco tarjetas de sus pantallas, también apagado (M8); «Abrir un paquete» llegó con el PR 4, y los ajustes siguen en eleventa.
+            foreach (var tarea in new[] { "Agregar", "Recibir", "Paquete", "Compras", "Factura" })
                 Assert.Contains("interruptor apagado", (await p.PorIdAsync($"tarea-{tarea}")).Texto);
             var elementos = (await p.LeerAsync()).Elementos;
-            Assert.DoesNotContain(elementos, e => e.Id is "tarea-Paquete" or "tarea-Ajustes" or "tarea-Mermas");
+            Assert.DoesNotContain(elementos, e => e.Id is "tarea-Ajustes" or "tarea-Mermas");
             Assert.Contains("cada pantalla lo prende arriba (Alt+E)", await p.TextoAsync());
         }
 

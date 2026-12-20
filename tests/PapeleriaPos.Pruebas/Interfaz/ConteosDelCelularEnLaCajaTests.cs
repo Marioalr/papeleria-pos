@@ -740,4 +740,41 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         Assert.Equal(12m, await HayAsync(c, lapiz));
         Assert.Empty(p.Errores);
     }
+
+    [Fact]
+    public async Task Si_hay_otra_lista_pendiente_con_el_mismo_producto_la_pantalla_avisa_sin_estorbar_el_teclado()
+    {
+        await using var c = await PrepararAsync();
+        var compartido = await ProductoAsync(c, "Marcador en dos listas", 15);
+        var soloEsta = await ProductoAsync(c, "Pluma en una lista", 8);
+
+        var otro = c.Servicio.Fabrica.CreateClient();
+        var altaOtro = await Leer<AltaCajaDto>(await otro.PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", c.Datos.SucursalId, null, "Celular de Ana", "CA", "Moto G")));
+        otro.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, altaOtro.Llave);
+
+        await MandarAsync(c, c.Cajero.UsuarioId, new RenglonMandado(compartido.VarianteId, compartido.Pieza, null, 11_000),
+            new RenglonMandado(soloEsta.VarianteId, soloEsta.Pieza, null, 6_000));
+        await Leer<EstadoConteoDto>(await otro.PostAsJsonAsync($"api/cajas/{altaOtro.Caja.Id}/mandar-conteo",
+            new SolicitudMandarConteo(Guid.NewGuid(), c.Datos.Id, DateTime.UtcNow.AddMinutes(-2), c.Encargado.UsuarioId,
+                [new RenglonMandado(compartido.VarianteId, compartido.Pieza, null, 12_000)])));
+
+        await using var p = await InventarioAsync(c, c.Encargado, TareaInventario.ConteosDelCelular);
+        await p.EsperarElementoAsync("cel-lista-0");
+        await p.OprimirAsync(await p.PorIdAsync("cel-lista-0"));
+        await p.EsperarElementoAsync("cel-cant-0");
+
+        Assert.Contains("1 producto de esta lista también viene en otra lista por revisar", await TextoDeAsync(p, "cel-en-otras-listas"));
+        Assert.Contains("Este producto también viene en la lista de Celular de Ana", await TextoDeAsync(p, "cel-otra-lista-0"));
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "cel-otra-lista-1");
+
+        // El teclado sigue igual: Enter pasa al siguiente y Ctrl+Enter aplica la lista.
+        await FocoEnAsync(c, "#cel-cant-0");
+        await p.TeclaAsync("cel-cant-0", "Enter");
+        await FocoEnAsync(c, "#cel-cant-1");
+        await CtrlAsync(p, "cel-cant-1", "Enter");
+        await p.EsperarAsync(t => t.Contains("Listo: se aplicó la lista de Celular de Luis: 2 productos."), "lista aplicada");
+        Assert.Equal((11m, 6m), (await HayAsync(c, compartido), await HayAsync(c, soloEsta)));
+        Assert.Empty(p.Errores);
+    }
 }

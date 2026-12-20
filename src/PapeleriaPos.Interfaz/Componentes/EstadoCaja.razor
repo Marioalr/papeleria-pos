@@ -133,8 +133,8 @@
     [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
     [Parameter] public EventCallback AlImpresiones { get; set; }
 
-    /// <summary>Cada cuánto se vuelven a contar las impresiones por cobrar (también al cobrar y al cerrar F2).</summary>
-    private static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(45);
+    /// <summary>Cada cuánto se vuelven a contar las impresiones por cobrar (también al cobrar, al volver a Venta y al cerrar F2; A2-03).</summary>
+    private static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(15);
 
     /// <summary>Lo que dice el chip de la conexión.</summary>
     public enum ChipConexion

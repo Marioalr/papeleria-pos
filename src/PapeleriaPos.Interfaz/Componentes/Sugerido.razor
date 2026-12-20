@@ -5,10 +5,11 @@
    producto cubre cada cuánto se surte, por sus entradas, y la columna «Se surte cada» lo dice («—»: no se sabe, cubre lo
    general). *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 <div class="sugerido">
     <div class="parametros-sugerido">
-        <button class="boton principal" disabled="@_ocupado" @onclick="CargarAsync">Volver a calcular</button>
+        <button id="sugerido-recalcular" class="boton principal" disabled="@_ocupado" @onclick="CargarAsync">Volver a calcular</button>
         <span class="nota">
             Lo vendido en 90 días (con el historial de eleventa) y lo de estas semanas el año pasado.
             @if (_sugerido is { } calculado)
@@ -157,6 +158,16 @@
 
     /// <summary>El último aviso de cómo se escribe un número: solo ese se quita al corregirlo.</summary>
     private string? _comoSeEscribe;
+
+    private bool _yaEnfoco;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_yaEnfoco || _ocupado)
+            return;
+        _yaEnfoco = true;
+        await Js.EnfocarAsync("#sugerido-recalcular");
+    }
 
     protected override async Task OnInitializedAsync()
     {

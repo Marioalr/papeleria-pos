@@ -53,7 +53,7 @@ public sealed class EsperaConNombreTests : IDisposable
             Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "nombre-espera");
             Assert.Contains("Ticket en espera: «Señora del unif». F5 lo retoma.", await Texto(v));
             var ficha = Assert.Single(await Fichas(v));
-            var enLaFicha = System.Text.RegularExpressions.Regex.Match(PantallaSinNavegador.Limpio(ficha.Texto), @"^Señora del unif · (\$[\d,.]+)$");
+            var enLaFicha = System.Text.RegularExpressions.Regex.Match(PantallaSinNavegador.Limpio(ficha.Texto), @"^Señora del unif · (\$[\d,.]+) · \d+ min$");
             Assert.True(enLaFicha.Success, ficha.Texto);
             total = enLaFicha.Groups[1].Value;
             // El nombre completo en su ventanita (title), para el mouse.
@@ -64,7 +64,7 @@ public sealed class EsperaConNombreTests : IDisposable
         // Se reinicia la caja: el ticket vuelve con su nombre, y F5 (uno solo) lo retoma directo.
         await using (var otra = await VentaConCopia.AbrirAsync(servicio, _baseLocal))
         {
-            Assert.Equal($"Señora del unif · {total}", PantallaSinNavegador.Limpio(Assert.Single(await Fichas(otra)).Texto));
+            Assert.Matches($@"^Señora del unif · {System.Text.RegularExpressions.Regex.Escape(total)} · \d+ min$", PantallaSinNavegador.Limpio(Assert.Single(await Fichas(otra)).Texto));
             await Tecla(otra, "F5");
             Assert.Equal(2, (await VentaConCopia.RenglonesAsync(otra.Pantalla)).Count);
             Assert.Contains("Retomaste el ticket «Señora del unif».", await Texto(otra));

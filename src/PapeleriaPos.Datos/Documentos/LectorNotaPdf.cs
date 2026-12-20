@@ -21,6 +21,12 @@ public static partial class LectorNotaPdf
         ["SUBTOTAL", "SUB-TOTAL", "TOTAL", "IVA", "I.V.A.", "I.V.A", "DESCUENTO", "DESCUENTOS", "IMPUESTO", "IMPUESTOS", "SALDO", "ANTICIPO", "CAMBIO",
          "PAGO", "PAGOS", "RETENCION", "IEPS", "LETRA"];
 
+    /// <summary>Palabras que acompañan a TOTAL cuando cuenta mercancía o renglones, no dinero (auditoría 2, A13-53).</summary>
+    private static readonly HashSet<string> TotalesNoMonetarios =
+        ["PIEZA", "PIEZAS", "PZA", "PZAS", "PZS", "PZ", "UNIDAD", "UNIDADES", "UND", "UNDS", "ARTICULO", "ARTICULOS", "ART", "ARTS",
+         "PRODUCTO", "PRODUCTOS", "PARTIDA", "PARTIDAS", "RENGLON", "RENGLONES", "CAJA", "CAJAS", "PAQUETE", "PAQUETES", "CANTIDAD", "CANT",
+         "ITEM", "ITEMS"];
+
     private static readonly HashSet<string> Unidades =
         ["PZA", "PZ", "PZS", "PIEZA", "PIEZAS", "CAJA", "CAJAS", "CJA", "CJ", "PAQ", "PAQUETE", "PQT", "KG", "KGS", "KILO", "MT", "MTS", "METRO", "M", "ROLLO",
          "RLL", "JGO", "JUEGO", "BLS", "BOLSA", "H87", "XBX", "KGM", "MTR", "LT", "LTO", "LITRO", "SET", "DOC", "DOCENA", "BLISTER", "GRUESA", "CTO",
@@ -46,12 +52,20 @@ public static partial class LectorNotaPdf
             throw new InvalidOperationException("El PDF no trae texto (parece una imagen escaneada): captura la nota a mano.");
 
         var lineas = new List<LineaLeida>();
+        decimal? subtotal = null;
         decimal? total = null;
         foreach (var palabras in renglones)
         {
             if (palabras.Any(p => Totales.Contains(Normal(p).TrimEnd(':'))))
             {
-                if (palabras.Any(p => Normal(p).TrimEnd(':') == "TOTAL") && palabras.Select(Numero).LastOrDefault(n => n is not null) is { } t)
+                var normales = palabras.Select(p => Texto.Normalizar(p).TrimEnd(':', '.', ',')).ToList();
+                var esSubtotal = normales.Any(n => n is "SUBTOTAL" or "SUB-TOTAL")
+                    || (normales.Contains("SUB") && normales.Contains("TOTAL"));
+                var esTotal = !esSubtotal && normales.Contains("TOTAL")
+                    && !normales.Any(TotalesNoMonetarios.Contains);
+                if (esSubtotal && palabras.Select(Numero).LastOrDefault(n => n is not null) is { } st)
+                    subtotal = st;
+                else if (esTotal && palabras.Select(Numero).LastOrDefault(n => n is not null) is { } t)
                     total = t;
                 continue;
             }
@@ -63,12 +77,34 @@ public static partial class LectorNotaPdf
 
         var avisos = new List<string> { "Se leyó del PDF: revisa que cada renglón tenga su cantidad e importe." };
         var suma = lineas.Sum(l => l.ImporteCentavos);
+        var tolerancia = Math.Max(100, suma / 200);
+        var subtotalCentavos = subtotal is { } stPesos ? LectorDocumentos.Centavos(stPesos) : (long?)null;
+        var subtotalCuadra = subtotalCentavos is > 0 && Math.Abs(subtotalCentavos.Value - suma) <= tolerancia;
         if (total is { } pesos && LectorDocumentos.Centavos(pesos) is var totalCentavos and > 0
-            && Math.Abs(totalCentavos - suma) > Math.Max(100, suma / 200))
+            && Math.Abs(totalCentavos - suma) > tolerancia)
         {
-            lineas = Repartir(lineas, totalCentavos);
-            avisos.Add($"Los renglones suman {Dinero(suma)} y la nota dice total {Dinero(totalCentavos)} (IVA o descuento): la diferencia se "
-                + "repartió en proporción en cada renglón.");
+            if (subtotalCuadra)
+            {
+                // El subtotal coincide con los renglones leídos: la diferencia hasta el total es IVA o descuento general.
+                lineas = Repartir(lineas, totalCentavos);
+                avisos.Add($"Los renglones suman {Dinero(suma)} y la nota dice total {Dinero(totalCentavos)} (IVA o descuento): la diferencia se "
+                    + "repartió en proporción en cada renglón.");
+            }
+            else if (subtotalCentavos is > 0)
+            {
+                avisos.Add($"Los renglones leídos suman {Dinero(suma)} y el subtotal de la nota dice {Dinero(subtotalCentavos.Value)}: probablemente "
+                    + "faltó leer algún renglón. No se repartió la diferencia; revisa la nota y captura lo que falte.");
+            }
+            else
+            {
+                avisos.Add($"Los renglones leídos suman {Dinero(suma)} y la nota dice total {Dinero(totalCentavos)}: no hay un subtotal que confirme "
+                    + "que se leyeron todos los renglones, así que no se repartió la diferencia. Revisa la nota.");
+            }
+        }
+        else if (subtotalCentavos is > 0 && !subtotalCuadra)
+        {
+            avisos.Add($"Los renglones leídos suman {Dinero(suma)} y el subtotal de la nota dice {Dinero(subtotalCentavos.Value)}: probablemente "
+                + "faltó leer algún renglón. Revisa la nota y captura lo que falte.");
         }
         return new DocumentoLeido(TipoDocumentoProveedor.Pdf, null, null, null, null, total is { } x ? LectorDocumentos.Centavos(x) : null, lineas, avisos);
     }

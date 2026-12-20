@@ -148,4 +148,32 @@ public class KardexTests
         Assert.Equal(_existencia.Cantidad, reconstruida.Cantidad);
         Assert.Equal(_existencia.CostoCentavos, reconstruida.CostoCentavos);
     }
+
+    [Fact]
+    public void Existencia_positiva_sin_valor_toma_el_costo_de_lo_que_entra()
+    {
+        Registrar(Compra(10, 0));
+        var entrada = Compra(10, 10000);
+
+        var correccion = Kardex.CorreccionAlEntrar(_existencia, entrada);
+
+        Assert.NotNull(correccion);
+        Assert.Equal(Cantidad.Cero, correccion.Cantidad);
+        Assert.Equal(10000, correccion.CostoCentavos);
+        Assert.Contains("sin valor", correccion.Motivo);
+        Registrar(entrada);
+        Registrar(correccion);
+        Assert.Equal(Cantidad.Piezas(20), _existencia.Cantidad);
+        Assert.Equal(20000, _existencia.CostoCentavos);
+        Assert.Equal(1000m, _existencia.CostoPromedio);
+    }
+
+    [Fact]
+    public void Existencia_positiva_sin_valor_con_entrada_sin_valor_no_corrige()
+    {
+        Registrar(Compra(10, 0));
+        var entrada = Compra(5, 0);
+
+        Assert.Null(Kardex.CorreccionAlEntrar(_existencia, entrada));
+    }
 }

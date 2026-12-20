@@ -204,10 +204,10 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
             // Los reportes (bajos en inventario y movimientos) solo leen: van también en el piloto. Y los traspasos por archivo
             // (2026-11-26): en el piloto son solo el documento, no mueven existencias. Y los conteos del celular (2026-11-27): en el
             // piloto no mueven existencias, dejan la lista de diferencias por capturar en eleventa. Las de las pantallas del «Interruptor con
-            // eleventa» («Agregar inventario», «Recibir mercancía» y «Compras y notas», además de «Recibir con factura») se ven siempre, también
-            // con él apagado: adentro se prende (terminar el puente, M8). Lo demás que mueve existencias (el conteo del día, las mermas, los
-            // ajustes, abrir un paquete y el conteo completo) sigue sin ofrecerse.
-            Assert.Equal(["Agregar", "Recibir", "Factura", "SoloEmparejar", "Traspasos", "Compras", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular",
+            // eleventa» («Agregar inventario», «Recibir mercancía», «Abrir un paquete» y «Compras y notas», además de «Recibir con factura») se ven siempre, también
+            // con él apagado: adentro se prende (terminar el puente, M8; PR 4). Lo demás que mueve existencias (el conteo del día, las mermas, los
+            // ajustes y el conteo completo) sigue sin ofrecerse.
+            Assert.Equal(["Agregar", "Recibir", "Factura", "SoloEmparejar", "Traspasos", "Paquete", "Compras", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular",
                 "Proveedores", "Movimientos"], await TarjetasAsync(p));
             Assert.Empty(p.Errores);
         }
