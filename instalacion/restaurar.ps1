@@ -173,7 +173,13 @@ function Carpeta-De-Respaldos {
     try {
         $texto = (Get-Content -LiteralPath $configuracion -Encoding UTF8 | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
         $json = $texto | ConvertFrom-Json
-        if ($json.Respaldos -and $json.Respaldos.Carpeta) { return [string]$json.Respaldos.Carpeta }
+        if ($json.Respaldos -and $json.Respaldos.Carpeta) {
+            $otra = ([string]$json.Respaldos.Carpeta).Trim()
+            if ($otra) {
+                if (-not [IO.Path]::IsPathRooted($otra)) { $otra = Join-Path $datos $otra }
+                return $otra
+            }
+        }
     } catch {
         Escribir "  (No se pudo leer $configuracion ($(Mensaje $_)): se buscan en $porOmision. Si estan en otra, -Carpeta.)" 'Yellow'
     }

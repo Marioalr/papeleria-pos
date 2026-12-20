@@ -1036,13 +1036,7 @@ public sealed class EnvioVentasEleventa(
             if (await RestauracionDeEleventa.DetencionAsync(db, ct) is not null)
                 return;
             pendientes = [];
-            // El catálogo (central-catalogo-unico.md, paso A3): un producto nuevo llega a eleventa antes que lo demás, así sus ventas ya no van
-            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas. Un departamento de antes de
-            // terminar el puente ya no se manda: se descarta (sección 5, «Solo en altas»).
-            var todos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct);
-            var yaEstan = await ConEleventaAsync(db, todos, ct);
-            foreach (var e in todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? 0
-                         : e.Tipo != TipoEnvioEleventa.Producto ? 1 : yaEstan.Contains(e.VarianteId!.Value) ? 2 : 0))
+            foreach (var e in await OrdenarPendientesAsync(db, ct))
                 pendientes.Add(new EnPendiente(e.Id, e.Tipo, e.VentaId, await CajaDeLaFilaAsync(db, e, ct)));
             // Un turno del puente que terminó se cierra al final de la vuelta (R-c, A11-61): aun con la bandeja vacía, antes va el respaldo del día.
             hayQueCerrar = pendientes.Count == 0 && await TerminoElDelPuenteAsync(db, ct);
@@ -1192,6 +1186,22 @@ public sealed class EnvioVentasEleventa(
         return false;
     }
 
+    /// <summary>
+    /// El orden de la bandeja (central-catalogo-unico.md, paso A3 y nota baja #362): primero los productos nuevos (para que sus ventas
+    /// no salgan como artículo común), después las ventas y demás operaciones con turno, luego los cambios de catálogo de ediciones reales
+    /// en el POS, y al final los renglones de la primera pasada que nadie tocó.
+    /// </summary>
+    internal static async Task<List<EnvioAEleventa>> OrdenarPendientesAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var todos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct);
+        var yaEstan = await ConEleventaAsync(db, todos, ct);
+        var editadas = await EditadasEnElPosAsync(db, todos, yaEstan, ct);
+        return todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? 0
+            : e.Tipo != TipoEnvioEleventa.Producto ? 1
+            : !yaEstan.Contains(e.VarianteId!.Value) ? 0
+            : editadas.Contains(e.Id) ? 2 : 3).ToList();
+    }
+
     /// <summary>De los productos del catálogo en la bandeja, los que eleventa ya tiene (su mapeo): sus cambios no detienen nada.</summary>
     private static async Task<HashSet<Guid>> ConEleventaAsync(PosDbContext db, IEnumerable<EnvioAEleventa> envios, CancellationToken ct)
     {
@@ -1201,6 +1211,58 @@ public sealed class EnvioVentasEleventa(
         var mapeadas = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == nameof(Nucleo.Catalogo.Variante))
             .Select(m => m.IdNuevo).Distinct().ToListAsync(ct);
         return mapeadas.Where(variantes.Contains).ToHashSet();
+    }
+
+    /// <summary>
+    /// De los cambios de producto que eleventa ya tiene, los envíos cuya variante (su producto, presentaciones, precios generales, códigos o
+    /// costo capturado) se guardó en el POS desde que entró a la bandeja (nota baja #362): se adelantan a los renglones de la primera pasada
+    /// que nadie tocó.
+    /// </summary>
+    private static async Task<HashSet<Guid>> EditadasEnElPosAsync(PosDbContext db, IEnumerable<EnvioAEleventa> envios, HashSet<Guid> yaEstan, CancellationToken ct)
+    {
+        var cambios = envios.Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId is { } v && yaEstan.Contains(v)).ToList();
+        if (cambios.Count == 0)
+            return [];
+        var variantesIds = cambios.Select(e => e.VarianteId!.Value).Distinct().ToList();
+        var ultimaPorVariante = new Dictionary<Guid, DateTime>();
+        void Anotar(Guid varianteId, DateTime fecha)
+        {
+            if (!ultimaPorVariante.TryGetValue(varianteId, out var previa) || fecha > previa)
+                ultimaPorVariante[varianteId] = fecha;
+        }
+        var productoDe = new Dictionary<Guid, Guid>();
+        foreach (var grupo in variantesIds.Chunk(500))
+        {
+            foreach (var v in await db.Variantes.AsNoTracking().Where(x => grupo.Contains(x.Id))
+                         .Select(x => new { x.Id, x.ProductoId, x.ModificadoUtc }).ToListAsync(ct))
+            {
+                productoDe[v.Id] = v.ProductoId;
+                Anotar(v.Id, v.ModificadoUtc);
+            }
+            foreach (var p in await db.Presentaciones.AsNoTracking().Where(x => grupo.Contains(x.VarianteId))
+                         .Select(x => new { x.VarianteId, x.ModificadoUtc }).ToListAsync(ct))
+                Anotar(p.VarianteId, p.ModificadoUtc);
+            foreach (var p in await db.Precios.AsNoTracking().Where(x => grupo.Contains(x.VarianteId) && x.SucursalId == null)
+                         .Select(x => new { x.VarianteId, x.ModificadoUtc }).ToListAsync(ct))
+                Anotar(p.VarianteId, p.ModificadoUtc);
+            foreach (var c in await (from cb in db.CodigosBarras.AsNoTracking()
+                                     join pr in db.Presentaciones.AsNoTracking() on cb.PresentacionId equals pr.Id
+                                     where grupo.Contains(pr.VarianteId)
+                                     select new { pr.VarianteId, cb.ModificadoUtc }).ToListAsync(ct))
+                Anotar(c.VarianteId, c.ModificadoUtc);
+            foreach (var c in await db.CostosCapturados.AsNoTracking().Where(x => grupo.Contains(x.VarianteId))
+                         .Select(x => new { x.VarianteId, x.FechaUtc }).ToListAsync(ct))
+                Anotar(c.VarianteId, c.FechaUtc);
+        }
+        var porProducto = productoDe.GroupBy(p => p.Value).ToDictionary(g => g.Key, g => g.Select(x => x.Key).ToList());
+        foreach (var grupo in porProducto.Keys.Chunk(500))
+            foreach (var p in await db.Productos.AsNoTracking().Where(x => grupo.Contains(x.Id))
+                         .Select(x => new { x.Id, x.ModificadoUtc }).ToListAsync(ct))
+                foreach (var vId in porProducto[p.Id])
+                    Anotar(vId, p.ModificadoUtc);
+
+        return cambios.Where(e => ultimaPorVariante.TryGetValue(e.VarianteId!.Value, out var ultima) && ultima >= e.CreadoUtc)
+            .Select(e => e.Id).ToHashSet();
     }
 
     /// <param name="Caja">La caja del POS en cuya fila va (<see cref="CajaDeLaFilaAsync"/>).</param>

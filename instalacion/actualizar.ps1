@@ -433,13 +433,15 @@ function Escribir-Nota([string]$fase) {
         "modo=$($servicio.Modo)",
         "caja=$(if ($cajaInstalada) { 'si' } else { 'no' })",
         "danada=$(if ($yaDanada) { 'si' } else { 'no' })",
+        "conservardanada=$(if ($script:conservarDanada) { 'si' } else { 'no' })",
         "desde=$desde",
         "arranco=$arranco",
         "conbase=$($script:conBase)",
         "apartada=$($script:apartada)",
         "base=$($script:estadoBase)",
-        "adelante=$($script:adelanteDe)",
-        'completa=si')
+        "adelante=$($script:adelanteDe)")
+    if ($script:conListaDeRespaldos) { $lineas += "respaldos=$($script:respaldosDeAntes -join '|')" }
+    $lineas += 'completa=si'
     $temporal = $notaNueva
     $bytes = $utf8.GetBytes(($lineas -join "`r`n") + "`r`n")
     $flujo = New-Object IO.FileStream -ArgumentList $temporal, ([IO.FileMode]::Create), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
@@ -498,11 +500,33 @@ function Bases-Guardadas {
     @($bases | Where-Object { $_.Length -gt 0 } | Sort-Object LastWriteTime -Descending)
 }
 
+# Los nombres de los respaldos que ya estaban antes de arrancar la versión nueva, para no depender solo de LastWriteTime si el reloj
+# de la PC retrocede.
+function Respaldos-Existentes {
+    $nombres = @(@(foreach ($carpeta in (Carpetas-De-Respaldos)) {
+        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*' | ForEach-Object { $_.Name }
+    }) | Select-Object -Unique)
+    if ($script:respaldosSinRevisar) {
+        $script:respaldosDeAntes = @()
+        $script:conListaDeRespaldos = $false
+    } else {
+        $script:respaldosDeAntes = $nombres
+        $script:conListaDeRespaldos = $true
+    }
+}
+$script:respaldosDeAntes = @()
+$script:conListaDeRespaldos = $false
+
 # Los respaldos de siempre (el del día, el de un corte, uno a mano) hechos después de $desde: solo los hace un servicio que ya arrancó y
 # trabajó con la base. El de antes de migrar no cuenta: lo hace también una versión que no llega a arrancar.
-function Respaldos-Despues([datetime]$desde) {
+function Respaldos-Despues([datetime]$desde, [switch]$SoloPorFecha) {
     @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
-        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*.db' | Where-Object { $_.LastWriteTime -gt $desde -and $_.Name -notlike "*-$antesDeMigrar-*" }
+        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*.db' | Where-Object {
+            $_.Name -notlike "*-$antesDeMigrar-*" -and (
+                (-not $SoloPorFecha -and $script:conListaDeRespaldos -and $script:respaldosDeAntes -notcontains $_.Name) -or
+                $_.LastWriteTime -gt $desde
+            )
+        }
     })
 }
 
@@ -510,7 +534,9 @@ function Respaldos-Despues([datetime]$desde) {
 # llegó a migrar la base.
 function Antes-De-Migrar-Despues([datetime]$desde) {
     @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
-        Get-ChildItem -LiteralPath $carpeta -File -Filter "pos-*-$antesDeMigrar-*.db" | Where-Object { $_.LastWriteTime -ge $desde }
+        Get-ChildItem -LiteralPath $carpeta -File -Filter "pos-*-$antesDeMigrar-*.db" | Where-Object {
+            ($script:conListaDeRespaldos -and $script:respaldosDeAntes -notcontains $_.Name) -or $_.LastWriteTime -ge $desde
+        }
     })
 }
 
@@ -972,12 +998,21 @@ function Restaurar-Base([string]$desde) {
         Copy-Item -LiteralPath $item.FullName -Destination $datos -Recurse -Force
         Asentar (Join-Path $datos $item.Name)
     }
+    if ($script:conservarDanada -and $script:apartada) {
+        $danadaApartada = Join-Path $script:apartada 'pos.db.danada'
+        $danadaJunto = Join-Path $datos 'pos.db.danada'
+        if ((Test-Path -LiteralPath $danadaApartada) -and -not (Test-Path -LiteralPath $danadaJunto)) {
+            Copy-Item -LiteralPath $danadaApartada -Destination $danadaJunto -Force
+            Asentar $danadaJunto
+        }
+    }
     $script:estadoBase = 'puesta'
     Anotar-La-Base
 }
 $script:apartada = $null
 $script:estadoBase = $null
 $script:apartadaDicha = $false
+$script:conservarDanada = $false
 
 # Hasta dónde se llegó con la base, en la nota. Si no se pudo escribir, se sigue (en esta corrida se sabe); se dice.
 function Anotar-La-Base {
@@ -996,7 +1031,12 @@ function Decir-Apartada {
 # hacer la de antes. El de antes de migrar se queda a la vista: es de la base de antes.
 function Apartar-Respaldos-Nuevos([datetime]$desde) {
     $nuevos = @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
-        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*' | Where-Object { $_.LastWriteTime -ge $desde -and $_.Name -notlike "*-$antesDeMigrar-*" }
+        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*' | Where-Object {
+            $_.Name -notlike "*-$antesDeMigrar-*" -and (
+                ($script:conListaDeRespaldos -and $script:respaldosDeAntes -notcontains $_.Name) -or
+                $_.LastWriteTime -ge $desde
+            )
+        }
     })
     if ($nuevos.Count -eq 0) { return }
     $aparte = Join-Path $script:respaldo 'respaldos-de-la-version-nueva'
@@ -1173,7 +1213,10 @@ function Arrancar-Y-Revisar {
     }
     $resultado = Esperar-Servicio $nueva ($MinutosDeEspera * 60)
     if (-not $resultado.Bien) { return (No-Contesto "no contesto con la version $nueva ($($resultado.Porque))") }
-    if ($resultado.Estado.avisoBase -and -not $yaDanada) { return (No-Contesto "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)") }
+    if ($resultado.Estado.avisoBase -and -not $yaDanada) {
+        $script:conservarDanada = $true
+        return (No-Contesto "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)")
+    }
     [pscustomobject]@{ Bien = $true; Porque = $null }
 }
 
@@ -1196,6 +1239,9 @@ function Decision([string]$que, [string]$porque) { [pscustomobject]@{ Que = $que
 #   'no'       nada de eso: la base no se migró; solo los programas, y la base se queda como está, con lo que tenga.
 # Que el servicio esté deshabilitado no prueba nada (pudo deshabilitarse a mano, o un restaurar.ps1 que se cortó), ni la edad de la nota.
 function Que-Pasa-Con-La-Base([datetime]$desde) {
+    if ((Get-Date) -lt $desde) {
+        return (Decision 'detener' 'el reloj de la PC retrocedio desde que empezo la actualizacion: no se puede saber si la version nueva trabajo con la base')
+    }
     $normales = @(Respaldos-Despues $desde)
     if ($normales.Count -gt 0) {
         return (Decision 'detener' "despues de esa vez un servicio hizo respaldos ($(Nombres $normales)): trabajo con la base que hay y pudo vender con ella")
@@ -1407,6 +1453,9 @@ function Retomar-La-Cortada($nota, [datetime]$escrita) {
     if (-not $script:inicioDelCambio) { $script:inicioDelCambio = if ($hayCarpeta) { (Get-Item -LiteralPath $script:respaldo).CreationTime } else { $escrita } }
     $script:arranque = Fecha-De $nota['arranco']
     $script:yaDanada = $nota['danada'] -eq 'si'
+    $script:conservarDanada = $nota['conservardanada'] -eq 'si'
+    $script:conListaDeRespaldos = $nota.ContainsKey('respaldos')
+    $script:respaldosDeAntes = if ($script:conListaDeRespaldos -and $nota['respaldos']) { @($nota['respaldos'] -split '\|' | Where-Object { $_ }) } else { @() }
     # Lo que se decidió de la base solo vale en una vuelta atrás; en «cambiando» se decide otra vez con lo que hay en el disco.
     $script:conBase = $null
     if ($script:fase -in $fasesDeRegreso -and $nota['conbase']) { $script:conBase = [string]$nota['conbase'] }
@@ -1452,6 +1501,9 @@ function Reiniciar-Para-Actualizar {
     $script:apartada = $null
     $script:estadoBase = $null
     $script:apartadaDicha = $false
+    $script:conservarDanada = $false
+    $script:respaldosDeAntes = @()
+    $script:conListaDeRespaldos = $false
     $script:retomando = $false
     $script:adelanteDe = $null
     $script:servicio = Servicio-Instalado
@@ -1634,9 +1686,13 @@ function Retomar-Si-Se-Corto {
             if ($decision.Que -eq 'detener') { Detener-O-Seguir "la vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) no termino" $decision.Porque; return }
             $script:conBase = if ($decision.Que -eq 'base') { 'si' } else { 'no' }
         } elseif ($script:conBase -eq 'si' -and $script:estadoBase -ne 'puesta') {
+            if ($lectura.Escrita -and (Get-Date) -lt $lectura.Escrita) {
+                Detener-O-Seguir "la vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) no termino" 'el reloj de la PC retrocedio desde el ultimo paso de la vuelta atras'
+                return
+            }
             # Este script deja el servicio deshabilitado toda la vuelta atrás: un respaldo de siempre de después de su último paso es de un
             # servicio que alguien arrancó a mano, y pudo vender con la base que había.
-            $despues = @(Respaldos-Despues $lectura.Escrita)
+            $despues = @(Respaldos-Despues $lectura.Escrita -SoloPorFecha)
             if ($despues.Count -gt 0) {
                 Detener-O-Seguir "la vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) no termino" "despues de cortarse, un servicio hizo respaldos ($(Nombres $despues)): alguien lo arranco y pudo vender con la base que hay"
                 return
@@ -1809,7 +1865,7 @@ try {
         if (-not (Test-Path -LiteralPath $base)) { Sin-La-Base }
         if (Test-Path -LiteralPath (Join-Path $datos 'pos.db.danada')) {
             $yaDanada = $true
-            if (-not $Forzar) { Terminar 'La base tiene el aviso de danada (pos.db.danada): primero se restaura el respaldo de antes del apagon (lo dice la franja de la caja). Actualizar no lo arregla; con -Forzar se actualiza igual.' }
+            if (-not $Forzar) { Terminar 'La base tiene el aviso de danada (pos.db.danada): primero se restaura un respaldo sano (lo dice la franja de la caja). Actualizar no lo arregla; con -Forzar se actualiza igual.' }
         }
         if ($servicio.Estado -eq 'Running') {
             $estadoAntes = $null
@@ -1941,10 +1997,12 @@ function Actualizar {
     $script:apartada = $null
     $script:estadoBase = $null
     $script:apartadaDicha = $false
+    $script:conservarDanada = $false
     # Lo que ya se cambió: es lo único que regresa la vuelta atrás.
     $script:cambiado = @{ Servicio = $false; Ruta = $false; Caja = $false }
     # El respaldo ya está completo: desde aquí, un corte se termina o se regresa con él.
     if ($servicio) {
+        Respaldos-Existentes
         try { Escribir-Nota 'cambiando' }
         catch { Regresar "no se pudo dejar la nota ${notaDeActualizacion} ($(Mensaje $_))" }
     }
