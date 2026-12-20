@@ -22,8 +22,8 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// <list type="bullet">
 /// <item>Productos › «Nuevo producto» con «¿Cuántas hay?» (en eleventa, «Hay»): Enter de casilla en casilla (código, nombre,
 /// marca, costo, precio, cuántas hay) y Ctrl+Enter guarda; lo que hay entra al inventario como un «Agregar inventario», al costo
-/// escrito. Con varias variantes, cada una con lo suyo. Sin el permiso «Agregar inventario», o en el piloto con eleventa, la
-/// casilla no sale.</item>
+/// escrito. Con varias variantes, cada una con lo suyo. Sin el permiso «Agregar inventario», la casilla no sale; en el piloto
+/// con eleventa sí sale (terminar el puente, §3.4, P3), porque lo que hay sale allá como existencia inicial.</item>
 /// <item>Inventario (F4): «Agregar inventario» es la primera tarjeta y el cursor está en ella; en su código, F10 abre «Buscar por
 /// nombre» con lo escrito, y ↓ y Enter eligen; quien ve los costos pasa con Enter de «Cuántos llegaron» al costo, y Enter ahí
 /// agrega.</item>
@@ -266,13 +266,14 @@ public sealed class InventarioDesdeElAltaTests(ServicioDePrueba servicio) : ICla
     }
 
     [Fact]
-    public async Task En_el_piloto_con_eleventa_no_sale_la_casilla_y_dice_por_que()
+    public async Task En_el_piloto_con_eleventa_si_sale_la_casilla_y_la_nota_del_piloto()
     {
         await using var piloto = Piloto();
         var c = await PrepararAsync(piloto);
         await using var p = await NuevoAsync(c, c.Encargado);
         await p.EsperarAsync(t => t.Contains(TrastiendaEnElPiloto.InventarioEnEleventa), "la nota del piloto");
-        Assert.False(await HayCasillaAsync(p, "ficha-hay"));
+        await p.EsperarElementoAsync("ficha-hay");
+        Assert.True(await HayCasillaAsync(p, "ficha-hay"));
         Assert.Empty(p.Errores);
     }
 

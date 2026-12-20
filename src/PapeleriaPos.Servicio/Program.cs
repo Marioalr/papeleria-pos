@@ -56,7 +56,12 @@ if (ModoCentral.Activo(builder.Configuration))
     // El cuadre de cada sucursal: cómo va, sus últimos 30 días y, solo si se pide con --con-importes, el corte de un día sobre su réplica.
     if (args is [PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo, .. var delCuadre])
         return await PapeleriaPos.Servicio.Central.CuadreEnLaConsola.CorrerAsync(builder.Configuration, delCuadre, Console.Out, Console.Error);
+    // Las cuentas del panel de consulta (docs/propuestas/central-panel.md, P1a): alta, contraseña de un solo uso, permisos por sucursal y rastro.
+    if (args is [PapeleriaPos.Servicio.Central.CuentasEnLaConsola.Verbo, .. var deCuentas])
+        return await PapeleriaPos.Servicio.Central.CuentasEnLaConsola.CorrerAsync(builder.Configuration, deCuentas, Console.Out, Console.Error);
     var central = ModoCentral.Armar(builder);
+    if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
+        ModoPrueba.DetenerAlCerrarEntrada(Console.OpenStandardInput(), central.Lifetime.StopApplication);
     // Como en la tienda: un trabajo de fondo que truena sale con 1, y systemd lo vuelve a arrancar (auditoría 2, A3-03).
     var caidosDelCentral = TrabajosDeFondoCaidos.Vigilar(central);
     await central.RunAsync();
@@ -64,7 +69,8 @@ if (ModoCentral.Activo(builder.Configuration))
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
 if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo
-        or PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo or PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo, ..])
+        or PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo or PapeleriaPos.Servicio.Central.CuadreEnLaConsola.Verbo
+        or PapeleriaPos.Servicio.Central.CuentasEnLaConsola.Verbo, ..])
 {
     await Console.Error.WriteLineAsync(PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.SinVerboEnLaTienda);
     return 2;
@@ -292,6 +298,7 @@ if (builder.Configuration.GetValue("Caja:ActualizacionPrueba", false))
 
 // Lo pesado del arranque (restaurar, revisar y migrar), como el primer trabajo de fondo: el host ya habló con Windows, que a los 30 s de no
 // oírlo da el arranque por fallido, y un error es una caída que Windows reintenta. Kestrel arranca al último: nadie entra a una base sin preparar.
+string? falloAlArrancar = null;
 builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor => new PreparacionAlArrancar(async ct =>
 {
     // Restaurar un respaldo: si se pidió, primero que nada (antes de revisar la base y de migrarla) se pone el respaldo y la base de
@@ -303,10 +310,19 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     prueba.PrepararBase();
     // Antes de migrar, la revisión rápida de la base (en cada arranque: auditoría 2, A12-09 d).
     var revision = proveedor.GetRequiredService<RevisionAlArrancar>();
-    revision.Revisar();
     using var alcance = proveedor.CreateScope();
-    var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
-    await revision.PrepararAsync(db, ct);
+    PosDbContext db;
+    try
+    {
+        revision.Revisar();
+        db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        await revision.PrepararAsync(db, ct);
+    }
+    catch (Exception ex) when (revision.MotivoDeNoArrancar(ex) is { } motivo)
+    {
+        falloAlArrancar = motivo;
+        throw;
+    }
     // La bandeja de lo que sube al central (docs/propuestas/central-subida-y-cuadre.md, paso 3): sus disparadores, después de migrar.
     // Sigue al enlace con el central (paso 5, EnlaceConElCentral.BandejaEncendida): encendida si la base está enlazada, y nunca en el modo
     // de prueba, cuya base no es la de la tienda. «Central:Bandeja» en false la apaga y en true la enciende sin enlace (el simulador, las
@@ -392,9 +408,16 @@ var caidos = TrabajosDeFondoCaidos.Vigilar(app);
 if (app.Services.GetRequiredService<IReinicioDelServicio>() is ReinicioComoServicioDeWindows reinicio)
     app.Lifetime.ApplicationStopped.Register(() => reinicio.AlDetenerse(alDetenerse.Detenido, caidos.Cual));
 app.Lifetime.ApplicationStopped.Register(alDetenerse.Detenido);
+using var paroDePrueba = new CancellationTokenSource();
+var enServicioSinBase = false;
 // La caja de la prueba arranca este servicio y, al cerrarse, le cierra la entrada: se detiene bien y quita la marca.
 if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
-    ModoPrueba.DetenerAlCerrarEntrada(Console.OpenStandardInput(), app.Lifetime.StopApplication);
+    ModoPrueba.DetenerAlCerrarEntrada(Console.OpenStandardInput(), () =>
+    {
+        paroDePrueba.Cancel();
+        if (!Volatile.Read(ref enServicioSinBase))
+            app.Lifetime.StopApplication();
+    });
 
 app.UsarRedCifrada();
 app.UseAntiforgery();
@@ -450,6 +473,14 @@ catch (OperationCanceledException) when (app.Lifetime.ApplicationStopping.IsCanc
 {
     // Lo detuvieron a media preparación (Windows ya lo deja: antes de avisarle, no). La marca se queda y el siguiente arranque revisa la base.
     app.Logger.LogWarning("El servicio se detuvo antes de terminar de preparar la base.");
+}
+catch (Exception) when (falloAlArrancar is not null && !paroDePrueba.IsCancellationRequested)
+{
+    app.Logger.LogWarning("La base no pudo arrancar: se queda contestando el aviso para las demás cajas.");
+    Volatile.Write(ref enServicioSinBase, true);
+    await app.DisposeAsync();
+    await ServicioSinBase.CorrerAsync(args, cadena, falloAlArrancar, paroDePrueba.Token);
+    return 0;
 }
 return caidos.Codigo;
 

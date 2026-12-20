@@ -43,6 +43,13 @@ public interface IPosParaImpresiones
 
     /// <summary>Si a esa hora (UTC) la tienda de la sucursal está cerrada: con la tienda cerrada no se avisa que la impresora no responde.</summary>
     bool FueraDeHorario(Guid sucursalId, DateTime utc);
+
+    /// <summary>
+    /// Lo que cuesta en el inventario de <paramref name="sucursalId"/> una hoja de cada variante ligada a un papel de la Configuración
+    /// (en pesos por hoja: costo promedio o, sin existencia, último costo de compra; auditoría 2, A8-05).
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, decimal>> CostosPapelPorHojaAsync(Guid sucursalId, IReadOnlyCollection<Guid> variantes, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, decimal>>(new Dictionary<Guid, decimal>());
 }
 
 /// <summary>Los avisos del módulo, por tipo: el POS decide si sale cada uno (la sucursal los apaga por separado) y por dónde.</summary>

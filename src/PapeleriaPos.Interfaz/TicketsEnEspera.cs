@@ -191,4 +191,37 @@ public static class ImpresionesDelTicket
             ? $"{linea.Descripcion} ({modulo.Count + controlPrint.Count})"
             : linea.Descripcion;
     }
+
+    /// <summary>
+    /// Nombres cortos de los trabajos dentro de «Impresiones (N)» o «Copias (N)», para que el cajero sepa cuáles están en el ticket (A2-06).
+    /// </summary>
+    public static string? NombresCortos(VentaLinea linea, IReadOnlyCollection<ImpresionPorCobrarDto> delModulo,
+        IReadOnlyCollection<TrabajoControlPrintDto> deControlPrint, IReadOnlyCollection<string>? conSuLinea = null)
+    {
+        if (linea.Descripcion is not (LineaDeImpresiones.Nombre or LineaDeImpresiones.NombreCopias))
+            return null;
+        var (modulo, controlPrint) = DeLaLinea(delModulo.Where(i => i.Servicio?.Clave is not { } clave || conSuLinea?.Contains(clave) != true
+            || i.Tipo == TipoTrabajoImpresion.Copia), deControlPrint, linea.EsCopias);
+        var nombres = modulo.Select(i => Corto(i.Documento))
+            .Concat(controlPrint.Select(t => Corto(t.Titulo)))
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToList();
+        if (nombres.Count == 0)
+            return null;
+        const int maxMostrados = 3;
+        return nombres.Count <= maxMostrados
+            ? string.Join(", ", nombres)
+            : $"{string.Join(", ", nombres.Take(maxMostrados))} y {nombres.Count - maxMostrados} más";
+    }
+
+    private static string Corto(string? documento)
+    {
+        if (string.IsNullOrWhiteSpace(documento))
+            return "";
+        var limpio = Path.GetFileNameWithoutExtension(documento.Trim().Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(limpio))
+            limpio = documento.Trim();
+        const int maxLargo = 22;
+        return limpio.Length <= maxLargo ? limpio : limpio[..(maxLargo - 1)].TrimEnd() + "…";
+    }
 }

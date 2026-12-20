@@ -1,0 +1,288 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo.Contratos
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Ventas · @Estado.Nombre</h1>
+            <a id="panel-volver-sucursal" href="@($"/sucursal/{Estado.SucursalId:D}")" class="liga-compacta">Resumen</a>
+        </div>
+
+        <nav class="pestanas-panel" aria-label="Consultas de @Estado.Nombre">
+            <a href="@($"/sucursal/{Estado.SucursalId:D}/ventas")" class="pestana activa" aria-current="page">Resumen</a>
+            <a href="@($"/sucursal/{Estado.SucursalId:D}/ventas/periodo")" class="pestana">Por período</a>
+        </nav>
+
+        <AlDia Estado="@Estado" />
+
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <p class="aviso-error" role="alert">@Error</p>
+        }
+
+        <form method="get" action="@($"/sucursal/{Estado.SucursalId:D}/ventas")" class="barra-filtros">
+            <div class="campo-filtro">
+                <label for="ventas-periodo">Período</label>
+                <select id="ventas-periodo" name="periodo" class="control-filtro">
+                    @foreach (var op in Periodos)
+                    {
+                        <option value="@op.Valor" selected="@(op.Tipo == Periodo)">@op.Etiqueta</option>
+                    }
+                </select>
+            </div>
+            <div class="campo-filtro">
+                <label for="ventas-fecha">Fecha</label>
+                <input id="ventas-fecha"
+                       type="date"
+                       name="fecha"
+                       value="@FechaInput"
+                       class="control-filtro"
+                       autofocus />
+            </div>
+            <button id="ventas-ver" type="submit" class="boton principal">Ver</button>
+        </form>
+
+        @if (Resultado is { } res)
+        {
+            var r = res.Reporte;
+            if (!string.IsNullOrEmpty(res.MensajeHistorial))
+            {
+                <p class="franja-al-dia aviso" role="status">@res.MensajeHistorial</p>
+            }
+            if (!string.IsNullOrEmpty(res.MensajeSinComparar))
+            {
+                <p class="franja-al-dia aviso" role="status">@res.MensajeSinComparar</p>
+            }
+
+            <section class="bloque-panel" aria-labelledby="titulo-totales">
+                <h2 id="titulo-totales" class="subtitulo-bloque">@EtiquetaRango(r)</h2>
+
+                <div class="cuadricula-kpi">
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">@(r.AhoraLocal is { } ah ? $"Vendido hoy, hasta las {ah:HH:mm}" : "Venta neta")</span>
+                        <strong class="kpi-valor">@VentasDelPanel.Pesos(r.Actual.VentaCentavos)</strong>
+                        @if (r.Compara && r.Anterior is { } ant)
+                        {
+                            <span class="kpi-detalle">Año anterior: @VentasDelPanel.Pesos(ant.VentaCentavos) (@VentasDelPanel.VariacionTexto(r.Actual.VentaCentavos, ant.VentaCentavos))</span>
+                        }
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Tickets</span>
+                        <strong class="kpi-valor">@r.Actual.Tickets.ToString("N0", EsMx)</strong>
+                        @if (r.Actual.TicketPromedioCentavos is { } prom)
+                        {
+                            <span class="kpi-detalle">Promedio: @VentasDelPanel.Pesos(prom)</span>
+                        }
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Devoluciones</span>
+                        <strong class="kpi-valor">@VentasDelPanel.Pesos(r.Actual.DevueltoCentavos)</strong>
+                        <span class="kpi-detalle">@r.Actual.Devoluciones.ToString("N0", EsMx) @(r.Actual.Devoluciones == 1 ? "devolución" : "devoluciones")</span>
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Cancelaciones</span>
+                        <strong class="kpi-valor">@VentasDelPanel.Pesos(r.Actual.CanceladosCentavos)</strong>
+                        <span class="kpi-detalle">@r.Actual.Cancelados.ToString("N0", EsMx) @(r.Actual.Cancelados == 1 ? "ticket" : "tickets")</span>
+                    </div>
+                    @if (r.Actual.DelHistorialTickets > 0)
+                    {
+                        <div class="kpi">
+                            <span class="kpi-etiqueta">De eleventa</span>
+                            <strong class="kpi-valor">@VentasDelPanel.Pesos(r.Actual.DelHistorialCentavos)</strong>
+                            <span class="kpi-detalle">@r.Actual.DelHistorialTickets.ToString("N0", EsMx) tickets</span>
+                        </div>
+                    }
+                    @if (r.ConUtilidad && r.Actual.Utilidad is { } util)
+                    {
+                        <div class="kpi">
+                            <span class="kpi-etiqueta">Utilidad</span>
+                            <strong class="kpi-valor">@VentasDelPanel.Pesos(util.UtilidadCentavos)</strong>
+                            @if (util.MargenCentesimas is { } m)
+                            {
+                                <span class="kpi-detalle">Margen: @((m / 100m).ToString("0.0", EsMx))%</span>
+                            }
+                        </div>
+                    }
+                </div>
+            </section>
+
+            <section class="bloque-panel" aria-labelledby="titulo-formas">
+                <h2 id="titulo-formas" class="subtitulo-bloque">Por forma de pago</h2>
+                @if (r.FormasDePago.Count == 0)
+                {
+                    <p class="nota">Sin cobros en el POS en este período.</p>
+                }
+                else
+                {
+                    <div class="tabla-envoltorio">
+                        <table class="tabla-panel">
+                            <thead>
+                                <tr>
+                                    <th>Forma</th>
+                                    <th class="num">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var f in r.FormasDePago)
+                                {
+                                    <tr>
+                                        <td>@VentasDelPanel.NombreForma(f.Forma)</td>
+                                        <td class="num">@VentasDelPanel.Pesos(f.Centavos)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+
+            <section class="bloque-panel" aria-labelledby="titulo-cajeros">
+                <h2 id="titulo-cajeros" class="subtitulo-bloque">Por cajero</h2>
+                @if (r.Cajeros.Count == 0)
+                {
+                    <p class="nota">Sin ventas por cajero en el POS en este período.</p>
+                }
+                else
+                {
+                    <div class="tabla-envoltorio">
+                        <table class="tabla-panel">
+                            <thead>
+                                <tr>
+                                    <th>Cajero</th>
+                                    <th class="num">Tickets</th>
+                                    <th class="num">Venta</th>
+                                    <th class="num">Dif. corte</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var c in r.Cajeros)
+                                {
+                                    <tr>
+                                        <td>@c.Nombre</td>
+                                        <td class="num">@c.Tickets.ToString("N0", EsMx)</td>
+                                        <td class="num">@VentasDelPanel.Pesos(c.VentaCentavos)</td>
+                                        <td class="num">@(c.Cortes > 0 ? VentasDelPanel.Pesos(c.DiferenciaCentavos) : "—")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+
+            <section class="bloque-panel" aria-labelledby="titulo-deptos">
+                <h2 id="titulo-deptos" class="subtitulo-bloque">Por departamento</h2>
+                @if (r.Departamentos.Count == 0)
+                {
+                    <p class="nota">Sin ventas en este período.</p>
+                }
+                else
+                {
+                    <div class="tabla-envoltorio">
+                        <table class="tabla-panel">
+                            <thead>
+                                <tr>
+                                    <th>Departamento</th>
+                                    <th class="num">Venta</th>
+                                    @if (r.Compara && r.Anterior is not null)
+                                    {
+                                        <th class="num">Año ant.</th>
+                                    }
+                                    @if (r.ConUtilidad)
+                                    {
+                                        <th class="num">Costo</th>
+                                        <th class="num">Utilidad</th>
+                                        <th class="num">Margen</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var d in r.Departamentos)
+                                {
+                                    <tr>
+                                        <td>@d.Nombre</td>
+                                        <td class="num">@VentasDelPanel.Pesos(d.VentaCentavos)</td>
+                                        @if (r.Compara && r.Anterior is not null)
+                                        {
+                                            <td class="num">@(d.AnteriorCentavos is { } antD ? VentasDelPanel.Pesos(antD) : "—")</td>
+                                        }
+                                        @if (r.ConUtilidad)
+                                        {
+                                            <td class="num">@(d.CostoCentavos is { } c ? VentasDelPanel.Pesos(c) : "—")</td>
+                                            <td class="num">@(d.UtilidadCentavos is { } u ? VentasDelPanel.Pesos(u) : "—")</td>
+                                            <td class="num">@(d.MargenCentesimas is { } m ? $"{(m / 100m).ToString("0.0", EsMx)}%" : "—")</td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+
+            <section class="bloque-panel" aria-labelledby="titulo-mas">
+                <h2 id="titulo-mas" class="subtitulo-bloque">Lo que más se vende</h2>
+                @if (r.MasVendidos.Count == 0)
+                {
+                    <p class="nota">Sin productos vendidos en este período.</p>
+                }
+                else
+                {
+                    <div class="tabla-envoltorio">
+                        <table class="tabla-panel">
+                            <thead>
+                                <tr>
+                                    <th>Producto</th>
+                                    <th class="num">Cantidad</th>
+                                    <th class="num">Venta</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in r.MasVendidos)
+                                {
+                                    <tr>
+                                        <td>@p.Nombre</td>
+                                        <td class="num">@VentasDelPanel.CantidadTexto(p.CantidadMilesimas, p.Unidad)</td>
+                                        <td class="num">@VentasDelPanel.Pesos(p.VentaCentavos)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+        }
+    </section>
+</Plantilla>
+
+@code {
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public PeriodoReporte Periodo { get; set; } = PeriodoReporte.Hoy;
+    [Parameter] public DateOnly? Fecha { get; set; }
+    [Parameter] public ReporteVentasDelPanel? Resultado { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    private static readonly (PeriodoReporte Tipo, string Valor, string Etiqueta)[] Periodos =
+    [
+        (PeriodoReporte.Hoy, "hoy", "Hoy"),
+        (PeriodoReporte.Semana, "semana", "Semana"),
+        (PeriodoReporte.Mes, "mes", "Mes"),
+        (PeriodoReporte.Anio, "anio", "Año"),
+    ];
+
+    private string Titulo => $"Ventas · {Estado.Nombre} · Panel del central";
+
+    private string FechaInput => (Fecha ?? Resultado?.Reporte.Desde)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+
+    private static string EtiquetaRango(ReporteVentasDto r) =>
+        r.Desde == r.Hasta
+            ? $"{VentasDelPanel.NombrePeriodo(r.Periodo)} · {r.Desde:dd/MM/yyyy}"
+            : $"{VentasDelPanel.NombrePeriodo(r.Periodo)} · {r.Desde:dd/MM/yyyy} al {r.Hasta:dd/MM/yyyy}";
+}

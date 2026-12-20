@@ -41,6 +41,7 @@ return args switch
     ["probar-impresora-tickets", .. var resto] => await ProbarImpresoraTicketsAsync(resto),
     ["probar-lector", .. var resto] => await ProbarLectorAsync(resto),
     ["simular-cajas", .. var resto] => await SimularCajasAsync(resto),
+    ["simular-central", .. var resto] => await SimularCentralAsync(resto),
     _ => Ayuda(),
 };
 
@@ -249,6 +250,12 @@ static int Ayuda()
               Con --bandeja-central (y --iniciar-servicio), el servicio lleva encendida la bandeja de lo que sube al central, para
               medir lo que cuesta en el cobro y el escaneo; el informe dice al final cuánto quedó por subir.
               Sale con 0 si cuadra, 1 si no cuadra o algo falló, 2 si no pudo empezar. scripts\simular-dia-pico.cmd lo abre.
+
+          simular-central --iniciar-servicio <PapeleriaPos.Servicio.exe o .dll> [--cajas 2] [--tickets 15] [--semilla 2026]
+                          [--sin-diferencia-sembrada] [--salida informe-central.md]
+              Paso 7 (docs/prueba-sucursales-linux.md): levanta el servidor central y dos sucursales simuladas, corta la red hacia el
+              central y de una caja durante la venta del día, espera a que todo suba, verifica el cuadre de ambas sucursales y confirma
+              que una diferencia sembrada en una réplica se detecte de forma explícita.
         """);
     return 1;
 }
@@ -899,6 +906,15 @@ static string? PedirOculto(string pregunta) => PinUsuario.LeerSinVerse(pregunta)
 
 static async Task<int> PrepararPruebaAsync(string[] args)
 {
+    if (args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("-h", StringComparer.OrdinalIgnoreCase))
+    {
+        Console.WriteLine("""
+            preparar-prueba [--salida prueba.db] [--ejemplos Ejemplos] [--reemplazar]
+                La base de la prueba con una persona real: la papelería ficticia con la caja y los usuarios de prueba,
+                un chat de Telegram simulado, impresiones por cobrar, y una factura XML y una nota PDF de ejemplo.
+            """);
+        return 0;
+    }
     var salida = Opcion(args, "--salida") ?? "prueba.db";
     var ejemplos = Opcion(args, "--ejemplos") ?? "Ejemplos";
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(salida))!);
@@ -1308,6 +1324,38 @@ static async Task<int> SimularCajasAsync(string[] args)
             Console.Error.WriteLine($"No se pudo borrar la carpeta temporal {carpeta}: {ex.Message}");
         }
     }
+}
+
+static async Task<int> SimularCentralAsync(string[] args)
+{
+    var ejecutable = Opcion(args, "--iniciar-servicio");
+    if (ejecutable is null)
+    {
+        Console.Error.WriteLine("Indica --iniciar-servicio <ruta de PapeleriaPos.Servicio>.");
+        return 2;
+    }
+    var cajas = int.TryParse(Opcion(args, "--cajas"), out var c) && c > 0 ? c : 2;
+    var tickets = int.TryParse(Opcion(args, "--tickets"), out var t) && t > 0 ? t : 15;
+    var semilla = int.TryParse(Opcion(args, "--semilla"), out var s) ? s : 2026;
+    var sembrar = !args.Contains("--sin-diferencia-sembrada");
+    var resultado = await SimuladorCentral.CorrerAsync(new OpcionesSimuladorCentral
+    {
+        Servicio = ejecutable,
+        CajasPorSucursal = cajas,
+        Tickets = tickets,
+        Semilla = semilla,
+        SembrarDiferencia = sembrar,
+    }, Console.Out);
+    var informe = SimuladorCentral.InformeMarkdown(resultado);
+    Console.WriteLine();
+    Console.WriteLine(informe);
+    if (Opcion(args, "--salida") is { } salida)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(salida))!);
+        await File.WriteAllTextAsync(salida, informe);
+        Console.WriteLine($"El informe quedó en {Path.GetFullPath(salida)}");
+    }
+    return resultado.Paso ? 0 : 1;
 }
 
 static string? Opcion(string[] args, string nombre)

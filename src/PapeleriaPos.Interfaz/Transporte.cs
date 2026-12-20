@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using PapeleriaPos.Nucleo.Contratos;
@@ -17,6 +18,9 @@ namespace PapeleriaPos.Interfaz;
 /// </param>
 public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDelCircuito? sesion)
 {
+    /// <summary>La versión de este binario (sin el hash de compilación), para compararla con la de la caja principal (A12-07).</summary>
+    public static string VersionActual { get; } =
+        typeof(Transporte).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
     /// <summary>
     /// Lo que dice la página (Productos, Inventario, un folio, Ventas del día) cuando lo escrito trae una CURP: las páginas enseñan el
     /// mensaje del error tal cual, así que nunca lleva lo escrito, y dice qué hacer en cualquiera de ellas.
@@ -362,7 +366,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
             sesion!.Perdida(error!.Codigo!, enviado.Sesion);
         throw new ErrorCaja(pidePin ? NoSeHizoPorElPin : error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
             ? "Hubo un problema al guardar esto y quedó anotado. Vuelve a intentarlo; si sigue igual, avísale al dueño."
-            : "Esta caja y el servicio no se entendieron (puede ser otra versión): avísale a quien instaló."), error?.Codigo)
+            : respuesta.StatusCode == HttpStatusCode.UpgradeRequired
+                ? "Esta caja y la principal tienen versiones distintas que no se entienden: actualiza la caja."
+                : "Esta caja y el servicio no se entendieron (puede ser otra versión): avísale a quien instaló."), error?.Codigo)
         {
             PreciosCambiados = precios,
             ControlPrint = controlPrint,

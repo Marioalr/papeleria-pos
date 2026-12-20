@@ -236,6 +236,7 @@ public static class ApiConteosDelCelular
                 .ToDictionaryAsync(e => e.VarianteId, e => e.Cantidad, ct);
             var variantes = await DelCatalogoAsync(db, conteo.Renglones.Select(r => r.VarianteId), ct);
             var yaContados = await YaContadosAsync(db, conteo, ct);
+            var enOtrasListas = conteo.Pendiente ? await EnOtrasListasAsync(db, conteo, ct) : new Dictionary<Guid, string>();
             return new ConteoPorRevisarDto(Recibido(conteo, nombres),
                 conteo.Renglones.OrderBy(r => r.Orden).Select(r =>
                 {
@@ -244,7 +245,8 @@ public static class ApiConteosDelCelular
                     // Lo que no se aplica (ya se contó después, no está en eleventa) ya dice por qué: el aviso no hace falta.
                     return new RenglonPorRevisarDto(r.VarianteId, r.Descripcion, v?.Codigo, v?.Unidad ?? UnidadBase.Pieza, r.Detalle, r.Contado.EnUnidades,
                         c.Desde.EnUnidades, hoy.GetValueOrDefault(r.VarianteId).EnUnidades, c.Superado, c.Aviso,
-                        c.Superado is null ? yaContados.GetValueOrDefault(r.VarianteId) : null);
+                        c.Superado is null ? yaContados.GetValueOrDefault(r.VarianteId) : null,
+                        c.Superado is null ? enOtrasListas.GetValueOrDefault(r.VarianteId) : null);
                 }).ToList(), !eleventa.Activo ? null : seManda ? SeMandaAEleventa : SeCapturaEnEleventa, sinLectura, eleventa.Activo && seManda);
         });
 
@@ -834,6 +836,43 @@ public static class ApiConteosDelCelular
                 .Where(o => o.Hora <= suHora && o.Hora >= suHora - YaContadoHace).MaxBy(o => o.Hora);
             if (ultima is not null)
                 resultado[id] = $"Ya se contó {Hora(ultima.Hora, db.Reloj)} con {ultima.Celular}: {Numero(ultima.Aceptado!.Value)}.";
+        }
+        return resultado;
+    }
+
+    /// <summary>
+    /// Otras listas del celular pendientes de revisar en la misma sucursal que también cuentan alguno de estos productos
+    /// (auditoría 2, A5-O04): avisa visiblemente al revisar, porque dos listas del mismo producto no se suman entre sí.
+    /// </summary>
+    internal static async Task<Dictionary<Guid, string>> EnOtrasListasAsync(PosDbContext db, ConteoDelCelular conteo, CancellationToken ct)
+    {
+        var ids = conteo.Renglones.Select(r => r.VarianteId).Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+        var otras = await (from r in db.ConteosDelCelularRenglones.AsNoTracking()
+                           join c in db.ConteosDelCelular.AsNoTracking() on r.ConteoId equals c.Id
+                           join celular in db.Cajas.AsNoTracking() on c.CelularId equals celular.Id
+                           where c.SucursalId == conteo.SucursalId && c.Id != conteo.Id
+                                 && c.Estado == EstadoConteoDelCelular.Recibida
+                                 && ids.Contains(r.VarianteId)
+                           orderby c.RecibidoUtc, c.Id
+                           select new { r.VarianteId, Celular = celular.Nombre, c.ContoId, r.Contado, c.ContadoUtc })
+            .ToListAsync(ct);
+        if (otras.Count == 0)
+            return [];
+        var contoIds = otras.Where(o => o.ContoId is not null).Select(o => o.ContoId!.Value).Distinct().ToList();
+        var usuarios = contoIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Usuarios.AsNoTracking().Where(u => contoIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
+        var resultado = new Dictionary<Guid, string>();
+        foreach (var g in otras.GroupBy(o => o.VarianteId))
+        {
+            var partes = g.Select(o =>
+            {
+                var quien = o.ContoId is { } uid && usuarios.TryGetValue(uid, out var u) ? $"{o.Celular} ({u})" : o.Celular;
+                return $"{quien}: {Numero(o.Contado)}, {Hora(o.ContadoUtc, db.Reloj)}";
+            });
+            resultado[g.Key] = $"Este producto también viene en la lista de {string.Join(" y ", partes)}.";
         }
         return resultado;
     }

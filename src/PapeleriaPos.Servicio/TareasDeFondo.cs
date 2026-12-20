@@ -67,13 +67,28 @@ public static class RutasServicio
             : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(cadenaConexion).DataSource)) ?? ".", "registros");
 
     /// <summary>
-    /// "respaldos", junto a la base, salvo que se configure otra carpeta (Respaldos:Carpeta). Para una copia fuera de este disco
-    /// (auditoría 2, A12-04) va además la segunda carpeta (<see cref="OpcionesRespaldos.SegundaCarpeta"/>).
+    /// "respaldos", junto a la base, salvo que se configure otra carpeta (Respaldos:Carpeta; si es relativa, se resuelve junto a la base,
+    /// igual que en los scripts). Para una copia fuera de este disco (auditoría 2, A12-04) va además la segunda carpeta
+    /// (<see cref="OpcionesRespaldos.SegundaCarpeta"/>).
     /// </summary>
     public static string CarpetaRespaldos(IConfiguration configuracion, string cadenaConexion) =>
-        configuracion["Respaldos:Carpeta"] is { Length: > 0 } carpeta
-            ? carpeta
+        configuracion["Respaldos:Carpeta"]?.Trim() is { Length: > 0 } carpeta
+            ? ResolverJuntoALaBase(carpeta, cadenaConexion)
             : Path.Combine(CarpetaDeLaBase(cadenaConexion), "respaldos");
+
+    private static string ResolverJuntoALaBase(string carpeta, string cadenaConexion)
+    {
+        if (Path.IsPathRooted(carpeta))
+            return carpeta;
+        try
+        {
+            return Path.GetFullPath(carpeta, CarpetaDeLaBase(cadenaConexion));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or System.Security.SecurityException)
+        {
+            return carpeta;
+        }
+    }
 
     /// <summary>
     /// El piloto: los respaldos que hace el puente de eleventa (Eleventa:CarpetaRespaldos), por omisión en
@@ -1338,11 +1353,13 @@ public sealed class RespaldoDiario : BackgroundService
 {
     private readonly ServicioRespaldos _respaldos;
     private readonly ILogger<RespaldoDiario> _log;
+    private readonly IServiceScopeFactory? _alcances;
 
-    public RespaldoDiario(ServicioRespaldos respaldos, IConfiguration configuracion, ILogger<RespaldoDiario> log)
+    public RespaldoDiario(ServicioRespaldos respaldos, IConfiguration configuracion, ILogger<RespaldoDiario> log, IServiceScopeFactory? alcances = null)
     {
         _respaldos = respaldos;
         _log = log;
+        _alcances = alcances;
         // Al crearse, antes de que arranque nada que atienda (el host crea todos sus trabajos de fondo antes de arrancar el primero).
         respaldos.Opciones = OpcionesRespaldos.De(configuracion, respaldos.Carpeta, respaldos.CarpetaDeLaBase);
         log.LogInformation("{Respaldos}", respaldos.Opciones.Resumen(respaldos.Carpeta, respaldos.Dias));
@@ -1363,7 +1380,9 @@ public sealed class RespaldoDiario : BackgroundService
             try
             {
                 // La del día y la de la segunda carpeta, cada hora como siempre (un respaldo que falla se reintenta a la hora).
-                if (ultimaVuelta is not { } vuelta || System.Diagnostics.Stopwatch.GetElapsedTime(vuelta) >= ServicioRespaldos.CadaHora - TimeSpan.FromMinutes(1))
+                var tocaHora = ultimaVuelta is not { } vuelta
+                    || System.Diagnostics.Stopwatch.GetElapsedTime(vuelta) >= ServicioRespaldos.CadaHora - TimeSpan.FromMinutes(1);
+                if (tocaHora)
                 {
                     ultimaVuelta = System.Diagnostics.Stopwatch.GetTimestamp();
                     await Task.Run(_respaldos.DiarioSiFalta, ct);
@@ -1372,6 +1391,8 @@ public sealed class RespaldoDiario : BackgroundService
                 }
                 // El de cada hora en el horario de la tienda, o el de rescate con la base dañada.
                 await Task.Run(_respaldos.CadaHoraSiToca, ct);
+                if (tocaHora)
+                    await MantenerAsync(ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1379,6 +1400,19 @@ public sealed class RespaldoDiario : BackgroundService
             }
         }
         while (await reloj.WaitForNextTickAsync(ct));
+    }
+
+    private async Task MantenerAsync(CancellationToken ct)
+    {
+        if (_alcances is null)
+            return;
+        await using var alcance = _alcances.CreateAsyncScope();
+        var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        await BaseDeDatos.MantenerAsync(db, ct);
+        if (alcance.ServiceProvider.GetService<CatalogoEnMemoria>() is { } catalogo)
+            await catalogo.MantenerLoMasVendidoAsync(db, ct);
+        if (GC.GetTotalMemory(forceFullCollection: false) >= 128L * 1024 * 1024)
+            Excel.LibroExcel.SoltarObjetosGrandes();
     }
 
     /// <summary>

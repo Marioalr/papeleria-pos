@@ -498,7 +498,8 @@ public sealed class LecturaEleventa(
         db.EnviosAEleventa.AsNoTracking()
             .Where(x => (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar)
                 && (x.Tipo == TipoEnvioEleventa.Venta || x.Tipo == TipoEnvioEleventa.Cancelacion || x.Tipo == TipoEnvioEleventa.Devolucion
-                    || x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa || x.Tipo == TipoEnvioEleventa.AjusteDeConteo || x.Tipo == TipoEnvioEleventa.Recepcion))
+                    || x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa || x.Tipo == TipoEnvioEleventa.AjusteDeConteo || x.Tipo == TipoEnvioEleventa.Recepcion
+                    || x.Tipo == TipoEnvioEleventa.AperturaDePaquete || x.Tipo == TipoEnvioEleventa.ExistenciaInicial))
             .MinAsync(x => (DateTime?)x.CreadoUtc, ct);
 
     /// <summary>Si la base que se lee es a la que escribió la bandeja (<see cref="BaseDeLaBandeja"/>): si la ruta cambió, lo que le escribió está en la otra.</summary>

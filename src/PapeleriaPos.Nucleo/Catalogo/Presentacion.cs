@@ -15,6 +15,12 @@ public class Presentacion : IVersionado
 
     public bool EsBase { get; set; }
 
+    /// <summary>
+    /// Falso cuando una caja se convirtió en producto propio en eleventa (terminar el puente, docs/propuestas/puente-terminacion.md, sección 4, M4):
+    /// no se borra (conserva su historia en ventas y compras), solo deja de ofrecerse.
+    /// </summary>
+    public bool Activa { get; set; } = true;
+
     public List<CodigoBarras> Codigos { get; set; } = [];
 
     public long Version { get; set; }

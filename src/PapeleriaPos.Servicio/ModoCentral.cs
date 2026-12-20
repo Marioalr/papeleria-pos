@@ -1,11 +1,14 @@
 using System.Net;
 using System.Reflection;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Nucleo.Central;
 using PapeleriaPos.Servicio.Central;
+using PapeleriaPos.Servicio.Central.Panel;
 
 namespace PapeleriaPos.Servicio;
 
@@ -45,6 +48,25 @@ public static class ModoCentral
     public const string Tienda = "Tienda";
 
     /// <summary>
+    /// El ajuste que enciende el panel mínimo de solo consulta (docs/propuestas/central-panel.md, «Apagado de fábrica»).
+    /// Sin él (o en <c>false</c>), el panel no existe.
+    /// </summary>
+    public const string ClavePanel = "Central:Panel";
+
+    /// <summary>El ajuste del certificado TLS (.pfx) cuando se enciende el panel.</summary>
+    public const string ClaveCertificado = "Central:Certificado";
+    public const string ClaveCertificadoClave = "Central:CertificadoClave";
+
+    /// <summary>Si el panel del central está encendido (<see cref="ClavePanel"/>). Apagado de fábrica.</summary>
+    public static bool PanelActivo(IConfiguration configuracion) => configuracion[ClavePanel] switch
+    {
+        null or "" => false,
+        var valor when bool.TryParse(valor, out var activo) => activo,
+        var valor => throw new InvalidOperationException(
+            $"«{ClavePanel}» dice «{valor}»: solo puede ser true o false (o no estar); así no arranca."),
+    };
+
+    /// <summary>
     /// Si <see cref="Clave"/> es «Central». Sin ella, o con «Tienda», es la tienda, como siempre. Cualquier otro valor («Centrl») no
     /// arranca (revisión del PR #263): un central con su modo mal escrito arrancaría como tienda, con su base, el 5080 abierto a toda la
     /// red y la confianza local. Por lo mismo, el servicio del sistema del central (paso 8) pone <c>PapeleriaPos__Modo=Central</c> en su
@@ -70,7 +92,8 @@ public static class ModoCentral
     /// <summary>Arma el central con lo que ya trae <paramref name="builder"/> (appsettings.json, servicio.json, el entorno).</summary>
     public static WebApplication Armar(WebApplicationBuilder builder)
     {
-        var urls = RevisarUrls(builder.Configuration["Central:Urls"] is { Length: > 0 } propias ? propias : UrlsPorOmision);
+        var panelActivo = PanelActivo(builder.Configuration);
+        var urls = RevisarUrls(builder.Configuration["Central:Urls"] is { Length: > 0 } propias ? propias : UrlsPorOmision, panelActivo);
         // Con «Kestrel:Endpoints» configurado, Kestrel no usa UseUrls (ni avisa): escucharía donde digan esos, sin revisar.
         if (builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
             throw new InvalidOperationException(
@@ -84,8 +107,28 @@ public static class ModoCentral
         // tiene el registro en archivos de la tienda: ahí no queda la nota de que el Visor no se pudo escribir.
         VisorSinFallas.Envolver(builder.Services);
 
+        X509Certificate2? certificadoPanel = null;
+        if (builder.Configuration[ClaveCertificado] is { Length: > 0 } rutaCertificado)
+        {
+            if (!File.Exists(rutaCertificado))
+                throw new InvalidOperationException($"«{ClaveCertificado}» apunta a «{rutaCertificado}», pero el archivo no existe; así no arranca.");
+            certificadoPanel = X509CertificateLoader.LoadPkcs12FromFile(rutaCertificado, builder.Configuration[ClaveCertificadoClave]);
+        }
+
         // El lote más grande que se acepta (el contrato): Kestrel corta antes lo que pase de ahí. La ruta lo vuelve a revisar al leer.
-        builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = ContratoDeSubida.BytesComprimidosMaximos);
+        builder.WebHost.ConfigureKestrel(o =>
+        {
+            o.Limits.MaxRequestBodySize = ContratoDeSubida.BytesComprimidosMaximos;
+            if (panelActivo || urls.Contains("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                o.ConfigureHttpsDefaults(tls =>
+                {
+                    tls.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+                    if (certificadoPanel is not null)
+                        tls.ServerCertificate = certificadoPanel;
+                });
+            }
+        });
 
         var carpeta = RutasServicio.CarpetaDeDatos(builder.Configuration);
         PrepararCarpeta(carpeta);
@@ -111,14 +154,22 @@ public static class ModoCentral
             p.GetRequiredService<ReceptorDeLotes>(), p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<CuadreDelCentral>>(),
             p.GetRequiredService<OpcionesDelCuadre>()));
         ApiCentral.AgregarLimites(builder.Services, builder.Configuration);
+        if (panelActivo)
+            PanelDelCentral.Agregar(builder, carpeta);
 
         var app = builder.Build();
+        if (certificadoPanel is not null)
+            app.Lifetime.ApplicationStopped.Register(certificadoPanel.Dispose);
         app.Logger.LogInformation("Papelería POS {Version} en modo central, escuchando en {Urls}; datos en {Carpeta}.", Version, urls, carpeta);
         foreach (var (sucursal, problema) in problemas)
             app.Logger.LogWarning("Réplica de la sucursal {Sucursal}: {Problema}", sucursal, problema);
         app.UseRateLimiter();
+        if (panelActivo)
+            PanelDelCentral.UsarMiddlewares(app);
         app.MapGet("/api/central/estado", () => new EstadoDelCentral(Nombre, Version));
         ApiCentral.Mapear(app);
+        if (panelActivo)
+            PanelDelCentral.Mapear(app);
         return app;
     }
 
@@ -152,9 +203,12 @@ public static class ModoCentral
     /// otra cosa, también un nombre de máquina («http://central:5080») o «*»; así no arranca. Devuelve la lista limpia, la que se le pasa a
     /// Kestrel.
     /// </summary>
-    public static string RevisarUrls(string urls)
+    public static string RevisarUrls(string urls) => RevisarUrls(urls, panelActivo: false);
+
+    public static string RevisarUrls(string urls, bool panelActivo)
     {
         var limpias = new List<string>();
+        var tieneHttps = false;
         foreach (var url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             BindingAddress direccion;
@@ -166,14 +220,24 @@ public static class ModoCentral
             {
                 throw new InvalidOperationException($"«Central:Urls» tiene «{url}», que no es una dirección: {ex.Message}", ex);
             }
+            if (!string.Equals(direccion.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(direccion.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"«Central:Urls» tiene «{url}»: solo se admite http:// o https://; así no arranca.");
+            }
             if (!EsConcreta(direccion.Host))
                 throw new InvalidOperationException(
                     $"«Central:Urls» tiene «{url}», que no es una dirección concreta: Kestrel escucharía en todas las redes de la máquina. El "
                     + "central escucha solo en su dirección de NetBird (por ejemplo http://100.64.0.10:5080) o en localhost; así no arranca.");
+            if (string.Equals(direccion.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                tieneHttps = true;
             limpias.Add(url);
         }
         if (limpias.Count == 0)
             throw new InvalidOperationException("«Central:Urls» no tiene ninguna dirección; así no arranca.");
+        if (panelActivo && !tieneHttps)
+            throw new InvalidOperationException(
+                $"Con «{ClavePanel}» encendido, «Central:Urls» debe incluir al menos una dirección «https://» (por ejemplo https://100.64.0.10:5443); así no arranca.");
         return string.Join(';', limpias);
     }
 

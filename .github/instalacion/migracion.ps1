@@ -45,9 +45,18 @@ function Con-Recuperacion-De-La-Tienda {
 }
 
 # El registro del servicio (registros\servicio-AAAA-MM-DD.log), todo junto. Cada paso mira solo lo que se escribió desde su corte.
-function Registro-Del-Servicio {
+function Todo-El-Registro-Del-Servicio {
     (@(Get-ChildItem -LiteralPath $Registros -File -Filter 'servicio-*.log' -ErrorAction SilentlyContinue | Sort-Object Name) |
         ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
+}
+
+# Misma firma que ayudas.ps1 para no taparla; sin argumentos (pasos de migración que todavía lo llaman sin ellos) devuelve todo el texto.
+function Registro-Del-Servicio([string]$carpeta, [datetime]$desde, [string]$Nombre = 'servicio') {
+    if (-not $PSBoundParameters.ContainsKey('carpeta')) { return (Todo-El-Registro-Del-Servicio) }
+    $archivos = @(Get-ChildItem -LiteralPath $carpeta -File -Filter "$Nombre-*.log" -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $desde } | Sort-Object Name)
+    $texto = @(foreach ($archivo in $archivos) { Get-Content -LiteralPath $archivo.FullName -Raw -Encoding UTF8 }) -join "`n"
+    [pscustomobject]@{ Archivos = $archivos; Texto = $texto }
 }
 
 # La marca de la migración, leída, o nada.
@@ -75,15 +84,16 @@ function Cortar-La-Actualizacion {
     Que ($null -ne (Esperar-Version '1.0.1' 120)) 'en la 1.0.1'
     Que (Marca revisar) 'con su base (la marca de antes de actualizar)'
     $script:corteUtc = [DateTime]::UtcNow
-    $script:registroDelCorte = (Registro-Del-Servicio).Length
+    $script:registroDelCorte = (Todo-El-Registro-Del-Servicio).Length
     $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
     Que $r.Vio 'se corto al ir a arrancar el servicio 1.0.2'
-    # Si alcanzó a arrancar el 1.0.2, el apagón lo termina de golpe y Windows lo cuenta como una caída (con su recuperación de entonces).
+    # Como-Tras-Un-Apagon le quita un momento las acciones de recuperación, termina el proceso si alcanzó a arrancar el 1.0.2 y vuelve a
+    # poner las del instalador para que Windows no deje pendiente arrancarlo solo; luego Sin-Recuperacion las quita mientras se prepara.
     Write-Host "    Al cortar, el servicio: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
     Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
     Que ((Version-De $ExeServicio) -eq '1.0.2' -and $null -ne (Nota-Tras-El-Corte)) 'con el servicio 1.0.2 ya puesto y la nota'
     Sin-Recuperacion
-    $script:registroAntes = (Registro-Del-Servicio).Length
+    $script:registroAntes = (Todo-El-Registro-Del-Servicio).Length
     (Respaldos)[-1].FullName
 }
 
@@ -100,7 +110,7 @@ function Como-Lo-Deja-Windows([string]$estado) {
     Que (Como-Tras-Un-Apagon) 'detenido'
     Set-Service -Name PapeleriaPos -StartupType Automatic
     Con-Recuperacion-De-La-Tienda
-    $registro = (Registro-Del-Servicio).Substring($script:registroAntes)
+    $registro = (Todo-El-Registro-Del-Servicio).Substring($script:registroAntes)
     $queDijo = $LoQueDice[$estado]
     Que ($registro -match [regex]::Escape($queDijo)) "el registro del servicio dice por que se detuvo ($estado)"
     Que ($registro -match [regex]::Escape('vuelve a correrlo, como administrador: con la actualización a medias, regresa')) 'y que volver a correr el instalador regresa la version de antes con su base'
@@ -139,7 +149,7 @@ function Contar-Lo-Que-Quedo([string]$corte, [datetime]$corrioUtc, [datetime]$te
         Write-Host '  Junto a la base:'
         Listar-Con-Horas $Datos
         Write-Host '  El registro del servicio desde el corte:'
-        foreach ($linea in ((Registro-Del-Servicio).Substring($script:registroDelCorte) -split "`r?`n")) { Write-Host "    $linea" }
+        foreach ($linea in ((Todo-El-Registro-Del-Servicio).Substring($script:registroDelCorte) -split "`r?`n")) { Write-Host "    $linea" }
         Write-Host '  Lo que dijo Windows del servicio desde el corte (UTC):'
         $desde = $script:corteUtc.ToLocalTime()
         $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -ErrorAction SilentlyContinue |

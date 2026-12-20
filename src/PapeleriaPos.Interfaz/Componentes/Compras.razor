@@ -4,6 +4,7 @@
    mercancía» o la de «Compras y notas» (respuesta 8 del dueño: van juntas). Sin él prendido, «Recibir mercancía» se ve pero no cuenta;
    en «Compras y notas» la nota se captura igual, y cerrar la compra lo pide (CompraAbierta). *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 <FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="Pantalla" Apagado="@Apagado" AlCambiar="AlCambiarElInterruptor" />
 
@@ -15,7 +16,7 @@ else if (_nueva)
 {
     <div class="dos-columnas">
         <label>Proveedor
-            <select @bind="_proveedor">
+            <select id="compra-proveedor" @bind="_proveedor">
                 <option value="">Elige el proveedor…</option>
                 @foreach (var p in _proveedores)
                 {
@@ -39,14 +40,14 @@ else if (_nueva)
         <p class="error">@_error</p>
     }
     <div class="acciones izquierda">
-        <button class="boton" @onclick="() => _nueva = false">Cancelar</button>
+        <button class="boton" @onclick="CancelarNueva">Cancelar</button>
         <button class="boton principal" disabled="@(_ocupado || SinInterruptor is not null)" @onclick="AbrirAsync">Empezar a contar</button>
     </div>
 }
 else
 {
     <div class="filtros-catalogo">
-        <button class="boton principal" @onclick="NuevaAsync">Recibir mercancía</button>
+        <button id="compras-nueva" class="boton principal" @onclick="NuevaAsync">Recibir mercancía</button>
         <button class="boton" @onclick="CargarAsync">Actualizar</button>
     </div>
     @if (_error is not null)
@@ -66,31 +67,34 @@ else
         <div class="resultados catalogo">
             <table>
                 <thead><tr><th>Folio</th><th>Fecha</th><th>Proveedor</th><th>Nota</th><th>Estado</th><th>Recibió</th><th class="num">Productos</th><th class="num">Total</th></tr></thead>
-                @foreach (var c in _compras)
+                @for (var i = 0; i < _compras.Count; i++)
                 {
-                    var compra = c;
-                    <tr class="@(c.Estado == EstadoCompra.Cancelada ? "inactivo" : "")" @onclick="() => _abierta = compra.Id">
-                        <td>@c.Folio</td>
-                        <td>@c.AbiertaLocal.ToString("dd/MM/yyyy HH:mm")</td>
-                        <td>@c.Proveedor</td>
-                        <td>@c.Documento</td>
+                    var indice = i;
+                    var compra = _compras[i];
+                    <tr id="compra-@indice" tabindex="0" class="@(compra.Estado == EstadoCompra.Cancelada ? "inactivo" : "")"
+                        @onclick="() => _abierta = compra.Id" @onkeydown="e => AlTeclear(e, indice, compra)">
+                        <td>@compra.Folio</td>
+                        <td>@compra.AbiertaLocal.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@compra.Proveedor</td>
+                        <td>@compra.Documento</td>
                         <td>
-                            @if (c.Estado is EstadoCompra.Recibiendo or EstadoCompra.PorCostear)
+                            @if (compra.Estado is EstadoCompra.Recibiendo or EstadoCompra.PorCostear)
                             {
-                                <span class="etiqueta">@Textos.Estado(c.Estado)</span>
+                                <span class="etiqueta">@Textos.Estado(compra.Estado)</span>
                             }
                             else
                             {
-                                @Textos.Estado(c.Estado)
+                                @Textos.Estado(compra.Estado)
                             }
                         </td>
-                        <td>@c.Recibio</td>
-                        <td class="num">@c.Productos</td>
-                        <td class="num">@(c.TotalCentavos is { } t ? Formato.Dinero(t) : "")</td>
+                        <td>@compra.Recibio</td>
+                        <td class="num">@compra.Productos</td>
+                        <td class="num">@(compra.TotalCentavos is { } t ? Formato.Dinero(t) : "")</td>
                     </tr>
                 }
             </table>
         </div>
+        <p class="nota">Toca una compra, o recórrela con las flechas y ábrela con Enter.</p>
     }
 }
 
@@ -127,13 +131,50 @@ else
     private string _documento = "";
     private bool _ocupado;
     private string? _error;
+    private string? _enfocar;
+
+    private string SelectorLista => _compras is { Count: > 0 } ? "#compra-0" : "#compras-nueva";
 
     protected override async Task OnInitializedAsync()
     {
         await CargarAsync();
         if (EmpezarARecibir)
             await NuevaAsync();
+        else
+            _enfocar = SelectorLista;
     }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is not { } selector)
+            return;
+        _enfocar = null;
+        await Js.EnfocarAsync(selector);
+    }
+
+    private async Task AlTeclear(KeyboardEventArgs e, int indice, CompraResumenDto compra)
+    {
+        switch (e.Key)
+        {
+            case "Enter" or " ":
+                _abierta = compra.Id;
+                break;
+            case "ArrowDown" when _compras is not null && indice < _compras.Count - 1:
+                await Js.EnfocarAsync($"#compra-{indice + 1}");
+                break;
+            case "ArrowUp" when indice > 0:
+                await Js.EnfocarAsync($"#compra-{indice - 1}");
+                break;
+            case "Home" when _compras is { Count: > 0 }:
+                await Js.EnfocarAsync("#compra-0");
+                break;
+            case "End" when _compras is { Count: > 0 }:
+                await Js.EnfocarAsync($"#compra-{_compras.Count - 1}");
+                break;
+        }
+    }
+
+    private void CancelarNueva() => (_nueva, _enfocar) = (false, SelectorLista);
 
     private async Task CargarAsync()
     {
@@ -154,7 +195,7 @@ else
         try
         {
             _proveedores = await Cliente.ProveedoresAsync();
-            (_proveedor, _documento, _nueva) = ("", "", true);
+            (_proveedor, _documento, _nueva, _enfocar) = ("", "", true, "#compra-proveedor");
         }
         catch (ErrorCaja ex)
         {
@@ -188,7 +229,10 @@ else
 
     private async Task VolverAsync()
     {
+        var anterior = _abierta;
         _abierta = null;
         await CargarAsync();
+        var indice = anterior is { } id && _compras is not null ? _compras.FindIndex(c => c.Id == id) : -1;
+        _enfocar = indice >= 0 ? $"#compra-{indice}" : SelectorLista;
     }
 }

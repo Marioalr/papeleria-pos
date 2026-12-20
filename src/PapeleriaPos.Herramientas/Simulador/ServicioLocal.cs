@@ -43,7 +43,7 @@ public sealed class ServicioLocal : IAsyncDisposable
     /// </param>
     /// <param name="bandejaDelCentral">Con la bandeja de lo que sube al central encendida (sus disparadores), para medir lo que cuesta.</param>
     public static async Task<ServicioLocal> IniciarAsync(string ejecutable, string baseDeDatos, string carpeta, int? nucleos = null,
-        bool bandejaDelCentral = false, CancellationToken ct = default)
+        bool bandejaDelCentral = false, bool prueba = true, bool centralActivo = false, CancellationToken ct = default)
     {
         var ruta = Path.GetFullPath(ejecutable);
         if (!File.Exists(ruta))
@@ -63,8 +63,8 @@ public sealed class ServicioLocal : IAsyncDisposable
                  {
                      $"--Urls=http://127.0.0.1:{puerto}", $"--Caja:Servicio=http://127.0.0.1:{puerto}",
                      $"--ConnectionStrings:Pos=Data Source={Path.GetFullPath(baseDeDatos)}",
-                     // Dice que es de prueba (api/estado) y se detiene bien al cerrarle la entrada.
-                     "--Prueba:Activa=true", "--Prueba:DetenerAlCerrarEntrada=true",
+                     // Dice si es de prueba (api/estado) y se detiene bien al cerrarle la entrada.
+                     $"--Prueba:Activa={(prueba ? "true" : "false")}", "--Prueba:DetenerAlCerrarEntrada=true",
                      // Nada hacia afuera: ni Telegram, ni eleventa, ni la red de la tienda, ni la impresora.
                      "--Telegram:Activo=false", "--Eleventa:Activo=false", "--Eleventa:Escribir=false", "--Descubrimiento:Activo=false",
                      "--Impresora:Vigilar=false", $"--Respaldos:Carpeta={Path.Combine(Path.GetFullPath(carpeta), "respaldos")}",
@@ -72,6 +72,8 @@ public sealed class ServicioLocal : IAsyncDisposable
             info.ArgumentList.Add(argumento);
         if (bandejaDelCentral)
             info.ArgumentList.Add("--Central:Bandeja=true");
+        if (centralActivo)
+            info.ArgumentList.Add("--Central:Activo=true");
         info.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         if (nucleos is { } cuantos)
             info.Environment["DOTNET_PROCESSOR_COUNT"] = cuantos.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -120,6 +122,70 @@ public sealed class ServicioLocal : IAsyncDisposable
             {
                 await servicio.DisposeAsync();
                 throw new InvalidOperationException($"El servicio no contestó en 2 minutos; lo que escribió está en {rutaRegistro}.");
+            }
+            await Task.Delay(250, ct);
+        }
+    }
+
+    /// <summary>Arranca el servicio en modo Central (<c>--PapeleriaPos:Modo=Central</c>) con sus datos en <paramref name="carpetaCentral"/>.</summary>
+    public static async Task<ServicioLocal> IniciarCentralAsync(string ejecutable, string carpetaCentral, CancellationToken ct = default)
+    {
+        var ruta = Path.GetFullPath(ejecutable);
+        if (!File.Exists(ruta))
+            throw new InvalidOperationException($"No existe el servicio «{ruta}»: compílalo primero (dotnet build src/PapeleriaPos.Servicio -c Release).");
+        Directory.CreateDirectory(carpetaCentral);
+        var puerto = PuertoLibre();
+        var url = new Uri($"http://127.0.0.1:{puerto}/");
+        var dll = ruta.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+        var info = new ProcessStartInfo(dll ? "dotnet" : ruta)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(ruta)!,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        if (dll)
+            info.ArgumentList.Add(ruta);
+        foreach (var argumento in new[]
+                 {
+                     $"--Urls=http://127.0.0.1:{puerto}",
+                     "--PapeleriaPos:Modo=Central",
+                     $"--Datos:Carpeta={Path.GetFullPath(carpetaCentral)}",
+                     "--Prueba:DetenerAlCerrarEntrada=true",
+                 })
+            info.ArgumentList.Add(argumento);
+        info.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
+        var rutaRegistro = Path.Combine(carpetaCentral, "central.log");
+        var registro = new StreamWriter(rutaRegistro, append: false, new UTF8Encoding(false)) { AutoFlush = true };
+        var proceso = new Process { StartInfo = info };
+        proceso.OutputDataReceived += (_, e) => Anotar(registro, e.Data);
+        proceso.ErrorDataReceived += (_, e) => Anotar(registro, e.Data is null ? null : $"(error) {e.Data}");
+        if (!proceso.Start())
+            throw new InvalidOperationException("No se pudo arrancar el central.");
+        proceso.BeginOutputReadLine();
+        proceso.BeginErrorReadLine();
+        var servicio = new ServicioLocal(proceso, url, registro, rutaRegistro);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var limite = Stopwatch.StartNew();
+        while (true)
+        {
+            if (proceso.HasExited)
+            {
+                await servicio.DisposeAsync();
+                throw new InvalidOperationException($"El central se cerró al arrancar (código {proceso.ExitCode}); lo que escribió está en {rutaRegistro}.");
+            }
+            try
+            {
+                using var _ = await http.GetAsync(url, ct);
+                return servicio;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                // Todavía no contesta.
+            }
+            if (limite.Elapsed > TimeSpan.FromMinutes(2))
+            {
+                await servicio.DisposeAsync();
+                throw new InvalidOperationException($"El central no contestó en 2 minutos; lo que escribió está en {rutaRegistro}.");
             }
             await Task.Delay(250, ct);
         }
@@ -288,5 +354,31 @@ public static class BaseDePrueba
             await PreparacionPrueba.PrepararAsync(db, Path.Combine(carpeta, "ejemplos"), ct);
         }
         return $"la papelería ficticia de un año (semilla {opciones.Semilla}), con la caja, los usuarios y los clientes de la prueba";
+    }
+
+    /// <summary>Arma una base ficticia propia para una sucursal del simulador del central, con semilla y nombre propios.</summary>
+    public static async Task<string> PrepararSucursalAsync(string ruta, int semilla, string nombreSucursal, string claveSucursal, string carpeta,
+        TextWriter salida, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(ruta))!);
+        salida.WriteLine($"Armando la base de «{nombreSucursal}» (semilla {semilla})…");
+        var opciones = new OpcionesFicticios { Semilla = semilla };
+        var datos = GeneradorFicticios.Generar(opciones);
+        var cierre = new DateTimeOffset(HoraMexico.AUtc(opciones.UltimoDia.ToDateTime(new TimeOnly(22, 0))));
+        await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")) { Reloj = new RelojFijo(cierre) })
+        {
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
+            await GuardadoLote.GuardarAsync(datos, db, ct);
+            var sucursal = await db.Sucursales.SingleAsync(ct);
+            sucursal.Nombre = nombreSucursal;
+            sucursal.Clave = claveSucursal;
+            await db.SaveChangesAsync(ct);
+        }
+        await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")))
+        {
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
+            await PreparacionPrueba.PrepararAsync(db, Path.Combine(carpeta, "ejemplos"), ct);
+        }
+        return $"{nombreSucursal} (semilla {semilla})";
     }
 }

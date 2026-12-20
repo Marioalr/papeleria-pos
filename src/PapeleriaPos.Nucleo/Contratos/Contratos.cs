@@ -1362,17 +1362,22 @@ public sealed record MinimoYMaximoDto(long? MinimoMilesimas, long? MaximoMilesim
 /// cero: sin inventario. Al leer la ficha no viene.
 /// </param>
 /// <param name="NombreEnEleventa">
-/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (terminar el puente, sección 1): la ficha lo enseña
-/// de solo lectura, «En eleventa: …». Vacío si todavía no está allá o la lectura no lo ha traído. Al guardar no se lee.
+/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (de solo lectura, «En eleventa: …») o el nombre
+/// que llevará allá al darla de alta mientras no haya habido primer intento (editable, hasta 255 letras; terminar el puente, secciones 1 y 3.1).
 /// </param>
 /// <param name="EnEleventa">
 /// En el piloto, ya está en eleventa (tenga o no su candado): el código de su pieza no cambia desde aquí, ni con el interruptor con eleventa
 /// prendido, porque allá es la llave del producto (terminar el puente, sección 7). Se le pueden agregar otros.
 /// </param>
+/// <param name="AltaIntentada">
+/// Ya hubo un primer intento de alta en eleventa (<c>Variante.HoraDelAltaUtc</c> llena): el <paramref name="NombreEnEleventa"/> ya está fijo
+/// y no se puede editar.
+/// </param>
 public sealed record VarianteFichaDto(
     Guid? Id, string Descripcion, UnidadBase Unidad, bool Activa, IReadOnlyList<PresentacionFichaDto> Presentaciones, IReadOnlyList<PrecioFichaDto> Precios,
     decimal? Existencia = null, decimal? CostoPromedioCentavos = null, IReadOnlyList<ProveedorFichaDto>? Proveedores = null, bool DeEleventa = false,
-    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false);
+    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false,
+    bool AltaIntentada = false);
 
 /// <summary>La ficha de un producto en F3: lo que se edita junto (el producto, sus variantes, presentaciones, códigos y precios).</summary>
 /// <param name="Marca">Por nombre: si no existe, se da de alta.</param>
@@ -1403,8 +1408,12 @@ public sealed record OpcionCatalogoDto(Guid Id, string Nombre);
 /// El precio de menudeo de cada una (centavos, lo que paga el cliente por la unidad: la hoja), para precargar con él lo que se cobra por
 /// hoja de ese papel al elegirlo (el dueño, 2026-11-22). Un servicio de antes no lo manda.
 /// </param>
+/// <param name="DeLaConfiguracion">
+/// Para P en F2, sin departamento de papel (el dueño, 2026-12-02: «limitar la tecla P cuando la sucursal no tiene departamento de papel»): las
+/// variantes son solo los productos de los papeles de la Configuración de esa impresora, no todo el catálogo.
+/// </param>
 public sealed record PapelesDelInventarioDto(IReadOnlyList<string> Departamentos, IReadOnlyList<OpcionCatalogoDto> Variantes,
-    IReadOnlyDictionary<Guid, long>? Precios = null);
+    IReadOnlyDictionary<Guid, long>? Precios = null, bool DeLaConfiguracion = false);
 
 /// <summary>
 /// Lo que cuesta el producto de un papel (el dueño, 2026-11-30: al elegirlo en la Configuración, que se precarguen sus costos): por unidad (la
@@ -1575,7 +1584,8 @@ public sealed record SolicitudOrdenDeCompra(Guid UsuarioId, Guid? OrdenId);
 
 /// <param name="CantidadMilesimas">Paquetes que se abren, en la unidad del paquete.</param>
 /// <param name="CantidadDestinoMilesimas">Piezas que salieron de todos, en la unidad de la pieza.</param>
-public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas);
+/// <param name="Id">Id de la apertura (lo pone la caja): un segundo intento con el mismo Id regresa lo ya abierto sin repetirlo (A13-04).</param>
+public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas, Guid? Id = null);
 
 public sealed record AperturaDto(DateTime FechaLocal, string Origen, decimal Cantidad, string Destino, decimal CantidadDestino, string Usuario);
 

@@ -405,7 +405,7 @@
     private bool _guardado;
     private string? _error;
     private string? _aviso;
-    private string? _enfocar;
+    private string? _enfocar = "#traspaso-nuevo";
 
     private bool SinEmpatar => _recibo.Any(f => f.VarianteId is null && f.Milesimas > 0);
 

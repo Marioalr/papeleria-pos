@@ -1904,7 +1904,9 @@
             var informativa = typeof(Configuracion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
             var (numero, cambio) = informativa.Split('+') is [var n, var c, ..] ? (n, c[..Math.Min(7, c.Length)]) : (informativa, null);
             var texto = $"Clip · Papelería POS {numero}{(cambio is null ? "" : $" · cambio {cambio}")}";
-            return _versionPrincipal is { } principal && principal != numero ? $"{texto} · la caja principal tiene la {principal}" : texto;
+            return !string.IsNullOrWhiteSpace(_versionPrincipal) && _versionPrincipal != numero
+                ? $"{texto} · versión distinta: la caja principal tiene la {_versionPrincipal}"
+                : texto;
         }
     }
 }

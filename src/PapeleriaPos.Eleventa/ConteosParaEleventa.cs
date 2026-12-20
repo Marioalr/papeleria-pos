@@ -90,6 +90,8 @@ public static class ConteosParaEleventa
             return new(null, NoEstaEnEleventa);
         var delPos = await db.ConteosDelCelularRenglones.AsNoTracking().Where(x => x.VarianteId == r.VarianteId && x.AjusteEleventa != null)
             .Select(x => x.AjusteEleventa!.Value).ToListAsync(ct);
+        delPos.AddRange(await db.ExistenciasInicialesEnEleventa.AsNoTracking().Where(x => x.VarianteId == r.VarianteId && x.AjusteEleventa != null)
+            .Select(x => x.AjusteEleventa!.Value).ToListAsync(ct));
         return new(new AjusteParaEleventa(producto, diferencia.EnUnidades, HoraMexico.ALocal(marca), HoraMexico.ALocal(contado), delPos), null);
     }
 
@@ -276,6 +278,11 @@ public static class KardexDeEleventa
             .Select(e => e.TicketEleventa!.Value).ToListAsync(ct);
         var deConteos = ajustes.Count == 0 ? [] : await db.ConteosDelCelularRenglones.AsNoTracking()
             .Where(r => r.AjusteEleventa != null && ajustes.Contains(r.AjusteEleventa.Value)).Select(r => r.AjusteEleventa!.Value).ToListAsync(ct);
+        var deAperturas = ajustes.Count == 0 ? [] : await db.AperturasEnEleventa.AsNoTracking()
+            .Where(a => (a.AjusteOrigenEleventa != null && ajustes.Contains(a.AjusteOrigenEleventa.Value))
+                || (a.AjusteDestinoEleventa != null && ajustes.Contains(a.AjusteDestinoEleventa.Value)))
+            .Select(a => new { a.AjusteOrigenEleventa, a.AjusteDestinoEleventa }).ToListAsync(ct);
+        var ajustesDelPos = deConteos.Concat(deAperturas.SelectMany(a => new[] { a.AjusteOrigenEleventa, a.AjusteDestinoEleventa }).OfType<int>()).ToHashSet();
         var idas = tickets.Count == 0 ? [] : await db.Set<DevolucionDeEleventa>().AsNoTracking().Where(d => tickets.Contains(d.TicketEleventa))
             .Select(d => new { d.TicketEleventa, d.FechaUtc }).ToListAsync(ct);
         var recibos = leido.Renglones.Where(r => r.Recibo is not null).Select(r => r.Recibo!.Value).Distinct().ToList();
@@ -293,7 +300,7 @@ public static class KardexDeEleventa
                                                                 && e.Estado != EstadoEnvioEleventa.Descartada
                                                                 && (r.MarcaUtc >= desde || e.Estado == EstadoEnvioEleventa.AMano && e.CreadoUtc >= aMano)
                                                             select new { Producto = r.ProductoEleventa!.Value, r.MarcaUtc, e.Estado }).ToListAsync(ct);
-        return new LoDelPosEnElKardex(delPuente.ToHashSet(), deConteos.ToHashSet(),
+        return new LoDelPosEnElKardex(delPuente.ToHashSet(), ajustesDelPos,
             idas.Select(i => (i.TicketEleventa, RestauracionDeEleventa.Marca(i.FechaUtc))).ToHashSet(), deRecepciones.ToHashSet(),
             recepciones.Where(r => r.Estado != EstadoEnvioEleventa.AMano).Select(r => (r.Producto, AlSegundo(HoraMexico.ALocal(r.MarcaUtc)))).ToHashSet(),
             recepciones.Where(r => r.Estado == EstadoEnvioEleventa.AMano).Select(r => r.Producto).ToHashSet());

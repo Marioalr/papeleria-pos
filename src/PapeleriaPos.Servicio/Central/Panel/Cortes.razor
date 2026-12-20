@@ -1,0 +1,170 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo.Contratos
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Cortes · @Estado.Nombre</h1>
+            <a id="cortes-volver-sucursal" href="@($"/sucursal/{Estado.SucursalId:D}")" class="liga-compacta">Volver a @Estado.Nombre</a>
+        </div>
+
+        <AlDia Estado="@Estado" />
+
+        <nav class="nav-consulta" aria-label="Consultas de cortes">
+            <a id="cortes-ir-dia"
+               href="@($"/sucursal/{Estado.SucursalId:D}/corte-del-dia?fecha={FechaTexto}")"
+               class="liga-compacta">Ver corte del día</a>
+        </nav>
+
+        @if (!Estado.PuedeAbrirConsultas)
+        {
+            <p class="nota">Las consultas de esta sucursal todavía no se pueden abrir.</p>
+        }
+        else
+        {
+            <form method="get" action="@($"/sucursal/{Estado.SucursalId:D}/cortes")" class="filtro-linea filtro-multiple">
+                <div class="campo">
+                    <label for="cortes-fecha">Fecha</label>
+                    <input id="cortes-fecha"
+                           name="fecha"
+                           type="date"
+                           value="@FechaTexto"
+                           max="@HoyTexto"
+                           autofocus />
+                </div>
+                <div class="campo">
+                    <label for="cortes-caja">Caja</label>
+                    <select id="cortes-caja" name="caja">
+                        <option value="">Todas</option>
+                        @if (Historial is { } hCaja)
+                        {
+                            @foreach (var op in hCaja.Cajas)
+                            {
+                                <option value="@op.Id.ToString("D")" selected="@(CajaSeleccionada == op.Id)">@op.Nombre</option>
+                            }
+                        }
+                    </select>
+                </div>
+                <div class="campo">
+                    <label for="cortes-cajero">Cajero</label>
+                    <select id="cortes-cajero" name="cajero">
+                        <option value="">Todos</option>
+                        @if (Historial is { } hCajero)
+                        {
+                            @foreach (var op in hCajero.Cajeros)
+                            {
+                                <option value="@op.Id.ToString("D")" selected="@(CajeroSeleccionado == op.Id)">@op.Nombre</option>
+                            }
+                        }
+                    </select>
+                </div>
+                <button id="cortes-ver" type="submit" class="boton principal">Ver</button>
+            </form>
+
+            @if (!string.IsNullOrEmpty(Error))
+            {
+                <p class="aviso-error" role="alert">@Error</p>
+            }
+            else if (Historial is { } historial)
+            {
+                @if (historial.Piloto)
+                {
+                    <p class="etiquetas-estado">
+                        <span class="etiqueta">Corta en eleventa</span>
+                    </p>
+                }
+
+                <section class="bloque-consulta" aria-label="Turnos y cortes">
+                    <h2>Turnos del @historial.Fecha.ToString("dd/MM/yyyy", EsMx)</h2>
+                    @if (historial.Turnos.Count == 0)
+                    {
+                        <p class="nota">No hay turnos para ese filtro en este día.</p>
+                    }
+                    else
+                    {
+                        <ul class="lista-turnos">
+                            @foreach (var t in historial.Turnos)
+                            {
+                                <li class="item-turno">
+                                    <div class="encabezado-sucursal">
+                                        <strong>@t.Caja · @t.Cajero</strong>
+                                        <span class="nota-chica">@t.AbiertoLocal.ToString("dd/MM HH:mm", EsMx) – @(t.CerradoLocal is { } fin ? fin.ToString("dd/MM HH:mm", EsMx) : "abierto")</span>
+                                    </div>
+
+                                    @if (t.CorteEnEleventa)
+                                    {
+                                        <p class="nota-chica">Corte en eleventa: lo contado y la diferencia están allá.</p>
+                                    }
+                                    else if (t.Corte is null)
+                                    {
+                                        <p class="nota-chica">Turno abierto (sin corte Z todavía).</p>
+                                    }
+                                    else
+                                    {
+                                        var c = t.Corte;
+                                        <dl class="resumen-grid">
+                                            <div><dt>Esperado</dt><dd>@Dinero(c.EsperadoCentavos)</dd></div>
+                                            <div><dt>Contado</dt><dd>@(c.ContadoCentavos is { } cont ? Dinero(cont) : "—")</dd></div>
+                                            <div><dt>Diferencia</dt><dd>@(c.DiferenciaCentavos is { } dif ? Dinero(dif) : "—")</dd></div>
+                                            <div><dt>Ventas</dt><dd>@c.Ventas</dd></div>
+                                            <div><dt>Fondo</dt><dd>@Dinero(c.FondoCentavos)</dd></div>
+                                            <div><dt>Efectivo ventas</dt><dd>@Dinero(c.EfectivoVentasCentavos)</dd></div>
+                                            <div><dt>Tarjeta</dt><dd>@Dinero(c.TarjetaCentavos)</dd></div>
+                                            <div><dt>Transferencia</dt><dd>@Dinero(c.TransferenciaCentavos)</dd></div>
+                                            <div><dt>Crédito</dt><dd>@Dinero(c.CreditoCentavos)</dd></div>
+                                            <div><dt>Entradas</dt><dd>@Dinero(c.EntradasCentavos)</dd></div>
+                                            <div><dt>Salidas</dt><dd>@Dinero(c.SalidasCentavos)</dd></div>
+                                            <div><dt>Devoluciones</dt><dd>@Dinero(c.DevolucionesCentavos)</dd></div>
+                                            @if (c.Abonos > 0)
+                                            {
+                                                <div><dt>Abonos (@c.Abonos)</dt><dd>@Dinero(c.AbonosEfectivoCentavos + c.AbonosTarjetaCentavos + c.AbonosTransferenciaCentavos)</dd></div>
+                                            }
+                                            @if (c.Cancelaciones > 0)
+                                            {
+                                                <div><dt>Cancelaciones</dt><dd>@c.Cancelaciones</dd></div>
+                                            }
+                                        </dl>
+                                        <p class="nota-chica">
+                                            Corte hecho el @c.FechaLocal.ToString("dd/MM/yyyy HH:mm", EsMx) por @c.RealizadoPor.
+                                            @if (c.EntradasCanceladas > 0 || c.SalidasCanceladas > 0)
+                                            {
+                                                <span> Canceladas: @c.EntradasCanceladas entradas, @c.SalidasCanceladas salidas.</span>
+                                            }
+                                        </p>
+                                        @if (c.EnContingencia)
+                                        {
+                                            <p class="etiquetas-estado"><span class="etiqueta">En contingencia</span></p>
+                                        }
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+            }
+        }
+    </section>
+</Plantilla>
+
+@code {
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public HistorialCortesDto? Historial { get; set; }
+    [Parameter] public DateOnly FechaSeleccionada { get; set; }
+    [Parameter] public DateOnly Hoy { get; set; }
+    [Parameter] public Guid? CajaSeleccionada { get; set; }
+    [Parameter] public Guid? CajeroSeleccionado { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private string Titulo => $"Cortes · {Estado.Nombre} · Panel del central";
+    private string FechaTexto => FechaSeleccionada.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private string HoyTexto => Hoy.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string Dinero(long centavos) => (centavos / 100m).ToString("C2", EsMx);
+}

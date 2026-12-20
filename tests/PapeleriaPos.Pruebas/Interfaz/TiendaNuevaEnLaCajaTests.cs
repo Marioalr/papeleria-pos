@@ -357,6 +357,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         var (texto, elementos) = await p.LeerAsync();
         Assert.True(texto.Contains("La única caja", StringComparison.Ordinal) && !elementos.Any(e => e.Atributos.GetValueOrDefault("type") is "password"),
             $"Pide el PIN antes de decir que es «La única caja»:\n{texto}");
+        Assert.DoesNotContain("·  ·", texto);
         Assert.Contains(TiendaNueva.UnaSolaCaja, texto);
         Assert.Empty(p.Errores);
     }

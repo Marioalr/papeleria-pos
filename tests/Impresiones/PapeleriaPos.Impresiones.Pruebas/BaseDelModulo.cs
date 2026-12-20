@@ -120,4 +120,17 @@ public sealed class PosDePrueba : IPosParaImpresiones
             EnLaCaja.Remove(clave);
         return Task.CompletedTask;
     }
+
+    /// <summary>Costo por hoja (en pesos) de cada variante ligada al inventario, para pruebas del módulo.</summary>
+    public Dictionary<Guid, decimal> CostosPapel { get; } = [];
+
+    public Task<IReadOnlyDictionary<Guid, decimal>> CostosPapelPorHojaAsync(Guid sucursalId, IReadOnlyCollection<Guid> variantes,
+        CancellationToken ct = default)
+    {
+        IReadOnlyDictionary<Guid, decimal> resultado = variantes
+            .Where(CostosPapel.ContainsKey)
+            .Distinct()
+            .ToDictionary(v => v, v => CostosPapel[v]);
+        return Task.FromResult(resultado);
+    }
 }

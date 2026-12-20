@@ -49,7 +49,7 @@ public static class ApiImpresiones
         {
             var registro = ImpresionesDelPos.Registro(db);
             var trabajos = await registro.PorCobrarAsync(sucursalId, todas: todas == true);
-            var costos = await registro.CostosAsync(sucursalId);
+            var costos = await registro.CostosPorImpresoraAsync(sucursalId);
             var veCosto = await VeCostoAsync(db, usuarioId);
             var nombres = await NombresAsync(db, trabajos);
             var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
@@ -133,16 +133,29 @@ public static class ApiImpresiones
         // vendida»; el costo de lo que regresa, solo con el permiso.
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones/papeles", (Guid sucursalId, PosDbContext db) =>
             ImpresionesDelPos.Registro(db).PapelesAsync(sucursalId));
-        // El papel es uno del inventario (2026-11-30): de los departamentos de papel, o cualquiera si todavía no hay.
+        // Lo que P ofrece para esa impresión: con departamentos de papel, sus productos; sin ellos (el dueño, 2026-12-02: «limitar la tecla P»), solo
+        // los productos de los papeles de la Configuración de su impresora, nunca todo el catálogo.
+        api.MapGet("/impresiones/{id:guid}/papeles-del-inventario", async (Guid id, PosDbContext db) =>
+        {
+            var catalogo = new RegistroCatalogo(db);
+            return await catalogo.HayDepartamentoDePapelAsync()
+                ? await catalogo.PapelesAsync()
+                : await catalogo.PapelesDeLaConfiguracionAsync(await ImpresionesDelPos.Registro(db).ProductosDePapelAsync(id));
+        });
+        // El papel es uno del inventario (2026-11-30): de los departamentos de papel o, si todavía no hay, uno de los papeles de la Configuración.
         api.MapPost("/impresiones/{id:guid}/papel", async (Guid id, SolicitudPapelImpresion s, PosDbContext db) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
+            var catalogo = new RegistroCatalogo(db);
+            if (s.VarianteId != Guid.Empty && !await catalogo.HayDepartamentoDePapelAsync()
+                && !(await registro.ProductosDePapelAsync(id)).Contains(s.VarianteId))
+                throw new ArgumentException(SinDepartamentoDePapel);
             // Sin producto: vuelve al papel de la Configuración (revisión del PR #258).
             var trabajo = s.VarianteId == Guid.Empty
                 ? await registro.VolverAlPapelDeLaConfiguracionAsync(id)
-                : await registro.CambiarPapelAsync(id, await new RegistroCatalogo(db).PapelAsync(s.VarianteId)
+                : await registro.CambiarPapelAsync(id, await catalogo.PapelAsync(s.VarianteId)
                     ?? throw new ArgumentException("Ese producto no es un papel del inventario (o ya no está activo)."));
-            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
+            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosDelTrabajoAsync(trabajo),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
 
@@ -151,7 +164,7 @@ public static class ApiImpresiones
         {
             var registro = ImpresionesDelPos.Registro(db);
             var trabajo = await registro.SoloLoQueSalioAsync(id);
-            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
+            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosDelTrabajoAsync(trabajo),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
 
@@ -170,7 +183,7 @@ public static class ApiImpresiones
             var sucursalId = quedan[0].SucursalId;
             var nombres = await NombresAsync(db, quedan);
             var veCosto = await VeCostoAsync(db, s.UsuarioId);
-            var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId);
+            var costos = await ImpresionesDelPos.Registro(db).CostosPorImpresoraAsync(sucursalId);
             var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
             return quedan.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras)).ToList();
         });
@@ -238,7 +251,7 @@ public static class ApiImpresiones
         {
             var trabajo = await ImpresionesDelPos.Cotizaciones(db).CobrarLoCotizadoAsync(id, s.LoCotizado);
             var registro = ImpresionesDelPos.Registro(db);
-            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
+            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosDelTrabajoAsync(trabajo),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
 
@@ -253,7 +266,7 @@ public static class ApiImpresiones
         {
             var registro = ImpresionesDelPos.Registro(db);
             var trabajo = await registro.RegistrarCopiasAsync(s);
-            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), false, await registro.CostosAsync(trabajo.SucursalId),
+            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), false, await registro.CostosDelTrabajoAsync(trabajo),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
 
@@ -378,6 +391,19 @@ public static class ApiImpresiones
             return await ImpresionesDelPos.Impresora(db).AplicarCalibracionAsync(impresora);
         });
 
+        // Reinicia la ventana de medición de calibración desde ahora (auditoría 2, A8-04): conserva los factores que ya estaban aplicados.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresoras/{numero:int}/calibracion/reiniciar", async (Guid sucursalId, int numero,
+            SolicitudCalibracion s, PosDbContext db, ControlPrintEnElServicio controlPrint) =>
+        {
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, null, AccionControlada.ConfigurarImpresora);
+            var impresora = await ImpresoraAsync(db, sucursalId, numero);
+            SinControlPrint(impresora, controlPrint);
+            control.Registrar(sucursalId, null, s.UsuarioId, AccionControlada.ConfigurarImpresora,
+                $"Reinició la medición de calibración de «{impresora.Nombre}»");
+            return await ImpresionesDelPos.Impresora(db).ReiniciarCalibracionAsync(impresora);
+        });
+
         // La calibración escrita a mano (2026-11-28, el dueño: para no esperar a que se junten los datos; por ejemplo, la que midió Control
         // Print): quien entró con «Configurar la impresora». Con Control Print, la 1 se calibra allá. Lo que se puso va a la bitácora.
         api.MapPut("/sucursales/{sucursalId:guid}/impresoras/{numero:int}/calibracion", async (Guid sucursalId, int numero, SolicitudCalibracionAMano s,
@@ -497,6 +523,19 @@ public static class ApiImpresiones
             var impresora = (await servicio.PrimeraAsync(sucursalId, crear: true))!;
             SinControlPrint(impresora, controlPrint);
             return await servicio.AplicarCalibracionAsync(impresora);
+        });
+
+        api.MapPost("/sucursales/{sucursalId:guid}/impresora/calibracion/reiniciar", async (Guid sucursalId, SolicitudCalibracion s,
+            PosDbContext db, ControlPrintEnElServicio controlPrint) =>
+        {
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, null, AccionControlada.ConfigurarImpresora);
+            var servicio = ImpresionesDelPos.Impresora(db);
+            var impresora = (await servicio.PrimeraAsync(sucursalId, crear: true))!;
+            SinControlPrint(impresora, controlPrint);
+            control.Registrar(sucursalId, null, s.UsuarioId, AccionControlada.ConfigurarImpresora,
+                $"Reinició la medición de calibración de «{impresora.Nombre}»");
+            return await servicio.ReiniciarCalibracionAsync(impresora);
         });
 
         // ── Los costos (Configuración › Impresoras e impresiones, 2026-10-31) ──
@@ -648,7 +687,7 @@ public static class ApiImpresiones
     internal static async Task<List<ImpresionPorCobrarDto>> PorCobrarDeAsync(PosDbContext db, Guid sucursalId, Guid usuarioId, List<TrabajoImpresion> trabajos,
         IProductosDeLosServicios? productos = null)
     {
-        var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId);
+        var costos = await ImpresionesDelPos.Registro(db).CostosPorImpresoraAsync(sucursalId);
         var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
         var servicios = await ServiciosAsync(db, trabajos, productos);
         var nombres = await NombresAsync(db, trabajos);
@@ -658,9 +697,13 @@ public static class ApiImpresiones
 
     internal static ImpresionPorCobrarDto PorCobrar(TrabajoImpresion t, Dictionary<Guid, string> nombres, bool veCosto, CostSettings costos,
         Func<Guid?, string?> impresoras, Func<TrabajoImpresion, ServicioDeImpresionDto?>? servicios = null) =>
+        PorCobrar(t, nombres, veCosto, _ => costos, impresoras, servicios);
+
+    internal static ImpresionPorCobrarDto PorCobrar(TrabajoImpresion t, Dictionary<Guid, string> nombres, bool veCosto,
+        Func<TrabajoImpresion, CostSettings> costosPorTrabajo, Func<Guid?, string?> impresoras, Func<TrabajoImpresion, ServicioDeImpresionDto?>? servicios = null) =>
         new(t.Id, t.Documento, t.Pc, HoraMexico.ALocal(t.ImpresoUtc), t.Paginas, t.Caras, t.Color, t.Tamano, t.PrecioCentavos,
             t.AtendioId is { } a ? nombres.GetValueOrDefault(a) : null, null, t.Nota,
-            veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
+            veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costosPorTrabajo(t)),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
             t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
             servicios?.Invoke(t), null, t.Hojas, ApiPrecioDeImpresiones.Dto(t, nombres), t.NumeroDelDia, t.PapelProducto,
@@ -684,7 +727,7 @@ public static class ApiImpresiones
     {
         var registro = ImpresionesDelPos.Registro(db);
         var trabajos = await registro.PorCobrarAsync(sucursalId, ct: ct);
-        var costos = await registro.CostosAsync(sucursalId, ct);
+        var costos = await registro.CostosPorImpresoraAsync(sucursalId, ct);
         var nombres = await NombresAsync(db, trabajos);
         var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId, ct);
         return [.. trabajos.Select(t => PorCobrar(t, nombres, veCosto: false, costos, impresoras))];
@@ -696,13 +739,17 @@ public static class ApiImpresiones
     {
         if (trabajos.Count == 0)
             return [];
-        var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId, ct);
+        var costos = await ImpresionesDelPos.Registro(db).CostosPorImpresoraAsync(sucursalId, ct);
         var nombres = await NombresAsync(db, trabajos);
         var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId, ct);
         return [.. trabajos.Select(t => PorCobrar(t, nombres, veCosto: false, costos, impresoras))];
     }
 
     /// <summary>El papel de una impresora, con lo que dijo ella en su última lectura (si se quedó sin papel, sus bandejas).</summary>
+    /// <summary>P sin departamento de papel, con un producto que no es de los papeles de la Configuración (el dueño, 2026-12-02).</summary>
+    public const string SinDepartamentoDePapel =
+        "Sin departamento de papel, P solo elige uno de los papeles de la Configuración de esa impresora que tienen su producto del inventario.";
+
     private static async Task<PapelImpresoraDto> PapelAsync(PosDbContext db, Impresora impresora, VigilanciaImpresora vigilancia)
     {
         var papel = ImpresionesDelPos.Papel(db);

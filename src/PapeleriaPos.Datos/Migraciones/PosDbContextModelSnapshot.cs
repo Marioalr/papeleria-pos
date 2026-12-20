@@ -1430,6 +1430,11 @@ namespace PapeleriaPos.Datos.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("Activa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
                     b.Property<bool>("EsBase")
                         .HasColumnType("INTEGER");
 
@@ -4308,6 +4313,60 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.ToTable("Usuarios");
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.AperturaEleventa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("AjusteDestinoEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AjusteOrigenEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CantidadDestino")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CantidadOrigen")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("DestinoId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("EnvioId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("MarcaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OrigenId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ProductoDestinoEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProductoOrigenEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AjusteDestinoEleventa");
+
+                    b.HasIndex("AjusteOrigenEleventa");
+
+                    b.HasIndex("DestinoId");
+
+                    b.HasIndex("EnvioId")
+                        .IsUnique();
+
+                    b.HasIndex("MarcaUtc");
+
+                    b.HasIndex("OrigenId");
+
+                    b.ToTable("AperturasEnEleventa", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.BaseDeLaBandeja", b =>
                 {
                     b.Property<int>("Id")
@@ -4656,6 +4715,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("AperturaPaqueteId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("CajeroEleventa")
                         .HasColumnType("INTEGER");
 
@@ -4739,6 +4801,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AperturaPaqueteId")
+                        .IsUnique();
+
                     b.HasIndex("CompraId")
                         .IsUnique();
 
@@ -4775,6 +4840,45 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasIndex("Estado", "CreadoUtc");
 
                     b.ToTable("EnviosAEleventa", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.ExistenciaInicialEleventa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("AjusteEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Cantidad")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("EnvioId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("MarcaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ProductoEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("VarianteId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AjusteEleventa");
+
+                    b.HasIndex("EnvioId")
+                        .IsUnique();
+
+                    b.HasIndex("VarianteId");
+
+                    b.HasIndex("MarcaUtc", "ProductoEleventa")
+                        .IsUnique();
+
+                    b.ToTable("ExistenciasInicialesEnEleventa", (string)null);
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.FolioRepetidoEnEleventa", b =>
@@ -6396,6 +6500,27 @@ namespace PapeleriaPos.Datos.Migraciones
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.AperturaEleventa", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Variante", null)
+                        .WithMany()
+                        .HasForeignKey("DestinoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", null)
+                        .WithMany()
+                        .HasForeignKey("EnvioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Variante", null)
+                        .WithMany()
+                        .HasForeignKey("OrigenId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.Cobro", b =>
                 {
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.Venta", null)
@@ -6490,6 +6615,11 @@ namespace PapeleriaPos.Datos.Migraciones
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", b =>
                 {
+                    b.HasOne("PapeleriaPos.Nucleo.Inventario.AperturaPaquete", null)
+                        .WithMany()
+                        .HasForeignKey("AperturaPaqueteId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PapeleriaPos.Nucleo.Inventario.Compra", null)
                         .WithMany()
                         .HasForeignKey("CompraId")
@@ -6539,6 +6669,21 @@ namespace PapeleriaPos.Datos.Migraciones
                         .WithMany()
                         .HasForeignKey("VentaId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.ExistenciaInicialEleventa", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", null)
+                        .WithMany()
+                        .HasForeignKey("EnvioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Variante", null)
+                        .WithMany()
+                        .HasForeignKey("VarianteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.FolioRepetidoEnEleventa", b =>

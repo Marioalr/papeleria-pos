@@ -177,31 +177,31 @@ public class CatalogoParaEleventaTests
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        // La azul solo está aquí, desde antes de mandar el POS: su alta, con su existencia inicial, es del PR 5 del puente.
+        // Desde el PR 5 del puente (secciones 3.2 y 3.4): la azul, que solo está aquí, sí se encola al editarla (su alta va con existencia inicial).
         (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
         db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
         await db.SaveChangesAsync();
-        Assert.Empty(await BandejaAsync(db));
+        Assert.Equal([c.Azul.Id], (await BandejaAsync(db)).Select(e => e.VarianteId!.Value));
 
         // Una nueva sí va (al crearla). Si su alta queda por revisar, un cambio la vuelve a intentar, como antes.
         var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
         db.Variantes.Add(roja);
         await db.SaveChangesAsync();
-        var alta = (await BandejaAsync(db)).Single();
+        var alta = (await BandejaAsync(db)).Single(e => e.VarianteId == roja.Id);
         Assert.Equal(roja.Id, alta.VarianteId);
         (await db.EnviosAEleventa.SingleAsync(e => e.Id == alta.Id)).Estado = EstadoEnvioEleventa.PorRevisar;
         await db.SaveChangesAsync();
         db.Precios.Add(new Precio { VarianteId = roja.Id, PrecioCentavos = 1200 });
         await db.SaveChangesAsync();
-        Assert.Equal([roja.Id], (await BandejaAsync(db)).Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value));
+        Assert.Contains(roja.Id, (await BandejaAsync(db)).Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value));
 
-        // Una que el usuario dejó fuera («No va a eleventa») ya no.
+        // Una que el usuario dejó fuera («No va a eleventa») se vuelve a intentar si se edita (PR 5: toda variante no emparejada va al editarse).
         foreach (var e in await db.EnviosAEleventa.Where(e => e.VarianteId == roja.Id).ToListAsync())
             e.Estado = EstadoEnvioEleventa.Descartada;
         await db.SaveChangesAsync();
         (await db.Precios.SingleAsync(p => p.VarianteId == roja.Id)).PrecioCentavos = 1250;
         await db.SaveChangesAsync();
-        Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+        Assert.Contains(roja.Id, (await BandejaAsync(db)).Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value));
     }
 
     [Fact]

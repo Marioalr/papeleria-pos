@@ -108,7 +108,7 @@ else
             <div class="ficha-campo ancho2">
                 <label class="ficha-et" for="ficha-nombre">Nombre</label>
                 <input id="ficha-nombre" @bind="p.Nombre" @onkeydown="e => EnterAsync(e, Campo.Nombre)" maxlength="150" autocomplete="off" />
-                @if (!varias && v0.NombreEnEleventa is { } alla)
+                @if (!varias && (v0.EnEleventa || v0.AltaIntentada) && v0.NombreEnEleventa is { } alla)
                 {
                     @* Cómo se llama en eleventa (terminar el puente, sección 1): de solo lectura. *@
                     <span id="ficha-en-eleventa" class="ficha-en-eleventa">En eleventa: <b>@alla</b></span>
@@ -116,6 +116,15 @@ else
                     {
                         <span class="nota">Renombrado aquí: ya no toma las correcciones de nombre que le hagas en eleventa.</span>
                     }
+                }
+                else if (!varias && _esPiloto && !v0.EnEleventa && !v0.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+                {
+                    <label class="ficha-et" for="ficha-nombre-en-eleventa" style="margin-top:.35rem">Nombre en eleventa</label>
+                    <input id="ficha-nombre-en-eleventa" value="@NombreEnEleventaMostrado(p, v0)"
+                           @oninput="e => { v0.NombreEnEleventaEditable = e.Value?.ToString() ?? string.Empty; v0.NombreEnEleventaEscrito = true; }"
+                           maxlength="255" autocomplete="off" />
+                    <span class="nota">Temporal, mientras se use eleventa: así se llamará allá al darlo de alta.</span>
+                    @ErrorEn("ficha-nombre-en-eleventa")
                 }
                 @ErrorEn("ficha-nombre")
             </div>
@@ -392,12 +401,22 @@ else
                                     <button type="button" class="ficha-quitar" aria-label="Quitar este" title="Quitar" @onclick="() => QuitarVariante(v)">×</button>
                                 }
                             </span>
-                            @if (v.NombreEnEleventa is { } suNombreAlla)
+                            @if ((v.EnEleventa || v.AltaIntentada) && v.NombreEnEleventa is { } suNombreAlla)
                             {
                                 <span class="ficha-v-nota ficha-en-eleventa">En eleventa: <b>@suNombreAlla</b> @if (v.DeEleventa)
                                     {
                                         @Candado
                                     }</span>
+                            }
+                            else if (_esPiloto && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+                            {
+                                <span class="ficha-v-nota">
+                                    <label for="var-en-eleventa-@n">Nombre en eleventa</label>
+                                    <input id="var-en-eleventa-@n" value="@NombreEnEleventaMostrado(p, v)"
+                                           @oninput="e => { v.NombreEnEleventaEditable = e.Value?.ToString() ?? string.Empty; v.NombreEnEleventaEscrito = true; }"
+                                           maxlength="255" autocomplete="off" />
+                                    <span class="nota">Temporal, mientras se use eleventa: así se llamará allá al darlo de alta.</span>
+                                </span>
                             }
                             else if (v.DeEleventa)
                             {
@@ -633,8 +652,12 @@ else
         /// </summary>
         [JsonIgnore] public bool DeEleventa { get; set; }
 
-        /// <summary>En el piloto, cómo se llama en eleventa (de solo lectura; terminar el puente, sección 1). No se guarda desde aquí.</summary>
+        /// <summary>En el piloto, cómo se llama en eleventa (de solo lectura cuando ya está allá o ya se intentó el alta; terminar el puente, secciones 1 y 3.1).</summary>
         [JsonIgnore] public string? NombreEnEleventa { get; init; }
+        [JsonIgnore] public bool EnEleventa { get; init; }
+        [JsonIgnore] public bool AltaIntentada { get; init; }
+        public string NombreEnEleventaEditable { get; set; } = "";
+        public bool NombreEnEleventaEscrito { get; set; }
 
         /// <summary>Su mínimo y su máximo de inventario, como se escriben (en su unidad); vacíos: sin propio.</summary>
         public string Minimo { get; set; } = "";
@@ -710,6 +733,7 @@ else
 
     /// <summary>En el piloto, lo que dice la página de Departamentos (los departamentos son de aquí).</summary>
     private string? _enElPiloto;
+    private bool _esPiloto;
 
     /// <summary>Los que se crearon desde esta ficha: se ofrecen aunque <see cref="Opciones"/> no los traiga todavía.</summary>
     private readonly List<OpcionCatalogoDto> _creados = [];
@@ -747,11 +771,16 @@ else
     private string? _inventarioEnEleventa;
 
     /// <summary>
-    /// «¿Cuántas hay?» (2026-11-21; en eleventa, «Hay» en su «Nuevo producto»): de una variante nueva de mercancía, para quien edita
-    /// el catálogo y agrega inventario, fuera del piloto. Al guardar entra junto con el alta, como un «Agregar inventario».
+    /// «¿Cuántas hay?» (terminar el puente, sección 3.4, P3; PR 5): de una variante nueva de mercancía, para quien edita el catálogo y
+    /// agrega inventario, también con el «Interruptor con eleventa» apagado. Al guardar entra en el POS y sale como existencia inicial.
     /// </summary>
     private bool PideHay(VarianteEditable v) =>
-        ConHay && v.Id is null && _producto is { Tipo: TipoProducto.Mercancia } && PuedeEditar && PuedeAgregarInventario && _pilotoSabido && _inventarioEnEleventa is null;
+        ConHay && v.Id is null && _producto is { Tipo: TipoProducto.Mercancia } && PuedeEditar && PuedeAgregarInventario && _pilotoSabido;
+
+    private static string NombreEnEleventaMostrado(ProductoEditable p, VarianteEditable v) =>
+        v.NombreEnEleventaEscrito ? v.NombreEnEleventaEditable
+        : !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa!
+        : NombresConEleventa.DeAqui(p.Nombre, v.Descripcion);
 
     private string NotaDeHay(VarianteEditable v) =>
         $"En {Plural(v.Unidad)}, las que hay en la sucursal. Al guardar entran al inventario (como «Agregar inventario»)"
@@ -817,16 +846,18 @@ else
     /// </summary>
     private async Task PilotoAsync()
     {
-        if (!PuedeEditar || !PuedeAgregarInventario)
+        if (!PuedeEditar)
             return;
         try
         {
             // Con el interruptor con eleventa prendido, «¿Cuántas hay?» sí va (como «Agregar inventario», y a eleventa).
             var piloto = await Cliente.TrastiendaEnElPilotoAsync();
+            _esPiloto = piloto.Inventario is not null || piloto.Productos is not null;
             _inventarioEnEleventa = piloto.SeRecibeAqui ? null : piloto.Inventario;
         }
         catch (ErrorCaja)
         {
+            _esPiloto = false;
             _inventarioEnEleventa = null;
         }
         _pilotoSabido = true;
@@ -981,6 +1012,9 @@ else
         {
             Id = v.Id, Descripcion = v.Descripcion, Unidad = v.Unidad, Activa = v.Activa, Existencia = v.Existencia, Costo = v.CostoPromedioCentavos,
             Proveedores = v.Proveedores, DeEleventa = v.DeEleventa, NombreEnEleventa = v.NombreEnEleventa,
+            EnEleventa = v.EnEleventa, AltaIntentada = v.AltaIntentada,
+            NombreEnEleventaEditable = v.NombreEnEleventa ?? "",
+            NombreEnEleventaEscrito = !string.IsNullOrWhiteSpace(v.NombreEnEleventa),
             UltimoCosto = v.CostoCentavos is { } costo ? (costo / 100m).ToString("0.00", CultureInfo.InvariantCulture) : "", UltimoCostoGuardado = v.CostoCentavos,
             Minimo = v.MinimoYMaximo?.MinimoMilesimas is { } minimo ? Numero(minimo) : "",
             Maximo = v.MinimoYMaximo?.MaximoMilesimas is { } maximo ? Numero(maximo) : "",
@@ -1930,8 +1964,24 @@ else
                     return;
                 }
             }
+            string? nombreEnEleventaEnviar = null;
+            if (_esPiloto && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+            {
+                var candidato = NombreEnEleventaMostrado(p, v).Trim();
+                if (candidato.Length > 255)
+                {
+                    Problema(varias ? $"var-en-eleventa-{i}" : "ficha-nombre-en-eleventa", $"El nombre en eleventa de «{quien}» es de más de 255 letras.");
+                    return;
+                }
+                if (candidato.Any(char.IsControl))
+                {
+                    Problema(varias ? $"var-en-eleventa-{i}" : "ficha-nombre-en-eleventa", $"El nombre en eleventa de «{quien}» tiene caracteres que eleventa no guarda.");
+                    return;
+                }
+                nombreEnEleventaEnviar = candidato.Length > 0 ? candidato : null;
+            }
             variantes.Add(new VarianteFichaDto(v.Id, v.Descripcion, v.Unidad, v.Activa, presentaciones, precios, MinimoYMaximo: minimoYMaximo, CostoCentavos: costo,
-                HayMilesimas: hay));
+                HayMilesimas: hay, NombreEnEleventa: nombreEnEleventaEnviar));
         }
         var nuevo = p.Id is null;
         var sinCodigo = nuevo && p.Variantes.All(v => v.Presentaciones.All(x => x.Codigos.Trim().Length == 0 && x.Fijos.Count == 0));

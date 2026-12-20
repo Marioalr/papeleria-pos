@@ -79,20 +79,34 @@ public enum TipoEnvioEleventa
     /// está en <see cref="RecepcionEleventaRenglon"/>. No lleva turno ni depende de nada más de la bandeja.
     /// </summary>
     Recepcion,
+
+    /// <summary>
+    /// La apertura de un paquete en el POS con el «Interruptor con eleventa» prendido (docs/propuestas/puente-terminacion.md, sección 4; PR 4):
+    /// <see cref="EnvioAEleventa.AperturaPaqueteId"/>. Va a eleventa como dos ajustes en una sola transacción (baja el paquete y suben las
+    /// piezas). Lo que lleva está en <see cref="AperturaEleventa"/>. No lleva turno ni depende de nada más de la bandeja.
+    /// </summary>
+    AperturaDePaquete,
+
+    /// <summary>
+    /// La existencia inicial que se le manda a eleventa justo después de un alta que insertó de verdad (docs/propuestas/puente-terminacion.md,
+    /// sección 3.4, G1/M1/M2; PR 5): un ajuste relativo guardado como «del POS» para que los conteos del celular no lo descarten. Lo que
+    /// lleva está en <see cref="ExistenciaInicialEleventa"/>. No lleva turno ni depende de nada más de la bandeja.
+    /// </summary>
+    ExistenciaInicial,
 }
 
 /// <summary>Lo que se sabe de cada tipo de envío sin abrirlo.</summary>
 public static class TiposDeEnvioEleventa
 {
     /// <summary>
-    /// Lo que no lleva turno ni ticket en eleventa (un ajuste, el catálogo, una recepción): no espera detrás de lo que detiene a su caja ni
+    /// Lo que no lleva turno ni ticket en eleventa (un ajuste, el catálogo, una recepción, una apertura de paquete): no espera detrás de lo que detiene a su caja ni
     /// la detiene, no abre el turno del puente, no hace esperar al corte para cerrarlo y va a nombre del cajero de la configuración.
     /// </summary>
     public static bool SinTurno(this TipoEnvioEleventa tipo) => Todos.Contains(tipo);
 
     /// <summary>Los de <see cref="SinTurno"/>, como lista: para las consultas a la base.</summary>
     public static IReadOnlyList<TipoEnvioEleventa> Todos { get; } =
-        [TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Producto, TipoEnvioEleventa.Departamento, TipoEnvioEleventa.Recepcion];
+        [TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Producto, TipoEnvioEleventa.Departamento, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete, TipoEnvioEleventa.ExistenciaInicial];
 }
 
 /// <summary>
@@ -135,6 +149,9 @@ public class EnvioAEleventa
 
     /// <summary>La entrada de «Agregar inventario» (o de «¿Cuántas hay?» al dar de alta) que va a eleventa como recepción.</summary>
     public Guid? EntradaInventarioId { get; set; }
+
+    /// <summary>La apertura de un paquete que va a eleventa como dos ajustes (<see cref="TipoEnvioEleventa.AperturaDePaquete"/>).</summary>
+    public Guid? AperturaPaqueteId { get; set; }
 
     /// <summary>
     /// A nombre de quién va en eleventa (2026-10-25): el <c>USUARIOS.ID</c> de eleventa de quien lo hizo aquí

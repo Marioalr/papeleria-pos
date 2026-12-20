@@ -81,8 +81,8 @@ public static class LoQueSubeAlCentral
         typeof(EstaInstalacion),
         // La bandeja del puente con eleventa y sus marcas: el estado del puente en esta PC, no lo que pasó en la tienda.
         typeof(EnvioAEleventa), typeof(BaseDeLaBandeja), typeof(DetencionDelPuente), typeof(FolioRepetidoEnEleventa),
-        // Las recepciones que van a eleventa (recibir-mercancia-con-eleventa.md, R2): la cola y el emparejado con el eleventa de esta sucursal.
-        typeof(RecepcionEleventaRenglon),
+        // Las recepciones y aperturas de paquete que van a eleventa: la cola y el emparejado con el eleventa de esta sucursal.
+        typeof(RecepcionEleventaRenglon), typeof(AperturaEleventa), typeof(ExistenciaInicialEleventa),
         // Telegram (en pausa): sus chats, sus códigos de vinculación, sus mensajes y lo que se pidió por él.
         typeof(ChatTelegram), typeof(CodigoVinculacion), typeof(MensajeTelegram), typeof(SolicitudRemota),
         // Los avisos de la caja (el «!»): el estado del momento, que cada módulo pone y quita.
@@ -236,7 +236,7 @@ public static class LoQueSubeAlCentral
             "Version"],
         [typeof(PrecioHistorial)] = ["Id", "CantidadMinima", "FechaUtc", "PrecioAnteriorCentavos", "PrecioId", "PrecioNuevoCentavos",
             "PresentacionId", "SucursalId", "VarianteId", "VersionCatalogo"],
-        [typeof(Presentacion)] = ["Id", "EsBase", "Factor", "ModificadoUtc", "Nombre", "VarianteId", "Version"],
+        [typeof(Presentacion)] = ["Id", "Activa", "EsBase", "Factor", "ModificadoUtc", "Nombre", "VarianteId", "Version"],
         [typeof(Producto)] = ["Id", "Activo", "ClaveSat", "ClaveUnidadSat", "DepartamentoId", "Impuesto", "MarcaId", "ModificadoUtc",
             "Nombre", "PorCompletar", "Tipo", "Version"],
         [typeof(ProductoExhibido)] = ["Id", "LugarId", "ModificadoUtc", "Posicion", "VarianteId", "Version"],

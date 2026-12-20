@@ -1,12 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PapeleriaPos.Datos;
+using PapeleriaPos.Instalacion;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
@@ -420,11 +422,14 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         });
         var desdeLaCaja = servicio.CreateClient();
 
-        // Es la misma tienda, ya no una tienda nueva, y la base pasó la revisión.
+        // Es la misma tienda, ya no una tienda nueva, y la base pasó la revisión. Desde la red sin llave omite las sucursales (A6-19) y
+        // confirma la tienda por huella en /api/estado/tienda; con la llave de la caja sí entrega las sucursales.
         var estado = await Leer<EstadoServicioDto>(await desdeLaCaja.GetAsync("api/estado"));
         Assert.Equal((false, null), (estado.TiendaNueva, estado.AvisoBase));
-        Assert.Equal(tienda, estado.Sucursales);
-        Assert.Equal(claves["tienda"], string.Join("; ", estado.Sucursales));
+        Assert.Empty(estado.Sucursales);
+        var mismaTienda = await desdeLaCaja.PostAsJsonAsync("api/estado/tienda", new { huella = NombreDeLaTienda.Huella(claves["tienda"]) });
+        Assert.True(mismaTienda.IsSuccessStatusCode, await mismaTienda.Content.ReadAsStringAsync());
+        Assert.True((bool)JsonNode.Parse(await mismaTienda.Content.ReadAsStringAsync())!["misma"]!);
         Assert.False(File.Exists(Path.Combine(nueva, "pos.db.restaurar")));
 
         // La prueba de identidad de siempre: la principal nueva conoce la llave de ESTA caja (su huella viajó en la base)…
@@ -438,6 +443,9 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         // Sin llave, desde otra PC, no entra; con la llave de la caja de antes, sí: sin alta ni PIN, y con su turno abierto de siempre.
         Assert.Equal(HttpStatusCode.Unauthorized, (await desdeLaCaja.GetAsync($"api/cajas/{caja.Id}/turno")).StatusCode);
         desdeLaCaja.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+        var estadoConLlave = await Leer<EstadoServicioDto>(await desdeLaCaja.GetAsync("api/estado"));
+        Assert.Equal(tienda, estadoConLlave.Sucursales);
+        Assert.Equal(claves["tienda"], string.Join("; ", estadoConLlave.Sucursales));
         Assert.Equal(turno.Id, (await Leer<TurnoDto>(await desdeLaCaja.GetAsync($"api/cajas/{caja.Id}/turno"))).Id);
 
         var enLaNueva = $"Data Source={Path.Combine(nueva, "pos.db")};Pooling=False";

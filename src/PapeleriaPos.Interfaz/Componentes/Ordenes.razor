@@ -1,6 +1,7 @@
 @* Órdenes de compra: lo que se le pide a un proveedor. Son opcionales; al capturar la nota de una compra se dice de qué
    orden viene y la comparación muestra lo pedido. *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 @if (_abierta is { } abierta)
 {
@@ -10,7 +11,7 @@ else if (_nueva)
 {
     <div class="dos-columnas">
         <label>Proveedor
-            <select @bind="_proveedor">
+            <select id="orden-proveedor" @bind="_proveedor">
                 <option value="">Elige el proveedor…</option>
                 @foreach (var p in _proveedores)
                 {
@@ -25,14 +26,14 @@ else if (_nueva)
         <p class="error">@_error</p>
     }
     <div class="acciones izquierda">
-        <button class="boton" @onclick="() => _nueva = false">Cancelar</button>
+        <button class="boton" @onclick="CancelarNueva">Cancelar</button>
         <button class="boton principal" disabled="@_ocupado" @onclick="AbrirAsync">Armar la orden</button>
     </div>
 }
 else
 {
     <div class="filtros-catalogo">
-        <button class="boton principal" @onclick="NuevaAsync">Nueva orden</button>
+        <button id="ordenes-nueva" class="boton principal" @onclick="NuevaAsync">Nueva orden</button>
         <button class="boton" @onclick="CargarAsync">Actualizar</button>
     </div>
     @if (_error is not null)
@@ -48,20 +49,23 @@ else
         <div class="resultados catalogo">
             <table>
                 <thead><tr><th>Folio</th><th>Fecha</th><th>Proveedor</th><th>Estado</th><th class="num">Productos</th><th>Compra</th></tr></thead>
-                @foreach (var o in _ordenes)
+                @for (var i = 0; i < _ordenes.Count; i++)
                 {
-                    var orden = o;
-                    <tr class="@(o.Estado == EstadoOrden.Cancelada ? "inactivo" : "")" @onclick="() => _abierta = orden.Id">
-                        <td>@o.Folio</td>
-                        <td>@o.CreadaLocal.ToString("dd/MM/yyyy HH:mm")</td>
-                        <td>@o.Proveedor</td>
-                        <td>@Textos.Estado(o.Estado)</td>
-                        <td class="num">@o.Productos</td>
-                        <td>@o.Compra</td>
+                    var indice = i;
+                    var orden = _ordenes[i];
+                    <tr id="orden-@indice" tabindex="0" class="@(orden.Estado == EstadoOrden.Cancelada ? "inactivo" : "")"
+                        @onclick="() => _abierta = orden.Id" @onkeydown="e => AlTeclear(e, indice, orden)">
+                        <td>@orden.Folio</td>
+                        <td>@orden.CreadaLocal.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@orden.Proveedor</td>
+                        <td>@Textos.Estado(orden.Estado)</td>
+                        <td class="num">@orden.Productos</td>
+                        <td>@orden.Compra</td>
                     </tr>
                 }
             </table>
         </div>
+        <p class="nota">Toca una orden, o recórrela con las flechas y ábrela con Enter.</p>
     }
 }
 
@@ -77,8 +81,47 @@ else
     private string _notas = "";
     private bool _ocupado;
     private string? _error;
+    private string? _enfocar;
 
-    protected override Task OnInitializedAsync() => CargarAsync();
+    private string SelectorLista => _ordenes is { Count: > 0 } ? "#orden-0" : "#ordenes-nueva";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarAsync();
+        _enfocar = SelectorLista;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is not { } selector)
+            return;
+        _enfocar = null;
+        await Js.EnfocarAsync(selector);
+    }
+
+    private async Task AlTeclear(KeyboardEventArgs e, int indice, OrdenResumenDto orden)
+    {
+        switch (e.Key)
+        {
+            case "Enter" or " ":
+                _abierta = orden.Id;
+                break;
+            case "ArrowDown" when _ordenes is not null && indice < _ordenes.Count - 1:
+                await Js.EnfocarAsync($"#orden-{indice + 1}");
+                break;
+            case "ArrowUp" when indice > 0:
+                await Js.EnfocarAsync($"#orden-{indice - 1}");
+                break;
+            case "Home" when _ordenes is { Count: > 0 }:
+                await Js.EnfocarAsync("#orden-0");
+                break;
+            case "End" when _ordenes is { Count: > 0 }:
+                await Js.EnfocarAsync($"#orden-{_ordenes.Count - 1}");
+                break;
+        }
+    }
+
+    private void CancelarNueva() => (_nueva, _enfocar) = (false, SelectorLista);
 
     private async Task CargarAsync()
     {
@@ -99,7 +142,7 @@ else
         try
         {
             _proveedores = await Cliente.ProveedoresAsync();
-            (_proveedor, _notas, _nueva) = ("", "", true);
+            (_proveedor, _notas, _nueva, _enfocar) = ("", "", true, "#orden-proveedor");
         }
         catch (ErrorCaja ex)
         {
@@ -133,7 +176,10 @@ else
 
     private async Task VolverAsync()
     {
+        var anterior = _abierta;
         _abierta = null;
         await CargarAsync();
+        var indice = anterior is { } id && _ordenes is not null ? _ordenes.FindIndex(o => o.Id == id) : -1;
+        _enfocar = indice >= 0 ? $"#orden-{indice}" : SelectorLista;
     }
 }

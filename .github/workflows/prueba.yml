@@ -854,7 +854,13 @@ jobs:
           try {
             $estado = Estado-De $principal
             Que ($null -ne $estado) "la principal de mentiras contesta por la IP de red de esta PC ($principal)"
-            Que ($estado.tiendaNueva -eq $false -and (@($estado.sucursales) -join '; ') -eq 'Matriz') "con la base del paquete: la misma tienda (sucursales='$(@($estado.sucursales) -join '; ')')"
+            Que ($estado.tiendaNueva -eq $false -and @($estado.sucursales).Count -eq 0 -and [string]$estado.version -eq '1') "por la red sin llave no expone sucursales ni version exacta (tiendaNueva='$($estado.tiendaNueva)', sucursales='$(@($estado.sucursales) -join '; ')', version='$($estado.version)')"
+            $estadoLocal = Estado-De "http://localhost:$PuertoDelSuelto"
+            Que ($null -ne $estadoLocal -and $estadoLocal.tiendaNueva -eq $false -and (@($estadoLocal.sucursales) -join '; ') -eq 'Matriz') "con la base del paquete: la misma tienda en loopback (sucursales='$(@($estadoLocal.sucursales) -join '; ')')"
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try { $huellaMatriz = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('MATRIZ')) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+            $mismaTienda = Api-En $principal 'estado/tienda' @{ huella = $huellaMatriz }
+            Que ($mismaTienda.misma -eq $true) "y por POST api/estado/tienda confirma la huella de Matriz (misma='$($mismaTienda.misma)')"
             $sinLlave = Codigo-Http "$principal/api/cajas"
             Que ($sinLlave -eq 401) "por esa IP es otra PC: sin la llave de una caja no entra (contesto $sinLlave; se esperaba 401: un 200 seria que la toma por esta misma PC)"
             # Quien es, la principal solo se lo prueba a la red de la tienda; con esa prueba el instalador sabe que conoce la llave de esta caja.

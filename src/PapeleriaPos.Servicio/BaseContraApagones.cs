@@ -356,6 +356,19 @@ public sealed class RevisionAlArrancar(
     }
 
     /// <summary>
+    /// Si el servicio se detuvo de plano al arrancar (la migración se rindió, la base es de otra versión o está tan dañada que ni abre),
+    /// lo que las cajas muestran en su franja (<see cref="EstadoServicioDto.AvisoBase"/>). Vacío si solo fue un error pasajero que Windows
+    /// reintenta solo.
+    /// </summary>
+    public string? MotivoDeNoArrancar(Exception error) => error switch
+    {
+        MigracionDetenidaException det => det.Message,
+        BaseDeOtraVersionException nueva => ConUnaVersionMasNueva(nueva.Desconocidas),
+        SqliteException when BaseDanada => Aviso ?? $"La base está tan dañada que el servicio no puede arrancar ({NombreRespaldo()}): avisa al dueño.",
+        _ => null,
+    };
+
+    /// <summary>
     /// La base la migró una versión más nueva (auditoría 2, A12-05): qué hacer. Regresar con <c>actualizar.ps1</c> siempre pone la base de
     /// antes; esto es para un programa viejo puesto a mano sobre una base nueva. Dice cuál respaldo de la carpeta conoce esta versión (el
     /// más reciente; casi siempre el de antes de migrar a la nueva) para ponerlo con <c>restaurar.ps1</c>.

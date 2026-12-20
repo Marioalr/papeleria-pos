@@ -486,7 +486,7 @@ public sealed class InterruptorConEleventa(IServiceScopeFactory alcances, Opcion
     public static async Task<(int Faltan, string? Tardan)> LoQueSostieneAsync(PosDbContext db, DateTime? sinLeerDesdeUtc, CancellationToken ct = default)
     {
         var pendientes = await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Estado == EstadoEnvioEleventa.Pendiente && (e.Tipo == TipoEnvioEleventa.Producto || e.Tipo == TipoEnvioEleventa.Recepcion))
+            .Where(e => e.Estado == EstadoEnvioEleventa.Pendiente && (e.Tipo == TipoEnvioEleventa.Producto || e.Tipo == TipoEnvioEleventa.Recepcion || e.Tipo == TipoEnvioEleventa.AperturaDePaquete))
             .Select(e => new { e.Id, e.Tipo, e.VarianteId, e.Error }).ToListAsync(ct);
         if (pendientes.Count == 0)
             return (0, null);
@@ -499,13 +499,28 @@ public sealed class InterruptorConEleventa(IServiceScopeFactory alcances, Opcion
         var esperadas = ids.Count == 0 ? []
             : (await db.RecepcionesEnEleventa.AsNoTracking().Where(r => ids.Contains(r.EnvioId) && r.ProductoEleventa == null && r.QuitadoUtc == null)
                 .Select(r => r.VarianteId).ToListAsync(ct)).ToHashSet();
+        var aperturas = pendientes.Where(e => e.Tipo == TipoEnvioEleventa.AperturaDePaquete).ToList();
+        var idsAperturas = aperturas.Select(a => a.Id).ToList();
+        if (idsAperturas.Count > 0)
+        {
+            foreach (var ap in await db.AperturasEnEleventa.AsNoTracking().Where(a => idsAperturas.Contains(a.EnvioId))
+                         .Select(a => new { a.OrigenId, a.ProductoOrigenEleventa, a.DestinoId, a.ProductoDestinoEleventa }).ToListAsync(ct))
+            {
+                if (ap.ProductoOrigenEleventa is null)
+                    esperadas.Add(ap.OrigenId);
+                if (ap.ProductoDestinoEleventa is null)
+                    esperadas.Add(ap.DestinoId);
+            }
+        }
         var altas = deProductos.Count(e => !conEleventa.Contains(e.VarianteId!.Value) && esperadas.Contains(e.VarianteId!.Value));
-        var faltan = cambios + recepciones.Count + altas;
+        var faltan = cambios + recepciones.Count + aperturas.Count + altas;
         if (faltan == 0)
             return (0, null);
         var tardan = sinLeerDesdeUtc is { } desde ? $"eleventa no contesta desde las {TextosDelInterruptor.Hora(HoraMexico.ALocal(desde))}"
             : recepciones.Any(r => r.Error?.StartsWith(RecepcionesParaEleventa.EsperaElAlta, StringComparison.Ordinal) == true)
                 ? "una recepción espera a que entre su alta"
+            : aperturas.Any(a => a.Error?.StartsWith(AperturasParaEleventa.EsperaElAlta, StringComparison.Ordinal) == true)
+                ? "una apertura de paquete espera a que entre su alta"
                 : null;
         return (faltan, tardan);
     }

@@ -1,8 +1,15 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Instalacion;
 using PapeleriaPos.Interfaz;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Pruebas.Interfaz;
+using PapeleriaPos.Pruebas.Servicio;
 
 namespace PapeleriaPos.Pruebas.Instalacion;
 
@@ -442,5 +449,34 @@ public sealed class MudanzaVivaTests : IDisposable
 
         Assert.False(File.Exists(Salida));
         Assert.Empty(_red.Preguntadas);
+    }
+
+    /// <summary>
+    /// Cuando la otra PC omite las sucursales en <c>GET /api/estado</c> desde la red sin llave (A6-19), <c>mudanza-viva</c> consulta
+    /// <c>POST /api/estado/tienda</c>: si coincide, dice <c>viva=si</c>; si es otra tienda, <c>viva=no</c>; si no contesta esa ruta, no se sabe.
+    /// </summary>
+    [Fact]
+    public async Task Sin_sucursales_en_estado_comprueba_la_tienda_con_el_servicio_real_y_si_falla_no_se_sabe()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var local = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
+        var tienda = NombreDeLaTienda.De(local.Sucursales);
+        await using var enRed = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        _red.EsElServicio(Nueva + ":5080", enRed.Server.CreateHandler());
+
+        var (codigoViva, viva) = await CorrerAsync("--tienda", $" {tienda.ToLowerInvariant()} ", "--direcciones", Nueva);
+        Assert.Equal(0, codigoViva);
+        Assert.Equal($"viva=si donde={Nueva} equipo=", Resumen(viva));
+
+        var (codigoOtra, otra) = await CorrerAsync("--tienda", "Otra tienda distinta", "--direcciones", Nueva);
+        Assert.Equal(0, codigoOtra);
+        Assert.Equal("viva=no donde= equipo=", Resumen(otra));
+
+        // Otra PC sin soporte de /api/estado/tienda pero con sucursales vacías y tiendaNueva=false: no se arriesga a cancelar.
+        _red.Contesta("192.0.2.60:5080", """{"servicio":"Papelería POS","version":"1","sucursales":[],"tiendaNueva":false}""");
+        var (codigoDuda, duda) = await CorrerAsync("--tienda", tienda, "--direcciones", "192.0.2.60");
+        Assert.Equal(2, codigoDuda);
+        Assert.Equal("", duda["viva"]);
+        Assert.Contains("contestó en la red como Papelería POS, pero no dijo qué tienda tiene", duda["error"]);
     }
 }
