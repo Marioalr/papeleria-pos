@@ -44,6 +44,8 @@ public static class MigracionesQueEscriben
         ["20261211093201_AltaFijaEnEleventa"] = [],
         // 3F PR 2 (A9-10 b): columna Huella en Bitacora, vacía al migrar y llenada desde aquí al guardar.
         ["20261213035642_HuellaEnLaBitacora"] = [],
+        // Terminar el puente, PR 4: AperturaPaqueteId en EnviosAEleventa y tabla nueva AperturasEnEleventa (no viajan al central).
+        ["20261219231310_AperturaPaqueteEnEleventa"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

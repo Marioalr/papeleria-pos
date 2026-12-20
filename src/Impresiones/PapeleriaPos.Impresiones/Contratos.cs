@@ -342,7 +342,7 @@ public sealed record CartuchoCostoDto(string Tinta, decimal Precio, int Rendimie
 /// borraría. Sin él, se quedan como estaban.
 /// </param>
 public sealed record PapelCostoDto(string Tamano, string Grupo, decimal PrecioPaquete, int HojasPaquete, decimal? Margen = null, Guid? VarianteId = null,
-    string? Producto = null, bool ConLoPropio = false);
+    string? Producto = null, bool ConLoPropio = false, bool SigueInventario = false);
 
 /// <summary>Un tramo del margen: desde ese costo (del trabajo o de cada hoja), ese margen.</summary>
 public sealed record TramoMargenDto(decimal Desde, decimal Margen);
@@ -640,12 +640,15 @@ public sealed record SolicitudColaDeCaja(
 /// <param name="Estimado">Puntos que estimó el modelo para los mismos periodos.</param>
 /// <param name="Factor">La corrección que se aplicaría al costo de esa tinta.</param>
 /// <param name="Actual">La corrección que se usa hoy.</param>
-public sealed record CanalCalibradoDto(string Canal, double Observado, double Estimado, double? Proporcion, double Factor, double Actual, string Calidad);
+/// <param name="Limpieza">Puntos que bajó en intervalos sin impresiones (limpiezas de cabezal), separados de la calibración.</param>
+public sealed record CanalCalibradoDto(string Canal, double Observado, double Estimado, double? Proporcion, double Factor, double Actual, string Calidad,
+    double Limpieza = 0);
 
 /// <summary>La tinta real (niveles de la impresora) contra la estimada por el modelo: con esto se corrigen los costos.</summary>
 public sealed record CalibracionDto(
     DateTime? DesdeLocal, DateTime? HastaLocal, IReadOnlyList<CanalCalibradoDto> Canales, long CarasImpresora, long CarasRegistradas,
-    int? PaginasPorCaja, int PaginasPorCajaActual, IReadOnlyList<string> Cambios, DateTime? AplicadaLocal);
+    int? PaginasPorCaja, int PaginasPorCajaActual, IReadOnlyList<string> Cambios, DateTime? AplicadaLocal,
+    int VentanaDias = Medicion.CalibrationSettings.DefaultWindowDays, DateTime? ReiniciadaLocal = null);
 
 // ── Las caras que nadie registró: las tarjetas «Copias o celular» (2026-11-08) ──
 
@@ -749,7 +752,7 @@ public sealed record TrabajoDelPeriodoDto(
 /// y la pérdida, con «Ver costos, utilidad y margen» (<see cref="VeCosto"/>).
 /// </summary>
 /// <param name="Trabajos">Cada impresión (solo en el Excel; en la pantalla, vacío).</param>
-/// <param name="Piloto">El piloto con eleventa: solo lo que imprimió la caja 2 (lo de la principal sigue en Control Print).</param>
+/// <param name="Piloto">El piloto con eleventa: mientras se cobra en eleventa.</param>
 public sealed record ImpresionesPorPeriodoDto(
     DateOnly Desde, DateOnly Hasta, DateOnly Hoy, bool VeCosto, bool Piloto, ResumenImpresionesDto Totales,
     IReadOnlyList<ResumenImpresionesDto> Dias, IReadOnlyList<ResumenImpresionesDto> PorAtendio, IReadOnlyList<ResumenImpresionesDto> PorPc,
@@ -1004,7 +1007,7 @@ public static class TextosDeImpresionesPorPeriodo
         "La utilidad es lo cobrado menos el costo de lo cobrado; la pérdida, el costo de las no vendidas.";
 
     public const string Piloto =
-        "En el piloto, solo lo que se imprimió desde la caja 2: lo de la caja principal sigue en Control Print.";
+        "En el piloto con eleventa, aquí sale lo impreso desde las cajas del POS; si algo se cobró directo en eleventa sin pasarlo por F2, sigue «Por cobrar».";
 
     /// <summary>Por qué el «Cobrado» de este reporte no es el «Impresiones» del corte (A8-07).</summary>
     public const string ComoCuadra =

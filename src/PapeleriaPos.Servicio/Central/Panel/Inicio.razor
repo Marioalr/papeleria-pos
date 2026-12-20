@@ -1,0 +1,98 @@
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    @if (SucursalSeleccionada is { } activa)
+    {
+        <section class="tarjeta tarjeta-ancha">
+            <div class="encabezado-sucursal">
+                <h1>@activa.Nombre</h1>
+                <a id="panel-volver-inicio" href="/" class="liga-compacta">Todas las sucursales</a>
+            </div>
+            <AlDia Estado="@activa" />
+            @if (!activa.PuedeAbrirConsultas)
+            {
+                <p class="nota">Las consultas de esta sucursal todavía no se pueden abrir.</p>
+            }
+            else
+            {
+                <p class="nota">Las consultas de ventas, cortes y productos estarán disponibles en los siguientes pasos.</p>
+                <p class="etiquetas-estado">
+                    @if (activa.CortaEnEleventa is true)
+                    {
+                        <span class="etiqueta">Corta en eleventa</span>
+                    }
+                    else if (activa.CortaEnEleventa is false)
+                    {
+                        <span class="etiqueta">Corta en POS</span>
+                    }
+                    @if (activa.CobraEnEleventaEfectivo)
+                    {
+                        <span class="etiqueta">Cobra en eleventa</span>
+                    }
+                    else
+                    {
+                        <span class="etiqueta">Cobra en POS</span>
+                    }
+                </p>
+            }
+            <div class="acciones-panel">
+                <a id="panel-cambiar-contrasena" href="/contrasena" class="boton secundario" autofocus>Cambiar contraseña</a>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="tarjeta tarjeta-ancha">
+            <h1>Sucursales</h1>
+            @if (Sucursales.Count == 0)
+            {
+                <p class="subtitulo">Todavía no tienes sucursales asignadas. Pídele al dueño que te dé acceso.</p>
+            }
+            else
+            {
+                <ul class="lista-sucursales">
+                    @for (var i = 0; i < Sucursales.Count; i++)
+                    {
+                        var sucursal = Sucursales[i];
+                        var tieneFoco = i == IndicePrimerAbrible;
+                        <li class="item-sucursal">
+                            <div class="encabezado-sucursal">
+                                @if (sucursal.PuedeAbrirConsultas)
+                                {
+                                    <a id="@($"panel-sucursal-{i}")"
+                                       href="@($"/sucursal/{sucursal.SucursalId:D}")"
+                                       class="nombre-sucursal"
+                                       autofocus="@tieneFoco">@sucursal.Nombre</a>
+                                }
+                                else
+                                {
+                                    <span class="nombre-sucursal sin-abrir">@sucursal.Nombre</span>
+                                }
+                            </div>
+                            <AlDia Estado="@sucursal" />
+                        </li>
+                    }
+                </ul>
+            }
+            <div class="acciones-panel">
+                <a id="panel-cambiar-contrasena"
+                   href="/contrasena"
+                   class="boton secundario"
+                   autofocus="@(!HaySucursalAbrible)">Cambiar contraseña</a>
+            </div>
+        </section>
+    }
+</Plantilla>
+
+@code {
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter] public IReadOnlyList<QueTanAlDiaDeSucursal> Sucursales { get; set; } = [];
+    [Parameter] public QueTanAlDiaDeSucursal? SucursalSeleccionada { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private string Titulo => SucursalSeleccionada is { } s ? $"{s.Nombre} · Panel del central" : "Inicio · Panel del central";
+    private int IndicePrimerAbrible => Sucursales.Select((s, i) => (s, i)).FirstOrDefault(x => x.s.PuedeAbrirConsultas).i is var idx && HaySucursalAbrible ? idx : -1;
+    private bool HaySucursalAbrible => Sucursales.Any(s => s.PuedeAbrirConsultas);
+}

@@ -15,7 +15,7 @@ namespace PapeleriaPos.Servicio;
 public static class ApiTicketsDelCelular
 {
     /// <summary>Lo más que trae un ticket del celular, y lo más de un renglón (9,999 piezas).</summary>
-    public const int MaximoRenglones = 200;
+    public const int MaximoRenglones = 2_000;
     public const long MaximoMilesimas = 9_999_000;
 
     /// <summary>Lo que el celular espera a que la caja lo recoja y lo guarde (<c>Celular:SegundosParaRecibir</c>).</summary>

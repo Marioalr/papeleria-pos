@@ -503,7 +503,7 @@
                         }
                         else
                         {
-                            <button @key="enEspera" class="@(enEspera.Resaltada ? "vn-ficha llego" : "vn-ficha")" title="@TituloEspera(enEspera, k == 0)" @onclick="AlRetomar(enEspera)"><Ico Nombre="@IconoEspera(enEspera)" /><span class="vn-ficha-nombre"><span class="@ClaseDeLaEtiqueta(enEspera)">@Etiqueta(enEspera)</span></span> · @Formato.Dinero(enEspera.Venta.TotalCentavos)</button>
+                            <button @key="enEspera" class="@(enEspera.Resaltada ? "vn-ficha llego" : EsperaLarga(enEspera) ? "vn-ficha espera-larga" : "vn-ficha")" title="@TituloEspera(enEspera, k == 0)" @onclick="AlRetomar(enEspera)"><Ico Nombre="@IconoEspera(enEspera)" /><span class="vn-ficha-nombre"><span class="@ClaseDeLaEtiqueta(enEspera)">@Etiqueta(enEspera)</span></span> · @Formato.Dinero(enEspera.Venta.TotalCentavos)<span class="vn-ficha-tiempo">@TiempoEspera(enEspera)</span></button>
                         }
                     }
                     @if (esperan.Count > fichas.Count)
@@ -1342,9 +1342,13 @@
         }
         else if (pagina == Pagina.Venta)
             _enfocar = VaEnPanel ? null : "#codigo";
-        // Los tickets del celular que llegaron con la venta oculta brillan al volver a ella.
+        // Los tickets del celular que llegaron con la venta oculta brillan al volver a ella, y se refresca el contador de impresiones (A2-03).
         if (pagina == Pagina.Venta)
+        {
             ResaltarLlegados();
+            if (antes != Pagina.Venta && _estado is not null && !_seFue)
+                _ = _estado.ActualizarAsync();
+        }
         await AvisarTeclasAsync();
         StateHasChanged();
     }
@@ -2401,6 +2405,20 @@
     private bool _menuEspera;
 
     private static string Desde(TicketAbierto ticket) => HoraMexico.ALocal(ticket.Venta.CreadaUtc).ToString("HH:mm");
+
+    /// <summary>Minutos enteros en espera desde que se creó el ticket.</summary>
+    private static int MinutosEnEspera(TicketAbierto ticket) =>
+        Math.Max(0, (int)(DateTime.UtcNow - ticket.Venta.CreadaUtc).TotalMinutes);
+
+    /// <summary>Pasada media hora en espera, la ficha se pinta ámbar (A2-05).</summary>
+    private static bool EsperaLarga(TicketAbierto ticket) => MinutosEnEspera(ticket) >= 30;
+
+    /// <summary>« · 25 min» (o « · 1 h 5 min») para la ficha del ticket en espera (A2-05).</summary>
+    private static string TiempoEspera(TicketAbierto ticket)
+    {
+        var min = MinutosEnEspera(ticket);
+        return min < 60 ? $" · {min} min" : min % 60 == 0 ? $" · {min / 60} h" : $" · {min / 60} h {min % 60} min";
+    }
 
     private static string TituloEspera(TicketAbierto ticket, bool primero) =>
         (ticket.Nombre is { } nombre ? $"«{nombre}», " : $"Ticket {ticket.Numero}, ")
@@ -4301,6 +4319,12 @@
     }
 
     /// <summary>
+    /// La variante elegida antes de que un filtro pasajero sin coincidencias la ocultara (p. ej. al borrar «3*» pasando por «3»).
+    /// Al volver el filtro a vacío se regresa a ella en lugar de saltar a la de omisión.
+    /// </summary>
+    private (int Renglon, int Valor)? _elegidaAntesDelFiltro;
+
+    /// <summary>
     /// Lo escrito con la familia desplegada: la filtra y el cursor se queda donde estaba si sigue a la vista. Solo se recoloca (en lo que
     /// agrega Enter o en el primero que queda) si ya no está a la vista, o si lo escrito cambió y no estaba en uno de sus valores. Con lo
     /// mismo escrito, ↑ ↓ siguen desde donde está: al salir de la familia y regresar, y por encima de ella (el dueño, 2026-12-07).
@@ -4320,13 +4344,33 @@
         var filtroDeAntes = _filtroFamilia;
         _filtroFamilia = SepararCantidad(texto).Texto;
         var ahora = Navegables();
+        var hayCoincidencias = ahora.Any(x => x.Renglon == _abierta && x.Valor >= 0);
+        // Si se borró hasta volver a filtro vacío tras un filtro pasajero sin coincidencias (p. ej. «3» al borrar «3*»),
+        // recuperamos la variante elegida antes de que ese filtro la ocultara.
+        if (_filtroFamilia.Length == 0 && _elegidaAntesDelFiltro is { } guardada && guardada.Renglon == _abierta)
+        {
+            var recuperada = ahora.IndexOf(guardada);
+            _elegidaAntesDelFiltro = null;
+            if (recuperada >= 0)
+            {
+                _indiceResultado = recuperada;
+                _ = Js.MostrarAsync($"#res-{_indiceResultado}");
+                return;
+            }
+        }
         var indice = ahora.IndexOf(antes);
+        if (!hayCoincidencias && antes.Renglon == _abierta && antes.Valor >= 0 && _filtroFamilia.Length > 0)
+            _elegidaAntesDelFiltro ??= antes;
+        else if (hayCoincidencias && _filtroFamilia.Length > 0)
+            _elegidaAntesDelFiltro = null;
         if (indice < 0 || (_filtroFamilia != filtroDeAntes && antes.Valor < 0))
             indice = ahora.IndexOf((_abierta, familias.Renglones[_abierta].Agrega)) is >= 0 and var agrega && _filtroFamilia.Length == 0
                 ? agrega
                 : ahora.FindIndex(x => x.Renglon == _abierta && x.Valor >= 0);
         if (indice < 0)
             indice = ahora.IndexOf((_abierta, -1));
+        if (_filtroFamilia.Length == 0)
+            _elegidaAntesDelFiltro = null;
         _indiceResultado = Math.Max(0, indice);
         _ = Js.MostrarAsync($"#res-{_indiceResultado}");
     }
@@ -4340,7 +4384,7 @@
     {
         if (_textoAlDesplegar is not { } texto)
             return;
-        (_textoAlDesplegar, _filtroFamilia) = (null, "");
+        (_textoAlDesplegar, _filtroFamilia, _elegidaAntesDelFiltro) = (null, "", null);
         if (regresar)
         {
             _captura.Texto = texto;
@@ -6032,7 +6076,8 @@
             PrecioCentavos: linea.PrecioEnElTicketCentavos,
             ImporteCentavos: linea.ImporteCentavos,
             // Con el mouse en su nombre, un rato, la foto en grande junto al renglón (caja.js; 2026-11-26).
-            Foto: producto is not null && !linea.EsDeImpresiones ? Cliente.Fotos.Direccion(producto.VarianteId) : null);
+            Foto: producto is not null && !linea.EsDeImpresiones ? Cliente.Fotos.Direccion(producto.VarianteId) : null,
+            Detalle: linea.EsImpresiones ? ImpresionesDelTicket.NombresCortos(linea, Actual.Impresiones, Actual.ImpresionesControlPrint, ConSuLinea(Actual.Venta)) : null);
     }
 
     /// <summary>Las acciones del renglón elegido, según lo que puede quien entró: lo que no puede no sale.</summary>

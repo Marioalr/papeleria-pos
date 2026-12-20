@@ -25,6 +25,10 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<AvisoDelCentral> Avisos => Set<AvisoDelCentral>();
     public DbSet<FilaQuitadaPorChoque> FilasQuitadas => Set<FilaQuitadaPorChoque>();
     public DbSet<CuadreDeSucursal> Cuadres => Set<CuadreDeSucursal>();
+    public DbSet<CuentaDelPanel> Cuentas => Set<CuentaDelPanel>();
+    public DbSet<PermisoDelPanel> PermisosDelPanel => Set<PermisoDelPanel>();
+    public DbSet<RastroDelPanel> RastroDelPanel => Set<RastroDelPanel>();
+    public DbSet<SesionDelPanel> SesionesDelPanel => Set<SesionDelPanel>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -101,6 +105,38 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             // Los de una sucursal, del más nuevo al más viejo (el Id va con el orden en que llegaron); y por fecha, para quitar los viejos.
             e.HasIndex(c => c.SucursalId);
             e.HasIndex(c => c.FechaUtc);
+        });
+        modelBuilder.Entity<CuentaDelPanel>(e =>
+        {
+            e.ToTable("Cuentas");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Nombre).IsRequired();
+            e.HasIndex(c => c.Nombre).IsUnique();
+        });
+        modelBuilder.Entity<PermisoDelPanel>(e =>
+        {
+            e.ToTable("PermisosDelPanel");
+            e.HasKey(p => new { p.CuentaId, p.SucursalId });
+            e.HasOne<CuentaDelPanel>().WithMany().HasForeignKey(p => p.CuentaId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<RastroDelPanel>(e =>
+        {
+            e.ToTable("RastroDelPanel");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Cuenta).IsRequired();
+            e.Property(r => r.Direccion).IsRequired();
+            e.HasIndex(r => r.FechaUtc);
+            e.HasIndex(r => r.CuentaId);
+        });
+        modelBuilder.Entity<SesionDelPanel>(e =>
+        {
+            e.ToTable("SesionesDelPanel");
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Direccion).IsRequired();
+            e.HasIndex(s => s.CuentaId);
+            e.HasIndex(s => s.VenceAbsolutoUtc);
+            e.HasOne<CuentaDelPanel>().WithMany().HasForeignKey(s => s.CuentaId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
@@ -307,6 +343,19 @@ public class CuadreDeSucursal
     /// programa; nunca un importe ni una cantidad. Nulo si el día no se comparó.
     /// </summary>
     public string? Dias { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que corta en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.Piloto"/>) en este cuadre.
+    /// Nulo si es un cuadre de antes de P2 o si el resumen no se leyó completo (versión del cuadre más nueva).
+    /// </summary>
+    public bool? CortaEnEleventa { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que cobra en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.CobraEnEleventa"/>) en este
+    /// cuadre. Opcional: nulo si una tienda anterior no lo manda o si es un cuadre de antes de P2; el panel entonces cuenta como si
+    /// cobrara en eleventa.
+    /// </summary>
+    public bool? CobraEnEleventa { get; set; }
 }
 
 /// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
@@ -333,6 +382,92 @@ public static class MotivosDeAviso
     /// los días se comparan y coinciden.
     /// </summary>
     public const string CuadreDia = "cuadre-dia";
+}
+
+/// <summary>
+/// Una cuenta del panel mínimo de solo consulta (docs/propuestas/central-panel.md, «3. El acceso»): no es un usuario de la tienda.
+/// De su contraseña (o de la temporal de un solo uso) solo se guarda la huella PBKDF2-HMAC-SHA256 con sal y 600,000 vueltas.
+/// </summary>
+public class CuentaDelPanel
+{
+    public int Id { get; set; }
+
+    /// <summary>Nombre único de la cuenta (normalizado en minúsculas y sin espacios alrededor).</summary>
+    public required string Nombre { get; set; }
+
+    /// <summary>Si la cuenta está habilitada; apagada deja de entrar.</summary>
+    public bool Activa { get; set; } = true;
+
+    /// <summary>La huella PBKDF2 de su contraseña propia; nula mientras solo tenga la temporal de un solo uso.</summary>
+    public string? HuellaContrasena { get; set; }
+
+    /// <summary>La huella PBKDF2 de la contraseña de un solo uso (solo sirve para poner la propia antes de <see cref="TemporalVenceUtc"/>).</summary>
+    public string? HuellaTemporal { get; set; }
+
+    /// <summary>Cuándo vence la contraseña de un solo uso (72 horas desde que se generó).</summary>
+    public DateTime? TemporalVenceUtc { get; set; }
+
+    public DateTime CreadaUtc { get; set; }
+
+    /// <summary>Cuándo puso o cambió su contraseña propia.</summary>
+    public DateTime? ContrasenaCambiadaUtc { get; set; }
+}
+
+/// <summary>
+/// Permisos de una cuenta del panel sobre una sucursal (docs/propuestas/central-panel.md, «Quién ve qué»):
+/// ambos vienen en «No» (<c>false</c>) de fábrica. Sin <see cref="VerSucursal"/> no se arma ningún pase.
+/// </summary>
+public class PermisoDelPanel
+{
+    public int CuentaId { get; set; }
+
+    public Guid SucursalId { get; set; }
+
+    /// <summary>Puede ver ventas, cortes y productos de esta sucursal.</summary>
+    public bool VerSucursal { get; set; }
+
+    /// <summary>Además puede ver costos, utilidad y margen de esta sucursal.</summary>
+    public bool VerCostosYGanancia { get; set; }
+}
+
+/// <summary>
+/// Rastro de cada entrada al panel en <c>central.db</c>: qué cuenta, cuándo y desde qué dirección de NetBird.
+/// Se recorta a 90 días; nunca guarda contraseñas, huellas ni búsquedas.
+/// </summary>
+public class RastroDelPanel
+{
+    public int Id { get; set; }
+
+    public int CuentaId { get; set; }
+
+    /// <summary>El nombre real de la cuenta (nunca un texto tecleado sin comprobar).</summary>
+    public required string Cuenta { get; set; }
+
+    public DateTime FechaUtc { get; set; }
+
+    /// <summary>La dirección desde la que entró (p. ej. IP de NetBird).</summary>
+    public required string Direccion { get; set; }
+}
+
+/// <summary>
+/// Una sesión activa del panel mínimo de solo consulta en <c>central.db</c> (paso P1b): vence a los 30 minutos sin uso y a las
+/// 12 horas aunque se use; se borra al salir, al cambiar la contraseña (las demás sesiones), al apagar/reiniciar la cuenta o desde
+/// <c>central-cuenta</c>.
+/// </summary>
+public class SesionDelPanel
+{
+    public Guid Id { get; set; }
+
+    public int CuentaId { get; set; }
+
+    public DateTime CreadaUtc { get; set; }
+
+    public DateTime UltimaActividadUtc { get; set; }
+
+    public DateTime VenceAbsolutoUtc { get; set; }
+
+    /// <summary>La dirección desde la que se abrió la sesión (p. ej. IP de NetBird).</summary>
+    public required string Direccion { get; set; }
 }
 
 /// <summary>Para <c>dotnet ef migrations add … --context CentralDbContext</c>: no se conecta a ninguna base real.</summary>

@@ -81,8 +81,8 @@ public static class LoQueSubeAlCentral
         typeof(EstaInstalacion),
         // La bandeja del puente con eleventa y sus marcas: el estado del puente en esta PC, no lo que pasó en la tienda.
         typeof(EnvioAEleventa), typeof(BaseDeLaBandeja), typeof(DetencionDelPuente), typeof(FolioRepetidoEnEleventa),
-        // Las recepciones que van a eleventa (recibir-mercancia-con-eleventa.md, R2): la cola y el emparejado con el eleventa de esta sucursal.
-        typeof(RecepcionEleventaRenglon),
+        // Las recepciones y aperturas de paquete que van a eleventa: la cola y el emparejado con el eleventa de esta sucursal.
+        typeof(RecepcionEleventaRenglon), typeof(AperturaEleventa),
         // Telegram (en pausa): sus chats, sus códigos de vinculación, sus mensajes y lo que se pidió por él.
         typeof(ChatTelegram), typeof(CodigoVinculacion), typeof(MensajeTelegram), typeof(SolicitudRemota),
         // Los avisos de la caja (el «!»): el estado del momento, que cada módulo pone y quita.

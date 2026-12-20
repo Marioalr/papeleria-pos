@@ -951,7 +951,7 @@ public static class SincronizacionEleventa
     {
         var horas = contado.Values.Distinct().Order().ToArray();
         TipoEnvioEleventa[] tipos = [TipoEnvioEleventa.Venta, TipoEnvioEleventa.Cancelacion, TipoEnvioEleventa.Devolucion, TipoEnvioEleventa.DevolucionDeEleventa,
-            TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Recepcion];
+            TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete];
         var desde = horas[0];
         var envios = (await db.EnviosAEleventa.AsNoTracking()
                 .Where(x => tipos.Contains(x.Tipo) && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar
@@ -979,7 +979,7 @@ public static class SincronizacionEleventa
             lista.Add(movido);
         }
 
-        var porDocumento = envios.Where(x => x.Tipo is not (TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Recepcion) && x.Documento is not null)
+        var porDocumento = envios.Where(x => x.Tipo is not (TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Recepcion or TipoEnvioEleventa.AperturaDePaquete) && x.Documento is not null)
             .ToLookup(x => x.Documento!.Value, x => x.Movido);
         foreach (var grupo in porDocumento.Select(g => g.Key).Chunk(500))
             foreach (var m in await db.MovimientosInventario.AsNoTracking()
@@ -1004,6 +1004,19 @@ public static class SincronizacionEleventa
                          .Select(x => new { x.EnvioId, x.VarianteId }).Distinct().ToListAsync(ct))
                 foreach (var movido in porRecepcion[renglon.EnvioId])
                     Agregar(renglon.VarianteId, movido);
+
+        var porApertura = envios.Where(x => x.Tipo == TipoEnvioEleventa.AperturaDePaquete).ToLookup(x => x.Id, x => x.Movido);
+        foreach (var grupo in porApertura.Select(g => g.Key).Chunk(500))
+            foreach (var a in await db.AperturasEnEleventa.AsNoTracking()
+                         .Where(x => grupo.Contains(x.EnvioId) && (variantes.Contains(x.OrigenId) || variantes.Contains(x.DestinoId)))
+                         .Select(x => new { x.EnvioId, x.OrigenId, x.DestinoId }).ToListAsync(ct))
+                foreach (var movido in porApertura[a.EnvioId])
+                {
+                    if (contado.ContainsKey(a.OrigenId))
+                        Agregar(a.OrigenId, movido);
+                    if (contado.ContainsKey(a.DestinoId))
+                        Agregar(a.DestinoId, movido);
+                }
         return porVariante;
 
         // Si alguno de los conteos fue entre que se puso en la bandeja y que llegó.
@@ -1055,6 +1068,7 @@ public static class SincronizacionEleventa
         var bandeja = new Bandeja([], []);
         await AjustesDeConteosAsync(db, bandeja, mandados, rechazados, ct);
         await RecepcionesAsync(db, bandeja, mandados, rechazados, ct);
+        await AperturasDePaqueteAsync(db, bandeja, mandados, rechazados, ct);
         if (envios.Count == 0)
             return bandeja;
 
@@ -1137,6 +1151,35 @@ public static class SincronizacionEleventa
                 bandeja.EnCamino.Add(r.VarianteId);
             else
                 bandeja.SinLlegar[r.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(r.VarianteId) + r.Cantidad;
+        }
+    }
+
+    /// <summary>
+    /// Las aperturas de paquete hechas en el POS con el interruptor con eleventa prendido (<see cref="AperturasParaEleventa"/>,
+    /// terminar el puente, sección 4; M3): mientras está pendiente o por revisar, la lectura la cuenta en las dos variantes
+    /// (baja el paquete y suben las piezas). Si no lo contara, regresaría el paquete y quitaría las piezas.
+    /// </summary>
+    private static async Task AperturasDePaqueteAsync(PosDbContext db, Bandeja bandeja, IReadOnlySet<Guid> mandados, IReadOnlySet<Guid> rechazados,
+        CancellationToken ct)
+    {
+        var vistos = mandados.ToList();
+        var aperturas = await (from x in db.EnviosAEleventa.AsNoTracking()
+                               join a in db.AperturasEnEleventa.AsNoTracking() on x.Id equals a.EnvioId
+                               where x.Tipo == TipoEnvioEleventa.AperturaDePaquete
+                                   && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar || vistos.Contains(x.Id))
+                               select new { x.Id, x.Estado, x.Intentos, a.OrigenId, a.DestinoId, a.CantidadOrigen, a.CantidadDestino }).ToListAsync(ct);
+        foreach (var a in aperturas)
+        {
+            if (mandados.Contains(a.Id) || a.Estado == EstadoEnvioEleventa.Pendiente && a.Intentos > 0 && !rechazados.Contains(a.Id))
+            {
+                bandeja.EnCamino.Add(a.OrigenId);
+                bandeja.EnCamino.Add(a.DestinoId);
+            }
+            else
+            {
+                bandeja.SinLlegar[a.OrigenId] = bandeja.SinLlegar.GetValueOrDefault(a.OrigenId) - a.CantidadOrigen;
+                bandeja.SinLlegar[a.DestinoId] = bandeja.SinLlegar.GetValueOrDefault(a.DestinoId) + a.CantidadDestino;
+            }
         }
     }
 }

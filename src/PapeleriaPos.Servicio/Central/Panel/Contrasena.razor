@@ -1,0 +1,125 @@
+@using Microsoft.AspNetCore.Components
+
+<Plantilla Titulo="Contraseña · Panel del central" Cuenta="@(EstaAutenticado ? Cuenta : null)" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta">
+        <h1>@(EstaAutenticado ? "Cambiar contraseña" : "Poner contraseña propia")</h1>
+        <p class="subtitulo">
+            @(EstaAutenticado
+                ? "Al cambiarla se cerrarán tus demás sesiones activas."
+                : "Usa la contraseña de un solo uso que te dieron en el central para elegir la tuya.")
+        </p>
+        <form method="post" action="/contrasena" class="formulario">
+            @if (!string.IsNullOrEmpty(TokenValor))
+            {
+                <input type="hidden" name="@TokenNombre" value="@TokenValor" />
+            }
+            @if (EstaAutenticado)
+            {
+                <p class="nota">Cuenta: <strong>@Cuenta</strong></p>
+                <div class="campo">
+                    <label for="contrasena-actual">Contraseña actual</label>
+                    <input id="contrasena-actual"
+                           name="actual"
+                           type="password"
+                           autocomplete="current-password"
+                           maxlength="256"
+                           required
+                           autofocus />
+                </div>
+            }
+            else
+            {
+                <div class="campo">
+                    <label for="contrasena-nombre">Cuenta</label>
+                    @if (string.IsNullOrEmpty(Nombre))
+                    {
+                        <input id="contrasena-nombre"
+                               name="nombre"
+                               type="text"
+                               value="@Nombre"
+                               autocomplete="username"
+                               maxlength="64"
+                               required
+                               autofocus />
+                    }
+                    else
+                    {
+                        <input id="contrasena-nombre"
+                               name="nombre"
+                               type="text"
+                               value="@Nombre"
+                               autocomplete="username"
+                               maxlength="64"
+                               required />
+                    }
+                </div>
+                <div class="campo">
+                    <label for="contrasena-actual">Contraseña de un solo uso</label>
+                    @if (string.IsNullOrEmpty(Nombre))
+                    {
+                        <input id="contrasena-actual"
+                               name="actual"
+                               type="password"
+                               autocomplete="one-time-code"
+                               maxlength="256"
+                               required />
+                    }
+                    else
+                    {
+                        <input id="contrasena-actual"
+                               name="actual"
+                               type="password"
+                               autocomplete="one-time-code"
+                               maxlength="256"
+                               required
+                               autofocus />
+                    }
+                </div>
+            }
+            <div class="campo">
+                <label for="contrasena-nueva">Contraseña nueva (10 caracteres o más)</label>
+                <input id="contrasena-nueva"
+                       name="nueva"
+                       type="password"
+                       autocomplete="new-password"
+                       minlength="10"
+                       maxlength="256"
+                       required />
+            </div>
+            <div class="campo">
+                <label for="contrasena-confirmar">Repetir contraseña nueva</label>
+                <input id="contrasena-confirmar"
+                       name="confirmar"
+                       type="password"
+                       autocomplete="new-password"
+                       minlength="10"
+                       maxlength="256"
+                       required />
+            </div>
+            @if (!string.IsNullOrEmpty(Error))
+            {
+                <p id="contrasena-error" class="aviso-error" role="alert">@Error</p>
+            }
+            @if (!string.IsNullOrEmpty(Mensaje))
+            {
+                <p id="contrasena-mensaje" class="aviso-bien" role="status">@Mensaje</p>
+            }
+            <button id="contrasena-guardar" type="submit" class="boton principal">
+                @(EstaAutenticado ? "Cambiar contraseña" : "Guardar contraseña")
+            </button>
+        </form>
+        <a id="contrasena-volver" href="@(EstaAutenticado ? "/" : "/entrar")" class="liga">
+            @(EstaAutenticado ? "Volver al panel" : "Volver a entrar")
+        </a>
+    </section>
+</Plantilla>
+
+@code {
+    [Parameter] public bool EstaAutenticado { get; set; }
+    [Parameter] public string? Cuenta { get; set; }
+    [Parameter] public string? Nombre { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string? Mensaje { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+}

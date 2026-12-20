@@ -1113,10 +1113,13 @@ function Mudanza-Terminar($r, $marca) {
 
     # 1. La caja principal: que conteste, con la tienda de esta PC, y si reconoce la llave de esta caja (la prueba de identidad de
     #    siempre). La llave no pasa por aqui: la abre y la prueba el ayudante. El porque de «conoce» (sin secretos) va al registro.
-    $probado = Ayudante @('probar', '--direccion', $direccion, '--esta-caja', 'si')
+    $argumentos = @('probar', '--direccion', $direccion, '--esta-caja', 'si')
+    if ($marca.Tienda -and -not $marca.Tienda.Contains('"') -and -not $marca.Tienda.EndsWith('\')) { $argumentos += @('--tienda', $marca.Tienda) }
+    $probado = Ayudante $argumentos
     $dijo = $probado.Claves
     $conoce = [string]$dijo['conoce']
     $renglon = "  La caja principal: contesta=$($dijo['contesta']), tienda=$($dijo['tienda']), sucursales=$($dijo['sucursales']), conoce=$conoce"
+    if ($dijo['misma-tienda']) { $renglon = "$renglon, misma-tienda=$($dijo['misma-tienda'])" }
     $conoceMotivo = Sin-Punto ([string]$dijo['conoce-motivo'])
     if ($conoceMotivo) { $renglon = "$renglon, conoce-motivo=$conoceMotivo" }
     Escribir "$renglon."
@@ -1127,7 +1130,12 @@ function Mudanza-Terminar($r, $marca) {
     # esa mudanza ya no se termina: se cancela aqui y se saca otra vez.
     if ($dijo['tienda'] -ne 'si') { Fallo 'La caja principal todavia no tiene la base: termina primero alla. Si alla el instalador dice que no hay paquete de mudanza o que esta incompleto, cancela aqui la mudanza y saca la base otra vez. No se cambio nada.' }
     if ($marca.Tienda) {
-        if (-not (Misma-Tienda ([string]$dijo['sucursales']) $marca.Tienda)) { Fallo 'Esa PC tiene OTRA tienda, no la de esta PC. No se cambio nada.' }
+        if ($dijo['misma-tienda'] -eq 'no' -or (([string]$dijo['sucursales']).Trim() -and -not (Misma-Tienda ([string]$dijo['sucursales']) $marca.Tienda))) {
+            Fallo 'Esa PC tiene OTRA tienda, no la de esta PC. No se cambio nada.'
+        }
+        if ($dijo['misma-tienda'] -ne 'si' -and -not ([string]$dijo['sucursales']).Trim() -and $conoce -ne 'si') {
+            Fallo "No se pudo comprobar si la caja principal ($direccion) tiene la tienda de esta PC y tampoco probo conocer la llave de esta caja: no se sabe si alla esta la base de esta PC. No se cambio nada."
+        }
     } elseif ($conoce -ne 'si') {
         # La marca no dice de que tienda es: solo vale la identidad fuerte, que la principal pruebe conocer la llave de esta caja.
         Fallo "La marca de la mudanza ($marcaDeMudanza) no se entiende y la caja principal ($direccion) no probo conocer la llave de esta caja: no se sabe si alla esta la base de esta PC. No se cambio nada."

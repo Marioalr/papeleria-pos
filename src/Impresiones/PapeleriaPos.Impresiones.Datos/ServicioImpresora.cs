@@ -245,8 +245,25 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     /// Los costos con que se cobra lo que sale de una impresora: los de la sucursal (o <paramref name="deLaSucursal"/>, como los de Control
     /// Print en la caja 2) con lo propio de la impresora encima.
     /// </summary>
-    public async Task<CostSettings> CostosAsync(Impresora impresora, CostSettings? deLaSucursal = null, CancellationToken ct = default) =>
-        CostosDeImpresora.Aplicar(deLaSucursal ?? await new RegistroImpresiones(db, pos).CostosAsync(impresora.SucursalId, ct), Propios(impresora));
+    public async Task<CostSettings> CostosAsync(Impresora impresora, CostSettings? deLaSucursal = null, CancellationToken ct = default)
+    {
+        var registro = new RegistroImpresiones(db, pos);
+        CostSettings sucursal;
+        if (deLaSucursal is null)
+        {
+            sucursal = await registro.CostosAsync(impresora.SucursalId, ct);
+        }
+        else
+        {
+            sucursal = deLaSucursal;
+            if (sucursal.Papers.Any(p => p.VarianteId is not null))
+            {
+                sucursal = sucursal.Clone();
+                await registro.AplicarCostosDelInventarioAsync(impresora.SucursalId, sucursal, ct);
+            }
+        }
+        return CostosDeImpresora.Aplicar(sucursal, Propios(impresora));
+    }
 
     /// <summary>
     /// Las caras por caja con que se cobra una impresora con sus propios consumibles: las de su caja en Costos, salvo que una calibración de
@@ -426,6 +443,43 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     internal IQueryable<TrabajoImpresion> TrabajosDe(Impresora i) => i.Numero == 1
         ? Trabajos.AsNoTracking().Where(t => t.ImpresoraId == i.Id || (t.ImpresoraId == null && t.SucursalId == i.SucursalId))
         : Trabajos.AsNoTracking().Where(t => t.ImpresoraId == i.Id);
+
+    /// <summary>Días que se conservan las lecturas de la impresora antes de podarlas (<see cref="PodarLecturasAsync"/>).</summary>
+    public const int DiasDeLecturas = 90;
+
+    /// <summary>
+    /// Borra las lecturas anteriores a <paramref name="antesUtc"/> (auditoría 2, A8-06), conservando por cada impresora su última lectura,
+    /// su último contador, su última serie y su último nivel de tinta para que nada pierda su referencia.
+    /// </summary>
+    public async Task<int> PodarLecturasAsync(DateTime antesUtc, CancellationToken ct = default)
+    {
+        var impresorasConViejas = await Lecturas.AsNoTracking()
+            .Where(l => l.TomadaUtc < antesUtc)
+            .Select(l => l.ImpresoraId)
+            .Distinct()
+            .ToListAsync(ct);
+        if (impresorasConViejas.Count == 0)
+            return 0;
+        var conservar = new HashSet<Guid>();
+        foreach (var impresoraId in impresorasConViejas)
+        {
+            var deEsta = Lecturas.AsNoTracking().Where(l => l.ImpresoraId == impresoraId);
+            if (await deEsta.OrderByDescending(l => l.TomadaUtc).Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct) is { } ultima)
+                conservar.Add(ultima);
+            if (await deEsta.Where(l => l.Contador != null).OrderByDescending(l => l.TomadaUtc).Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct) is { } contador)
+                conservar.Add(contador);
+            if (await deEsta.Where(l => l.Serie != null).OrderByDescending(l => l.TomadaUtc).Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct) is { } serie)
+                conservar.Add(serie);
+            if (await deEsta.Where(l => l.TintaK != null || l.TintaC != null || l.TintaM != null || l.TintaY != null)
+                .OrderByDescending(l => l.TomadaUtc).Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct) is { } tinta)
+                conservar.Add(tinta);
+            if (await deEsta.Where(l => l.Mantenimiento != null).OrderByDescending(l => l.TomadaUtc).Select(l => (Guid?)l.Id).FirstOrDefaultAsync(ct) is { } mant)
+                conservar.Add(mant);
+        }
+        return await Lecturas
+            .Where(l => l.TomadaUtc < antesUtc && !conservar.Contains(l.Id))
+            .ExecuteDeleteAsync(ct);
+    }
 
     public async Task<LecturaImpresora?> UltimaAsync(Impresora impresora, CancellationToken ct = default) =>
         await LecturasDe(impresora).OrderByDescending(l => l.TomadaUtc).FirstOrDefaultAsync(ct);
@@ -677,14 +731,15 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     // ── Calibración ──────────────────────────────────────────────────────────
 
     /// <summary>
-    /// La tinta real (niveles de la impresora) contra la que estimó el modelo, desde la última calibración aplicada: de ahí salen los
-    /// factores que corrigen el costo de cada tinta y las páginas reales por caja de mantenimiento. Solo con sus lecturas y lo que salió
-    /// de ella.
+    /// La tinta real (niveles de la impresora) contra la que estimó el modelo, dentro de la ventana de tiempo vigente y desde el último reinicio
+    /// (auditoría 2, A8-04): separa limpiezas (intervalos sin impresiones) y reinicia cada canal al cambiar de cartucho.
     /// </summary>
     public async Task<(CalibrationResult Resultado, CostSettings Costos)> CalcularCalibracionAsync(Impresora impresora, CancellationToken ct = default)
     {
         var costos = await CostosAsync(impresora, ct: ct);
-        var desde = costos.Calibration.SinceUtc ?? DateTime.MinValue;
+        var dias = Math.Clamp(costos.Calibration.WindowDays ?? CalibrationSettings.DefaultWindowDays, 1, 365);
+        var ventanaDesde = Ahora.AddDays(-dias);
+        var desde = costos.Calibration.SinceUtc is { } s && s > ventanaDesde ? s : ventanaDesde;
         var historial = await HistorialAsync(impresora, desde, DateTime.MaxValue, ct);
         var trabajos = await TrabajosDe(impresora)
             .Where(t => t.ImpresoUtc >= desde && (t.Estado == EstadoTrabajo.Impreso || t.CarasContadas > 0))
@@ -694,13 +749,15 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
             // Si el agente lo mandó mucho después de imprimirse (la caja estaba cerrada), cuenta cuando se envió.
             t.EnviadoUtc is { } enviado && t.ImpresoUtc - enviado > TimeSpan.FromMinutes(10) ? enviado.AddMinutes(1) : t.ImpresoUtc,
             t.CarasContadas ?? t.Caras, t.CarasColor, t.TintaC, t.TintaM, t.TintaY, t.TintaK)).ToList();
-        return (Calibrator.Calibrate(historial, paraCalibrar, costos), costos);
+        return (Calibrator.Calibrate(historial, paraCalibrar, costos,
+            separateCartridges: costos.Calibration.SeparateCartridges ?? true, separateCleanings: true), costos);
     }
 
     public async Task<CalibracionDto> CalibracionAsync(Impresora impresora, CancellationToken ct = default)
     {
         var (r, costos) = await CalcularCalibracionAsync(impresora, ct);
         var actual = costos.Calibration;
+        var dias = Math.Clamp(actual.WindowDays ?? CalibrationSettings.DefaultWindowDays, 1, 365);
         double Actual(InkChannel canal) => canal switch
         {
             InkChannel.Cyan => actual.C,
@@ -711,10 +768,26 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         return new CalibracionDto(
             r.FromUtc is { } desde ? HoraMexico.ALocal(desde) : null, r.ToUtc is { } hasta ? HoraMexico.ALocal(hasta) : null,
             r.Channels.Select(c => new CanalCalibradoDto(Calibrator.Name(c.Channel), c.ObservedPoints, c.EstimatedPoints, c.Ratio, c.Factor,
-                Actual(c.Channel), Calidad(c.Quality))).ToList(),
+                Actual(c.Channel), Calidad(c.Quality), c.CleaningPoints)).ToList(),
             r.PrinterPages, r.OurSides, r.MaintenancePagesPerBox, costos.Maintenance.PagesPerBox,
             r.Changes.Select(c => $"{HoraMexico.ALocal(c.Utc):dd/MM HH:mm} · {c.Supply}: de {c.From} % a {c.To} %").ToList(),
-            actual.UpdatedUtc is { } aplicada ? HoraMexico.ALocal(aplicada) : null);
+            actual.UpdatedUtc is { } aplicada ? HoraMexico.ALocal(aplicada) : null,
+            dias, actual.SinceUtc is { } reiniciada ? HoraMexico.ALocal(reiniciada) : null);
+    }
+
+    /// <summary>
+    /// Reinicia la ventana de medición de la calibración desde ahora (<see cref="CalibrationSettings.SinceUtc"/>; auditoría 2, A8-04):
+    /// conserva los factores que ya estaban aplicados hasta que se junten nuevos datos.
+    /// </summary>
+    public async Task<CalibracionDto> ReiniciarCalibracionAsync(Impresora impresora, CancellationToken ct = default)
+    {
+        if (Propios(impresora)?.Consumibles is { } suyos && !CostosDeImpresora.Completos(suyos))
+            throw new InvalidOperationException($"A la {impresora.Nombre} le faltan los precios de su tinta: escríbelos en los costos antes de calibrarla.");
+        var costos = await CostosAsync(impresora, ct: ct);
+        var cal = costos.Calibration.Clone();
+        cal.SinceUtc = Ahora;
+        await GuardarCalibracionAsync(impresora, cal, null, ct);
+        return await CalibracionAsync(impresora, ct);
     }
 
     /// <summary>

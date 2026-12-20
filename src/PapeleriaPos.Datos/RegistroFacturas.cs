@@ -109,41 +109,53 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
         if (leido.RfcEmisor is not { } rfc)
             throw new InvalidOperationException("La factura no dice el RFC de quien la emitió.");
 
-        var otra = await db.ComprasDocumentos.AsNoTracking().Where(d => d.Uuid == uuid).Join(db.Compras, d => d.CompraId, c => c.Id, (d, c) => c)
-            .Where(c => c.Estado != EstadoCompra.Cancelada).FirstOrDefaultAsync(ct);
-        if (otra is { ConFactura: true } && otra.SucursalId == s.SucursalId)
-            return await DtoAsync(await DeLaSucursalAsync(otra.Id, s.SucursalId, tracking: false, ct), s.UsuarioId, ct) with { YaEstaba = true };
-        if (otra is not null)
-            throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}{(otra.SucursalId == s.SucursalId ? "" : " de otra sucursal")}.");
-
-        var avisos = leido.Avisos.ToList();
-        avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, s.SucursalId, uuid, rfc, leido.SustituyeA, ct));
-        var proveedor = await ProveedorAsync(rfc, leido.NombreEmisor, s, avisos, ct);
-        var compras = Compras;
-        var renglones = await compras.RenglonesAsync(proveedor.Id, leido, avisos, ct);
-        if (renglones.Count == 0)
-            throw new InvalidOperationException("La factura no trae mercancía: todos sus conceptos son servicios.");
-        if (renglones.Count > Compra.RenglonesMaximos)
-            throw new InvalidOperationException($"La factura trae {renglones.Count} conceptos: se reciben hasta {Compra.RenglonesMaximos}.");
-
-        var compra = Compra.DeLaFactura(s.SucursalId, proveedor.Id, await compras.SiguienteFolioAsync(s.SucursalId, ct), leido.Folio, s.UsuarioId, Ahora);
-        var documento = new CompraDocumento
+        // Con el candado de escritura (SQLite: BEGIN IMMEDIATE; auditoría 2, A13-57): dos cargas simultáneas de la misma
+        // factura (o de dos distintas) esperan en fila; la repetida regresa YaEstaba y no truena con 500 por folio o UUID duplicado.
+        await using var transaccion = await db.Database.BeginTransactionAsync(ct);
+        try
         {
-            CompraId = compra.Id, Nombre = Path.GetFileName(s.Archivo.Trim()) is { Length: > 0 } nombre ? nombre : "factura.xml", Tipo = leido.Tipo,
-            Contenido = contenido, Folio = leido.Folio, Uuid = uuid, RfcEmisor = rfc, TotalCentavos = leido.TotalCentavos,
-            Avisos = avisos.Count == 0 ? null : string.Join('\n', avisos), UsuarioId = s.UsuarioId, CargadoUtc = Ahora,
-        };
-        compra.AgregarDocumento(documento, renglones);
-        // Lo que no reconoció: si se parece a un producto de aquí, se ofrece (no se empareja solo). No se dan de alta productos aquí.
-        await compras.PrecargarAsync(compra, compra.Renglones, ct, soloParecidos: true);
-        db.Compras.Add(compra);
-        var reconocidos = compra.Renglones.Count(r => r.Ligado);
-        new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.RecibirConFactura,
-            $"Cargó la factura {leido.Folio ?? uuid} de «{proveedor.Nombre}» («{documento.Nombre}», folio fiscal {uuid}) en la compra {compra.FolioTexto}: "
-            + $"{Cuantos(compra.Renglones.Count)}, {reconocidos} {(reconocidos == 1 ? "reconocido" : "reconocidos")}"
-            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
-        await db.SaveChangesAsync(ct);
-        return await DtoAsync(compra, s.UsuarioId, ct);
+            var otra = await db.ComprasDocumentos.AsNoTracking().Where(d => d.Uuid == uuid).Join(db.Compras, d => d.CompraId, c => c.Id, (d, c) => c)
+                .Where(c => c.Estado != EstadoCompra.Cancelada).FirstOrDefaultAsync(ct);
+            if (otra is { ConFactura: true } && otra.SucursalId == s.SucursalId)
+                return await DtoAsync(await DeLaSucursalAsync(otra.Id, s.SucursalId, tracking: false, ct), s.UsuarioId, ct) with { YaEstaba = true };
+            if (otra is not null)
+                throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}{(otra.SucursalId == s.SucursalId ? "" : " de otra sucursal")}.");
+
+            var avisos = leido.Avisos.ToList();
+            avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, s.SucursalId, uuid, rfc, leido.SustituyeA, ct));
+            var proveedor = await ProveedorAsync(rfc, leido.NombreEmisor, s, avisos, ct);
+            var compras = Compras;
+            var renglones = await compras.RenglonesAsync(proveedor.Id, leido, avisos, ct);
+            if (renglones.Count == 0)
+                throw new InvalidOperationException("La factura no trae mercancía: todos sus conceptos son servicios.");
+            if (renglones.Count > Compra.RenglonesMaximos)
+                throw new InvalidOperationException($"La factura trae {renglones.Count} conceptos: se reciben hasta {Compra.RenglonesMaximos}.");
+
+            var compra = Compra.DeLaFactura(s.SucursalId, proveedor.Id, await compras.SiguienteFolioAsync(s.SucursalId, ct), leido.Folio, s.UsuarioId, Ahora);
+            var documento = new CompraDocumento
+            {
+                CompraId = compra.Id, Nombre = Path.GetFileName(s.Archivo.Trim()) is { Length: > 0 } nombre ? nombre : "factura.xml", Tipo = leido.Tipo,
+                Contenido = contenido, Folio = leido.Folio, Uuid = uuid, RfcEmisor = rfc, TotalCentavos = leido.TotalCentavos,
+                Avisos = avisos.Count == 0 ? null : string.Join('\n', avisos), UsuarioId = s.UsuarioId, CargadoUtc = Ahora,
+            };
+            compra.AgregarDocumento(documento, renglones);
+            // Lo que no reconoció: si se parece a un producto de aquí, se ofrece (no se empareja solo). No se dan de alta productos aquí.
+            await compras.PrecargarAsync(compra, compra.Renglones, ct, soloParecidos: true);
+            db.Compras.Add(compra);
+            var reconocidos = compra.Renglones.Count(r => r.Ligado);
+            new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.RecibirConFactura,
+                $"Cargó la factura {leido.Folio ?? uuid} de «{proveedor.Nombre}» («{documento.Nombre}», folio fiscal {uuid}) en la compra {compra.FolioTexto}: "
+                + $"{Cuantos(compra.Renglones.Count)}, {reconocidos} {(reconocidos == 1 ? "reconocido" : "reconocidos")}"
+                + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
+            await db.SaveChangesAsync(ct);
+            await transaccion.CommitAsync(ct);
+            return await DtoAsync(compra, s.UsuarioId, ct);
+        }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>

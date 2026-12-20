@@ -337,13 +337,13 @@ public static class PaginasDeAtras
     };
 
     /// <summary>
-    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se ofrecen siempre,
-    /// con la etiqueta del «Interruptor con eleventa», que adentro se prende (terminar el puente, sección 6, M8). «Recibir con factura» siempre
-    /// se ofrece.
+    /// De lo que mueve existencias, lo que se abre con el «Interruptor con eleventa» (agregar inventario, a ciegas, el cierre de la compra
+    /// y abrir un paquete): en el piloto se ofrecen siempre, con la etiqueta del interruptor, que adentro se prende (terminar el puente,
+    /// sección 6, M8). «Recibir con factura» siempre se ofrece.
     /// </summary>
     public static IReadOnlySet<TareaInventario> Reciben { get; } = new HashSet<TareaInventario>
     {
-        TareaInventario.Recibir, TareaInventario.Agregar, TareaInventario.Compras,
+        TareaInventario.Recibir, TareaInventario.Agregar, TareaInventario.Compras, TareaInventario.Paquete,
     };
 
     public static Tarea De(TareaInventario id) => Tareas.Single(t => t.Id == id);

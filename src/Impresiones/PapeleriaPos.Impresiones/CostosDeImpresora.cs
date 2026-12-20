@@ -81,11 +81,7 @@ public sealed class CostosDeImpresora
             m.Poner(c);
         if (propios.Calibracion is { } k)
         {
-            c.Calibration = new CalibrationSettings
-            {
-                Enabled = k.Calibration.Enabled, C = k.Calibration.C, M = k.Calibration.M, Y = k.Calibration.Y, K = k.Calibration.K,
-                SinceUtc = k.Calibration.SinceUtc, UpdatedUtc = k.Calibration.UpdatedUtc,
-            };
+            c.Calibration = k.Calibration.Clone();
             if (k.PaginasPorCaja is { } paginas && c.Maintenance.PagesPerBox > 0)
                 c.Maintenance.PagesPerBox = paginas;
         }

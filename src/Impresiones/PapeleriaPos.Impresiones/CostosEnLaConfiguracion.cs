@@ -29,7 +29,10 @@ public static class CostosEnLaConfiguracion
 
     public static CostosImpresionDto De(CostSettings c) => new(
         Tintas.Select(t => new CartuchoCostoDto(Calibrator.Name(t), c.Ink(t).Price, c.Ink(t).IsoYield)).ToList(),
-        c.Papers.Select(p => new PapelCostoDto(p.Size.ToString(), p.Group, p.PackPrice, p.PackSheets, p.MarginPercent, p.VarianteId, p.Producto, ConLoPropio: true)).ToList(),
+        c.Papers.Select(p => new PapelCostoDto(p.Size.ToString(), p.Group,
+            p.InventoryCostPerSheet is { } inv and > 0 ? Math.Round(inv * p.PackSheets, 2) : p.PackPrice,
+            p.PackSheets, p.MarginPercent, p.VarianteId, p.Producto, ConLoPropio: true,
+            SigueInventario: p.VarianteId is not null && p.InventoryCostPerSheet is > 0)).ToList(),
         c.Maintenance.BoxPrice,
         Modo(c.Scaling), c.MarginPercent, Tramos(c.JobCostTiers), Tramos(c.SheetCostTiers), c.MinimumPrice, c.MinimumApplies == MinimumScope.AllJobs,
         c.RoundTo, c.PaperMarginPercent, Curvas(c.Curves),
@@ -145,7 +148,11 @@ public static class CostosEnLaConfiguracion
             Revisar(pedido.PrecioPaquete, 0, PrecioMaximo, $"El precio del paquete de papel {Papel(papel)}");
             if (pedido.HojasPaquete is < 1 or > HojasMaximas)
                 throw new ArgumentException($"El paquete de papel {Papel(papel)} trae de 1 a {Entero(HojasMaximas)} hojas.");
-            (papel.PackPrice, papel.PackSheets) = (pedido.PrecioPaquete, pedido.HojasPaquete);
+            var conservaPaquetePorInventario = pedido.ConLoPropio && pedido.SigueInventario && pedido.VarianteId is not null
+                && pedido.VarianteId == papel.VarianteId;
+            if (!conservaPaquetePorInventario)
+                papel.PackPrice = pedido.PrecioPaquete;
+            papel.PackSheets = pedido.HojasPaquete;
             if (pedido.ConLoPropio)
             {
                 if (pedido.Margen is { } margen)
