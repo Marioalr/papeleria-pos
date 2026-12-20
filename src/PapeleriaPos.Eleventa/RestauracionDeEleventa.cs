@@ -115,6 +115,14 @@ public static class RestauracionDeEleventa
             || e.Tipo == TipoEnvioEleventa.DevolucionDeEleventa).MaxAsync(e => e.IdEleventa, ct));
         Mayor("GEN_CORTE_MOVIMIENTOS_ID", await desdeReanudado.Where(e => e.Tipo == TipoEnvioEleventa.MovimientoDeCaja).MaxAsync(e => e.IdEleventa, ct));
         Mayor("GEN_INVENTARIO_AJUSTES_ID", await desdeReanudado.Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).MaxAsync(e => e.IdEleventa, ct));
+        Mayor("GEN_INVENTARIO_AJUSTES_ID", await (from e in desdeReanudado
+                                                  join a in db.AperturasEnEleventa.AsNoTracking() on e.Id equals a.EnvioId
+                                                  where e.Tipo == TipoEnvioEleventa.AperturaDePaquete
+                                                  select a.AjusteOrigenEleventa).MaxAsync(ct));
+        Mayor("GEN_INVENTARIO_AJUSTES_ID", await (from e in desdeReanudado
+                                                  join a in db.AperturasEnEleventa.AsNoTracking() on e.Id equals a.EnvioId
+                                                  where e.Tipo == TipoEnvioEleventa.AperturaDePaquete
+                                                  select a.AjusteDestinoEleventa).MaxAsync(ct));
         // Las recepciones (un recibo por producto). Las «Alta inicial» de un producto del catálogo usan el mismo contador, pero su recibo no se
         // guarda aquí (solo el PRODUCTOS.ID): no cuentan hasta que se guarde (por revisar con el catálogo).
         Mayor("GEN_INVENTARIO_RECIBOS_ID", await (from e in desdeReanudado
@@ -234,6 +242,11 @@ public static class RestauracionDeEleventa
         var marcas = await db.ConteosDelCelularRenglones.AsNoTracking().Where(r => renglonIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.MarcaUtc, ct);
         var ajustes = await PorIdAsync(c, tx, "SELECT ID, CUANDO_FUE FROM INVENTARIO_AJUSTES",
             enviados.Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo && e.IdEleventa is not null).Select(e => e.IdEleventa!.Value), ct);
+        var aperturaIds = enviados.Where(e => e.Tipo == TipoEnvioEleventa.AperturaDePaquete).Select(e => e.Id).ToList();
+        var deAperturas = await db.AperturasEnEleventa.AsNoTracking().Where(a => aperturaIds.Contains(a.EnvioId))
+            .ToDictionaryAsync(a => a.EnvioId, ct);
+        var ajustesAperturas = await PorIdAsync(c, tx, "SELECT ID, CUANDO_FUE FROM INVENTARIO_AJUSTES",
+            deAperturas.Values.SelectMany(a => new[] { a.AjusteOrigenEleventa, a.AjusteDestinoEleventa }).OfType<int>(), ct);
         // Una recepción, por cada uno de sus recibos con su marca (RECIBIDO_EN, al segundo) y su producto: si falta uno, se perdió toda.
         var recepcionIds = enviados.Where(e => e.Tipo == TipoEnvioEleventa.Recepcion).Select(e => e.Id).ToList();
         var deRecepciones = (await db.RecepcionesEnEleventa.AsNoTracking().Where(r => recepcionIds.Contains(r.EnvioId) && r.QuitadoUtc == null && r.ProductoEleventa != null)
@@ -258,6 +271,11 @@ public static class RestauracionDeEleventa
             TipoEnvioEleventa.AjusteDeConteo => e.IdEleventa is { } id && ajustes.TryGetValue(id, out var a)
                 && marcas.TryGetValue(e.ConteoRenglonId!.Value, out var suMarca) && suMarca is { } marcada && a[1] is DateTime cuando
                 && cuando == AlSegundo(HoraMexico.ALocal(marcada)),
+            TipoEnvioEleventa.AperturaDePaquete => deAperturas.TryGetValue(e.Id, out var ap)
+                && ap.AjusteOrigenEleventa is { } idO && ajustesAperturas.TryGetValue(idO, out var aO)
+                && aO[1] is DateTime cuandoO && cuandoO == AlSegundo(HoraMexico.ALocal(ap.MarcaUtc))
+                && ap.AjusteDestinoEleventa is { } idD && ajustesAperturas.TryGetValue(idD, out var aD)
+                && aD[1] is DateTime cuandoD && cuandoD == AlSegundo(HoraMexico.ALocal(ap.MarcaUtc)),
             TipoEnvioEleventa.Recepcion => deRecepciones[e.Id].All(r => r.ReciboEleventa is { } recibo && recibos.TryGetValue(recibo, out var fila)
                 && fila[1] is DateTime recibida && recibida == AlSegundo(HoraMexico.ALocal(r.MarcaUtc))
                 && Convert.ToInt32(fila[2], CultureInfo.InvariantCulture) == r.ProductoEleventa),
