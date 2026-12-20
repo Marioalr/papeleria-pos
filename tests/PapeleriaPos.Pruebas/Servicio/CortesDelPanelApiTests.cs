@@ -126,7 +126,7 @@ public sealed partial class CortesDelPanelApiTests : IDisposable
             db.Cajas.Add(new Caja { Id = cajaId, SucursalId = sucursalId, Nombre = "Caja 1", Serie = "1", Activa = true });
             db.Usuarios.Add(new Usuario { Id = cajeroId, Nombre = "Ana", NombreUsuario = "ana", Rol = Rol.Cajero, Activo = true });
             db.Departamentos.Add(new Departamento { Id = deptoId, Nombre = "Papelería" });
-            db.Productos.Add(new Producto { Id = prodId, Nombre = "Cuaderno", DepartamentoId = deptoId, Activo = true });
+            db.Productos.Add(new PapeleriaPos.Nucleo.Catalogo.Producto { Id = prodId, Nombre = "Cuaderno", DepartamentoId = deptoId, Activo = true });
             db.Variantes.Add(new Variante { Id = varId, ProductoId = prodId, Descripcion = "Raya", Activa = true });
             var pres = new Presentacion { Id = presId, VarianteId = varId, Nombre = "Pieza", EsBase = true };
             db.Presentaciones.Add(pres);

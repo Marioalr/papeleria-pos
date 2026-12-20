@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PapeleriaPos.Datos.Central;
+using PapeleriaPos.Nucleo.Catalogo;
+using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Servicio.Central.Panel;
 
 namespace PapeleriaPos.Pruebas.Interfaz;
@@ -223,5 +226,111 @@ public sealed partial class PanelTecladoTests
         var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
         Assert.Equal("panel-cambiar-contrasena", focoInicial.Id);
         Assert.Equal([null, "panel-salir", "panel-volver-inicio", "panel-cambiar-contrasena"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task Productos_pone_el_foco_en_el_buscador_y_recorre_resultados_y_paginacion_con_Tab()
+    {
+        var sucursalId = Guid.NewGuid();
+        var estado = new QueTanAlDiaDeSucursal(
+            sucursalId, "Sucursal 2", EstadoAlDia.AlDiaYCuadrada,
+            "Sucursal 2 · Lo último llegó hoy 10:39 (hace 3 min)",
+            PuedeAbrirConsultas: true, RecibidoUtc: DateTime.UtcNow, Hasta: 42, Epoca: Guid.NewGuid(),
+            UltimoCuadreUtc: DateTime.UtcNow, UltimoCuadreResultado: "cuadra", CortaEnEleventa: true, CobraEnEleventa: true);
+        var resultado = new ResultadoBusquedaProductosPanel(
+            "cuaderno",
+            Pagina: 2,
+            PorPagina: 50,
+            HayMas: true,
+            Truncado: false,
+            Productos:
+            [
+                new ProductoCatalogoDto(Guid.NewGuid(), "Cuaderno profesional", "Norma", "Papelería", 1, "750123", 4500, 12m, true, false),
+            ]);
+
+        var (html, etiquetas) = await DibujarHtmlAsync<Productos>(new()
+        {
+            ["Cuenta"] = "encargado",
+            ["Estado"] = estado,
+            ["Consulta"] = "cuaderno",
+            ["Resultado"] = resultado,
+            ["TokenValor"] = "ficha-prueba",
+        });
+        AfirmarSinScriptsNiEstilosInline(html, etiquetas);
+
+        var formulario = Assert.Single(etiquetas, e => e.Nombre == "form" && e.Atributos.GetValueOrDefault("method") == "get");
+        Assert.Equal($"/sucursal/{sucursalId:D}/productos", formulario.Atributos["action"]);
+
+        var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
+        Assert.Equal("producto-buscar", focoInicial.Id);
+        Assert.Equal("/", focoInicial.Atributos.GetValueOrDefault("accesskey"));
+
+        Assert.Equal(
+            [
+                null,
+                "panel-salir",
+                "productos-volver-sucursal",
+                "producto-buscar",
+                "producto-buscar-btn",
+                "producto-item-0",
+                "productos-pagina-anterior",
+                "productos-pagina-siguiente",
+            ],
+            EnOrdenDeTab(etiquetas).Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task Producto_pone_el_foco_en_volver_recorre_con_Tab_y_no_filtra_costos_sin_permiso()
+    {
+        var estado = new QueTanAlDiaDeSucursal(
+            Guid.NewGuid(), "Sucursal 2", EstadoAlDia.AlDiaYCuadrada,
+            "Sucursal 2 · Lo último llegó hoy 10:39 (hace 3 min)",
+            PuedeAbrirConsultas: true, RecibidoUtc: DateTime.UtcNow, Hasta: 42, Epoca: Guid.NewGuid(),
+            UltimoCuadreUtc: DateTime.UtcNow, UltimoCuadreResultado: "cuadra", CortaEnEleventa: true, CobraEnEleventa: true);
+        var ficha = new FichaProductoPanel(
+            Guid.NewGuid(),
+            "Cuaderno profesional",
+            "Papelería",
+            "Norma",
+            TipoProducto.Mercancia,
+            Impuesto.Iva16,
+            null,
+            Activo: true,
+            PorCompletar: false,
+            ConCostos: false,
+            Variantes:
+            [
+                new VarianteProductoPanel(
+                    Guid.NewGuid(),
+                    "Cuadro chico",
+                    UnidadBase.Pieza,
+                    Activa: true,
+                    Existencia: 12m,
+                    Presentaciones: [new PresentacionFichaDto(Guid.NewGuid(), "Pieza", 1000, true, [new CodigoFichaDto("750123")])],
+                    Precios: [new PrecioFichaDto(null, 1000, 4500)],
+                    Movimientos: [new MovimientoProductoDto(new DateTime(2026, 12, 19, 10, 0, 0), TipoMovimiento.Venta, -1m, 12m, "T-1", null)],
+                    CostoPromedioCentavos: null,
+                    UltimoCostoCentavos: null,
+                    MargenCentesimas: null,
+                    Proveedores: []),
+            ]);
+
+        var (html, etiquetas) = await DibujarHtmlAsync<PapeleriaPos.Servicio.Central.Panel.Producto>(new()
+        {
+            ["Cuenta"] = "encargado",
+            ["Estado"] = estado,
+            ["Ficha"] = ficha,
+            ["ConsultaVolver"] = "cuaderno",
+            ["PaginaVolver"] = 2,
+            ["TokenValor"] = "ficha-prueba",
+        });
+        AfirmarSinScriptsNiEstilosInline(html, etiquetas);
+
+        var focoInicial = Assert.Single(etiquetas, e => e.Atributos.ContainsKey("autofocus"));
+        Assert.Equal("producto-volver", focoInicial.Id);
+        Assert.Equal([null, "panel-salir", "producto-volver"], EnOrdenDeTab(etiquetas).Select(e => e.Id));
+        Assert.DoesNotContain("Costo promedio", html);
+        Assert.DoesNotContain("Margen", html);
+        Assert.DoesNotContain("Proveedores y costos", html);
     }
 }

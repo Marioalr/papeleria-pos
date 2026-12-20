@@ -29,6 +29,10 @@
             {
                 <code>@codigo</code>
             }
+            @if (Renglon.Detalle is { } detalle)
+            {
+                <span class="vn-etiq">@detalle</span>
+            }
             @if (Renglon.Mayoreo is { } mayoreo)
             {
                 <span class="vn-etiq">@mayoreo</span>
@@ -112,7 +116,7 @@
     /// <param name="Foto">La dirección de su foto en esta caja (el <c>src</c>); vacía si no tiene: el mouse en su nombre no enseña nada.</param>
     public sealed record Datos(
         bool ConPasos, decimal Cantidad, string Nombre, string? Codigo, string? Mayoreo, string? Descuento, bool PrecioCambiado, string? Existencia,
-        long PrecioOriginalCentavos, long PrecioCentavos, long ImporteCentavos, string? Promocion = null, string? Foto = null);
+        long PrecioOriginalCentavos, long PrecioCentavos, long ImporteCentavos, string? Promocion = null, string? Foto = null, string? Detalle = null);
 
     /// <summary>La tecla de una acción o, si la autoriza alguien más, el candado con quién.</summary>
     public sealed record MarcaDeAccion(string Tecla, string? Autoriza);

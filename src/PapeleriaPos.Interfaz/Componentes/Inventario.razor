@@ -184,6 +184,7 @@ else
     private SoloEmparejar? _soloEmparejar;
 
     private TareaInventario? _tarea;
+    private TareaInventario? _ultimaTarea;
     private PendientesInventarioDto? _pendientes;
     private ConteoCiclicoDto? _conteo;
 
@@ -259,7 +260,7 @@ else
     public async Task EnfocarAsync()
     {
         if (_tarea is null)
-            await Js.EnfocarAsync(".vn-tarea");
+            await Js.EnfocarAsync(_ultimaTarea is { } u && Ofrecidas.Any(t => t.Id == u) ? $"#tarea-{u}" : ".vn-tarea");
     }
 
     public async Task<bool> CerrarAsync()
@@ -300,6 +301,7 @@ else
             agregar.EsperarLaRespuesta();
             return;
         }
+        _ultimaTarea = _tarea;
         _tarea = null;
         await PendientesAsync();
         StateHasChanged();

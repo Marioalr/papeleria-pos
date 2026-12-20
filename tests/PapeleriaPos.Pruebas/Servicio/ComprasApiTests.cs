@@ -427,6 +427,34 @@ public class ComprasApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
     }
 
     [Fact]
+    public async Task Abrir_un_paquete_con_el_mismo_id_no_lo_repite_y_con_otros_datos_responde_409()
+    {
+        var e = await PrepararAsync();
+        var paquete = await ProductoAsync(e, "Paquete de colores de prueba");
+        var lapiz = await ProductoAsync(e, "Color suelto de prueba");
+        var compra = await AbrirAsync(e, e.Encargado);
+        await Leer<CompraDto>(await ContarAsync(e, compra, e.Encargado, paquete, paquete.Pieza, 3));
+        await Leer<CompraDto>(await AccionAsync(e, compra, "terminar-conteo", e.Encargado));
+        await Leer<CompraDto>(await RenglonAsync(e, compra, e.Encargado, paquete, paquete.Pieza, 3, 36000));
+        await Leer<CompraDto>(await AccionAsync(e, compra, "cerrar", e.Encargado));
+
+        var id = Ids.Nuevo();
+        var solicitud = new SolicitudAbrirPaquete(e.Cajero.UsuarioId, e.Sucursal, paquete.Variante, 1000, lapiz.Variante, 12000, id);
+        var primera = await Leer<AperturaDto>(await e.Http.PostAsJsonAsync("api/aperturas", solicitud));
+        var segunda = await Leer<AperturaDto>(await e.Http.PostAsJsonAsync("api/aperturas", solicitud));
+        var distinta = await e.Http.PostAsJsonAsync("api/aperturas", solicitud with { CantidadMilesimas = 2000, CantidadDestinoMilesimas = 24000 });
+
+        Assert.Equal(primera, segunda);
+        Assert.Equal(HttpStatusCode.Conflict, distinta.StatusCode);
+        Assert.Equal(2m, (await FichaAsync(e, paquete)).Variantes[0].Existencia);
+        Assert.Equal(12m, (await FichaAsync(e, lapiz)).Variantes[0].Existencia);
+        using var alcance = servicio.Fabrica.Services.CreateScope();
+        var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        Assert.Equal(1, await db.AperturasPaquete.CountAsync(a => a.Id == id));
+        Assert.Equal(2, await db.MovimientosInventario.CountAsync(m => m.Tipo == TipoMovimiento.AperturaPaquete && m.DocumentoId == id));
+    }
+
+    [Fact]
     public async Task Todo_el_pedido_desde_la_factura_se_precarga_se_corrige_y_lo_nuevo_se_da_de_alta()
     {
         var e = await PrepararAsync();

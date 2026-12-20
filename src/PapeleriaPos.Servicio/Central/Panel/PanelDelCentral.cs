@@ -119,6 +119,9 @@ public static class PanelDelCentral
             carpeta,
             p.GetRequiredService<ReplicasDelCentral>(),
             p.GetRequiredService<TimeProvider>()));
+        builder.Services.TryAddSingleton(p => new ProductosDelPanel(
+            p.GetRequiredService<LecturaDeReplicas>(),
+            p.GetRequiredService<ILogger<ProductosDelPanel>>()));
     }
 
     private static async Task RechazarAsync(Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext contexto)
@@ -371,6 +374,90 @@ public static class PanelDelCentral
                 [nameof(Cortes.TokenValor)] = ficha.RequestToken,
             })
             { StatusCode = status };
+        });
+
+        app.MapGet("/sucursal/{id:guid}/productos", [Authorize] async (
+            Guid id,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            ProductosDelPanel productos,
+            IAntiforgery antiforgery,
+            string? q,
+            int? p) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+
+            var consulta = (q ?? "").Trim();
+            var pagina = Math.Max(1, p ?? 1);
+            ResultadoBusquedaProductosPanel? resultado = estado.PuedeAbrirConsultas
+                ? await productos.BuscarAsync(pase, consulta, pagina, ProductosDelPanel.TamanoPagina, contexto.RequestAborted)
+                : null;
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<Productos>(new Dictionary<string, object?>
+            {
+                [nameof(Productos.Cuenta)] = cuenta,
+                [nameof(Productos.Estado)] = estado,
+                [nameof(Productos.Consulta)] = consulta,
+                [nameof(Productos.Resultado)] = resultado,
+                [nameof(Productos.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Productos.TokenValor)] = ficha.RequestToken,
+            });
+        });
+
+        app.MapGet("/sucursal/{id:guid}/productos/{productoId:guid}", [Authorize] async (
+            Guid id,
+            Guid productoId,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            ProductosDelPanel productos,
+            IAntiforgery antiforgery,
+            string? q,
+            int? p) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+
+            FichaProductoPanel? producto = null;
+            if (estado.PuedeAbrirConsultas)
+            {
+                producto = await productos.FichaAsync(pase, productoId, ProductosDelPanel.MaximoMovimientos, contexto.RequestAborted);
+                if (producto is null)
+                    return Results.NotFound();
+            }
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<Producto>(new Dictionary<string, object?>
+            {
+                [nameof(Producto.Cuenta)] = cuenta,
+                [nameof(Producto.Estado)] = estado,
+                [nameof(Producto.Ficha)] = producto,
+                [nameof(Producto.ConsultaVolver)] = string.IsNullOrWhiteSpace(q) ? null : q.Trim(),
+                [nameof(Producto.PaginaVolver)] = Math.Max(1, p ?? 1),
+                [nameof(Producto.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Producto.TokenValor)] = ficha.RequestToken,
+            });
         });
 
         app.MapGet("/entrar", (HttpContext contexto, IAntiforgery antiforgery, string? returnUrl) =>

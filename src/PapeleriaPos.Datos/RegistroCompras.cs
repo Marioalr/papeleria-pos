@@ -240,50 +240,62 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             throw new InvalidOperationException("El archivo no llegó completo: vuelve a cargarlo.");
         }
         var leido = LectorDocumentos.Leer(contenido);
-        if (leido.Uuid is { } uuid
-            && await db.ComprasDocumentos.Where(d => d.Uuid == uuid).Join(db.Compras, d => d.CompraId, c => c.Id, (d, c) => c)
-                .FirstOrDefaultAsync(c => c.Estado != EstadoCompra.Cancelada, ct) is { } otra)
-            throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}.");
-
-        var avisos = leido.Avisos.ToList();
-        if (leido.Tipo == TipoDocumentoProveedor.Xml)
-            avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, compra.SucursalId, leido.Uuid, leido.RfcEmisor, leido.SustituyeA, ct));
-        var proveedor = await db.Proveedores.FindAsync([compra.ProveedorId], ct) ?? throw new InvalidOperationException("El proveedor ya no existe.");
-        if (leido.RfcEmisor is { } rfc)
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
         {
-            if (proveedor.Rfc is null)
+            if (leido.Uuid is { } uuid
+                && await db.ComprasDocumentos.Where(d => d.Uuid == uuid).Join(db.Compras, d => d.CompraId, c => c.Id, (d, c) => c)
+                    .FirstOrDefaultAsync(c => c.Estado != EstadoCompra.Cancelada, ct) is { } otra)
+                throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}.");
+
+            var avisos = leido.Avisos.ToList();
+            if (leido.Tipo == TipoDocumentoProveedor.Xml)
+                avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, compra.SucursalId, leido.Uuid, leido.RfcEmisor, leido.SustituyeA, ct));
+            var proveedor = await db.Proveedores.FindAsync([compra.ProveedorId], ct) ?? throw new InvalidOperationException("El proveedor ya no existe.");
+            if (leido.RfcEmisor is { } rfc)
             {
-                proveedor.Rfc = rfc;
-                avisos.Add($"Se guardó el RFC del proveedor: {rfc}.");
+                if (proveedor.Rfc is null)
+                {
+                    proveedor.Rfc = rfc;
+                    avisos.Add($"Se guardó el RFC del proveedor: {rfc}.");
+                }
+                else if (!string.Equals(proveedor.Rfc, rfc, StringComparison.OrdinalIgnoreCase))
+                    avisos.Add($"La factura es de {leido.NombreEmisor ?? "otro"} (RFC {rfc}) y el proveedor de esta compra tiene RFC {proveedor.Rfc}.");
             }
-            else if (!string.Equals(proveedor.Rfc, rfc, StringComparison.OrdinalIgnoreCase))
-                avisos.Add($"La factura es de {leido.NombreEmisor ?? "otro"} (RFC {rfc}) y el proveedor de esta compra tiene RFC {proveedor.Rfc}.");
-        }
-        if (compra.Documento is null && leido.Folio is { } folio)
-            compra.Documento = folio;
+            if (compra.Documento is null && leido.Folio is { } folio)
+                compra.Documento = folio;
 
-        var renglones = await RenglonesAsync(compra.ProveedorId, leido, avisos, ct);
-        var documento = new CompraDocumento
+            var renglones = await RenglonesAsync(compra.ProveedorId, leido, avisos, ct);
+            var documento = new CompraDocumento
+            {
+                CompraId = compra.Id, Nombre = Path.GetFileName(s.Nombre.Trim()) is { Length: > 0 } nombre ? nombre : "documento", Tipo = leido.Tipo,
+                Contenido = contenido, Folio = leido.Folio, Uuid = leido.Uuid, RfcEmisor = leido.RfcEmisor, TotalCentavos = leido.TotalCentavos,
+                Avisos = avisos.Count == 0 ? null : string.Join('\n', avisos), UsuarioId = s.UsuarioId, CargadoUtc = Ahora,
+            };
+            var antes = compra.Renglones.ToList();
+            // Lo que quien recibió contó por un código que no estaba en el catálogo, si el documento lo reconoce, ya es de ese producto.
+            foreach (var r in renglones.Where(r => r.Liga is not null))
+                compra.AsignarDesconocidos(r.CodigoProveedor, r.Liga!.VarianteId, r.Liga.PresentacionId, r.Liga.Factor);
+            compra.AgregarDocumento(documento, renglones);
+            var cargados = compra.Renglones.Except(antes).ToList();
+            await PrecargarAsync(compra, cargados, ct);
+            Sincronizar(antes, compra.Renglones);
+            db.ComprasDocumentos.Add(documento);
+            new ServicioControl(db).Registrar(compra.SucursalId, null, s.UsuarioId, AccionControlada.CostearCompra,
+                $"Cargó «{documento.Nombre}» en la compra {compra.FolioTexto}: {cargados.Count} renglones, {cargados.Count(r => r.Ligado)} reconocidos, "
+                + $"{cargados.Count(r => r.SugerenciaId is not null)} parecidos a uno del catálogo y {cargados.Count(r => r.Nuevo is not null)} nuevos"
+                + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
+            await db.SaveChangesAsync(ct);
+            if (transaccion is not null)
+                await transaccion.CommitAsync(ct);
+            return (await DetalleAsync(compraId, s.UsuarioId, ct))!;
+        }
+        catch
         {
-            CompraId = compra.Id, Nombre = Path.GetFileName(s.Nombre.Trim()) is { Length: > 0 } nombre ? nombre : "documento", Tipo = leido.Tipo,
-            Contenido = contenido, Folio = leido.Folio, Uuid = leido.Uuid, RfcEmisor = leido.RfcEmisor, TotalCentavos = leido.TotalCentavos,
-            Avisos = avisos.Count == 0 ? null : string.Join('\n', avisos), UsuarioId = s.UsuarioId, CargadoUtc = Ahora,
-        };
-        var antes = compra.Renglones.ToList();
-        // Lo que quien recibió contó por un código que no estaba en el catálogo, si el documento lo reconoce, ya es de ese producto.
-        foreach (var r in renglones.Where(r => r.Liga is not null))
-            compra.AsignarDesconocidos(r.CodigoProveedor, r.Liga!.VarianteId, r.Liga.PresentacionId, r.Liga.Factor);
-        compra.AgregarDocumento(documento, renglones);
-        var cargados = compra.Renglones.Except(antes).ToList();
-        await PrecargarAsync(compra, cargados, ct);
-        Sincronizar(antes, compra.Renglones);
-        db.ComprasDocumentos.Add(documento);
-        new ServicioControl(db).Registrar(compra.SucursalId, null, s.UsuarioId, AccionControlada.CostearCompra,
-            $"Cargó «{documento.Nombre}» en la compra {compra.FolioTexto}: {cargados.Count} renglones, {cargados.Count(r => r.Ligado)} reconocidos, "
-            + $"{cargados.Count(r => r.SugerenciaId is not null)} parecidos a uno del catálogo y {cargados.Count(r => r.Nuevo is not null)} nuevos"
-            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
-        await db.SaveChangesAsync(ct);
-        return (await DetalleAsync(compraId, s.UsuarioId, ct))!;
+            if (transaccion is not null)
+                db.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>
@@ -298,6 +310,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
         if (cargo is not null)
             avisos.Insert(0, CargosQueSeReparten.ParaGuardar(cargo));
         var renglones = new List<RenglonDocumento>();
+        var reconocidosComoPieza = new List<(LineaLeida Linea, LigaRenglon Liga)>();
         foreach (var l in lineas)
         {
             if (l.Servicio)
@@ -305,11 +318,51 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
                 avisos.Add($"«{l.Descripcion}» es un servicio, no mercancía ({AlertasTelegram.Dinero(l.ImporteCentavos)}): no se tomó.");
                 continue;
             }
-            renglones.Add(new RenglonDocumento(Limpio(l.Codigo), l.Descripcion, l.Unidad, Cantidad.Unidades(l.Cantidad), l.ImporteCentavos,
-                await ReconocerAsync(proveedorId, l, ct)));
+            var liga = await ReconocerAsync(proveedorId, l, ct);
+            if (liga is not null && liga.Factor == Cantidad.Piezas(1))
+                reconocidosComoPieza.Add((l, liga));
+            renglones.Add(new RenglonDocumento(Limpio(l.Codigo), l.Descripcion, l.Unidad, Cantidad.Unidades(l.Cantidad), l.ImporteCentavos, liga));
         }
+        await AvisarPosiblesCajasComoPiezaAsync(proveedorId, reconocidosComoPieza, avisos, ct);
         return renglones;
     }
+
+    /// <summary>
+    /// Avisa cuando un renglón se emparejó con la presentación base (1 pieza) pero la unidad del documento es de paquete
+    /// (caja, docena, paquete, etc.) o su costo unitario saltó muy por encima del último costo conocido (auditoría 2, A13-52).
+    /// </summary>
+    private async Task AvisarPosiblesCajasComoPiezaAsync(
+        Guid proveedorId, List<(LineaLeida Linea, LigaRenglon Liga)> reconocidosComoPieza, List<string> avisos, CancellationToken ct)
+    {
+        if (reconocidosComoPieza.Count == 0)
+            return;
+        var ids = reconocidosComoPieza.Select(x => x.Liga.VarianteId).Distinct().ToList();
+        var costosAnteriores = await db.ProveedoresVariantes.AsNoTracking()
+            .Where(p => p.ProveedorId == proveedorId && ids.Contains(p.VarianteId) && p.UltimoCostoCentavos > 0)
+            .ToDictionaryAsync(p => p.VarianteId, p => p.UltimoCostoCentavos!.Value, ct);
+        foreach (var (l, liga) in reconocidosComoPieza)
+        {
+            if (EsUnidadDePaquete(l.Unidad))
+            {
+                avisos.Add($"«{l.Descripcion}» viene por {l.Unidad} pero se emparejó con la pieza: revisa la presentación o cuántas piezas trae antes de recibir.");
+                continue;
+            }
+            if (l.Cantidad > 0 && costosAnteriores.TryGetValue(liga.VarianteId, out var anterior) && anterior > 0)
+            {
+                var unitario = (long)Math.Round(l.ImporteCentavos / l.Cantidad, MidpointRounding.AwayFromZero);
+                if (unitario >= anterior * 2.5m)
+                    avisos.Add($"«{l.Descripcion}» cuesta {AlertasTelegram.Dinero(unitario)} por unidad (antes {AlertasTelegram.Dinero(anterior)}): "
+                        + "puede ser una caja emparejada como pieza. Revisa la presentación antes de recibir.");
+            }
+        }
+    }
+
+    public static bool EsUnidadDePaquete(string? unidad) =>
+        (unidad ?? "").Trim().ToUpperInvariant().TrimEnd('.') is
+            "CAJA" or "CAJAS" or "CJA" or "CJ" or "XBX" or "BOX"
+            or "PAQ" or "PAQUETE" or "PAQUETES" or "PQT" or "PK"
+            or "DOC" or "DOCENA" or "BOLSA" or "BLS" or "BLISTER"
+            or "GRUESA" or "CTO" or "CIENTO" or "JGO" or "JUEGO" or "SET";
 
     // ── Todo el pedido desde el documento: lo que no está en el catálogo ──────
 
