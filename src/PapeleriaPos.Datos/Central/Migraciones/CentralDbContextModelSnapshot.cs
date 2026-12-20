@@ -96,6 +96,12 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("CobraEnEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("CortaEnEleventa")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Desconocidas")
                         .HasColumnType("INTEGER");
 
@@ -284,6 +290,36 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.ToTable("RastroDelPanel", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.SesionDelPanel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreadaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CuentaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Direccion")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UltimaActividadUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("VenceAbsolutoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CuentaId");
+
+                    b.HasIndex("VenceAbsolutoUtc");
+
+                    b.ToTable("SesionesDelPanel", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Datos.Central.SucursalEnlazada", b =>
                 {
                     b.Property<Guid>("Id")
@@ -330,6 +366,15 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 });
 
             modelBuilder.Entity("PapeleriaPos.Datos.Central.PermisoDelPanel", b =>
+                {
+                    b.HasOne("PapeleriaPos.Datos.Central.CuentaDelPanel", null)
+                        .WithMany()
+                        .HasForeignKey("CuentaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.SesionDelPanel", b =>
                 {
                     b.HasOne("PapeleriaPos.Datos.Central.CuentaDelPanel", null)
                         .WithMany()

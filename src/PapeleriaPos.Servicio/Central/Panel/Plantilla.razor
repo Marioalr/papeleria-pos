@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@Titulo</title>
+    <link rel="stylesheet" href="/panel.css" />
+</head>
+<body>
+    @if (!string.IsNullOrEmpty(Cuenta))
+    {
+        <header class="barra-panel">
+            <a href="/" class="marca-panel">Panel del central</a>
+            <div class="acciones-barra">
+                <span class="usuario-barra">@Cuenta</span>
+                @if (!string.IsNullOrEmpty(TokenValor))
+                {
+                    <form method="post" action="/salir" class="form-inline">
+                        <input type="hidden" name="@TokenNombre" value="@TokenValor" />
+                        <button id="panel-salir" type="submit" class="boton secundario">Salir</button>
+                    </form>
+                }
+            </div>
+        </header>
+    }
+    <main class="contenedor-panel">
+        @ChildContent
+    </main>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired] public string Titulo { get; set; } = "Panel del central";
+    [Parameter] public string? Cuenta { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

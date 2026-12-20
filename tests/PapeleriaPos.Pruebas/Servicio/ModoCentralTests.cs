@@ -252,4 +252,60 @@ public sealed class ModoCentralTests : IDisposable
         var error = Assert.Throws<InvalidOperationException>(() => ModoCentral.PanelActivo(mala));
         Assert.Contains(ModoCentral.ClavePanel, error.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("http://100.64.0.10:5080")]
+    [InlineData("http://localhost:5080")]
+    public async Task Con_panel_encendido_y_sin_https_el_central_no_arranca_y_dice_por_que(string? urls)
+    {
+        await using var fabrica = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, "Central");
+            b.UseSetting(ModoCentral.ClavePanel, "true");
+            b.UseSetting("Datos:Carpeta", _carpeta);
+            if (urls is not null)
+                b.UseSetting("Central:Urls", urls);
+        });
+        var error = Assert.ThrowsAny<Exception>(() => fabrica.Server).GetBaseException();
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("https://", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Central:Urls", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Sin_Central_Panel_no_registra_ni_mapea_ninguna_ruta_del_panel_ni_por_https()
+    {
+        await using var fabrica = Central();
+        using var clienteHttps = fabrica.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+        });
+        foreach (var ruta in new[] { "/", "/entrar", "/contrasena", "/panel.css" })
+            Assert.Equal(HttpStatusCode.NotFound, (await clienteHttps.GetAsync(ruta)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clienteHttps.PostAsync("/salir", new FormUrlEncodedContent([]))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Con_panel_encendido_y_https_si_arranca_y_mapea_las_rutas_del_panel()
+    {
+        await using var fabrica = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, "Central");
+            b.UseSetting(ModoCentral.ClavePanel, "true");
+            b.UseSetting("Central:Urls", "http://127.0.0.1:5080;https://127.0.0.1:5443");
+            b.UseSetting("Datos:Carpeta", _carpeta);
+        });
+        _ = fabrica.Server;
+
+        var rutas = fabrica.Services.GetServices<EndpointDataSource>()
+            .SelectMany(d => d.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(e => e.RoutePattern.RawText)
+            .Distinct()
+            .Order()
+            .ToList();
+        foreach (var esperada in new[] { "/", "/entrar", "/contrasena", "/salir", "/panel.css", "/api/central/estado" })
+            Assert.Contains(esperada, rutas);
+    }
 }
