@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <!-- Igual que PapeleriaPos.Servicio: en Windows central.enlace va cifrado con DPAPI de la máquina. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.12" />
   </ItemGroup>
 
   <PropertyGroup>

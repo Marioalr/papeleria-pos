@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -375,10 +376,16 @@ public static class SimuladorCentral
         }
     }
 
+    // Mismo propósito que EnlaceConElCentral.Proposito en PapeleriaPos.Servicio (no se referencia desde Herramientas).
+    private static readonly byte[] PropositoDelEnlace = "PapeleriaPos.Servicio/enlace-con-el-central"u8.ToArray();
+
     private static string LeerLlaveDelEnlace(string rutaBase)
     {
         var archivo = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rutaBase))!, "central.enlace");
-        using var doc = JsonDocument.Parse(File.ReadAllText(archivo, Encoding.UTF8));
+        var datos = File.ReadAllBytes(archivo);
+        if (OperatingSystem.IsWindows())
+            datos = ProtectedData.Unprotect(datos, PropositoDelEnlace, DataProtectionScope.LocalMachine);
+        using var doc = JsonDocument.Parse(datos);
         return doc.RootElement.GetProperty("Llave").GetString()
             ?? throw new InvalidOperationException($"No se encontró la llave en {archivo}.");
     }
