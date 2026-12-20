@@ -69,7 +69,7 @@ public static class DiasDelCuadre
             foreach (var fecha in fechas)
             {
                 ct.ThrowIfCancellationRequested();
-                var delDia = await registro.ArmarAsync(sucursal, fecha, SinCajas, corte.Piloto, porDepartamento: true, conUtilidad: true, ct);
+                var delDia = await registro.ArmarAsync(sucursal, fecha, SinCajas, corte.Piloto, porDepartamento: true, conUtilidad: true, ct, conCuadreEleventa: false);
                 if (PartidasDelCorte.De(delDia) is { Count: <= ContratoDelCuadre.PartidasMaximas } partidas)
                     dias.Add(new DiaDelCuadre(fecha, partidas));
                 db.ChangeTracker.Clear();

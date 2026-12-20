@@ -202,7 +202,7 @@ public static class CuadreEnLaConsola
                 Reloj = reloj,
             };
             var corte = await new RegistroCorteDelDia(replicaDb).ArmarAsync(
-                s.Id, dia, new Dictionary<Guid, PresenciaDeCaja>(), piloto: piloto, porDepartamento: true, conUtilidad: true);
+                s.Id, dia, new Dictionary<Guid, PresenciaDeCaja>(), piloto: piloto, porDepartamento: true, conUtilidad: true, conCuadreEleventa: false);
 
             await salida.WriteLineAsync(
                 $"  Tickets: {corte.Tickets} | Vendido: {Dinero(corte.VendidoCentavos)} | Impresiones: {Dinero(corte.ImpresionesCentavos)}");

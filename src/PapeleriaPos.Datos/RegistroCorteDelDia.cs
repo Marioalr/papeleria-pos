@@ -101,9 +101,13 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
     /// <param name="eleventa">
     /// Consulta opcional a eleventa (auditoría 2, A11-56): vacía sin Firebird o desde la réplica del central.
     /// </param>
+    /// <param name="conCuadreEleventa">
+    /// Si arma el cuadre local del puente con eleventa (lee <c>EnviosAEleventa</c>, que no sube al central). Se apaga desde
+    /// <see cref="Central.DiasDelCuadre"/> y la consola del central, que corren sobre la réplica y no lo usan en las partidas.
+    /// </param>
     public async Task<CorteDelDiaDto> ArmarAsync(
         Guid sucursalId, DateOnly fecha, IReadOnlyDictionary<Guid, PresenciaDeCaja> presencias, bool piloto = false, bool porDepartamento = false,
-        bool conUtilidad = false, CancellationToken ct = default, IConsultaCuadreEleventa? eleventa = null)
+        bool conUtilidad = false, CancellationToken ct = default, IConsultaCuadreEleventa? eleventa = null, bool conCuadreEleventa = true)
     {
         var (desde, hasta) = Rango(fecha);
         var ahora = Ahora;
@@ -253,8 +257,10 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
         if (porDepartamento || conUtilidad)
             (ventasPorDepartamento, utilidad) = await PorDepartamentoAsync(vigentesDelDia, devueltas, conUtilidad, ct);
         var cobradoEnEleventa = await CobradoEnEleventaAsync(sucursalId, desde, hasta, piloto, ct);
-        var cuadreConEleventa = await CuadreConEleventaAsync(
-            sucursalId, desde, hasta, ids, movimientosDelDia, devolucionesDelDia, piloto, deOtroDia, eleventa, ct);
+        var cuadreConEleventa = conCuadreEleventa
+            ? await CuadreConEleventaAsync(
+                sucursalId, desde, hasta, ids, movimientosDelDia, devolucionesDelDia, piloto, deOtroDia, eleventa, ct)
+            : null;
         return new CorteDelDiaDto(fecha, filas, vendidoCentavos, vigentesDelDia.Count, efectivoCentavos,
             tarjetaCentavos, transferenciaCentavos, fiadoCentavos, porVerificar, salidas,
             entradasCentavos,
