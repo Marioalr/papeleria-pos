@@ -97,12 +97,25 @@ internal static class LibroExcel
         return libro;
     }
 
-    /// <summary>El libro ya armado, como bytes de un .xlsx.</summary>
+    /// <summary>El libro ya armado, como bytes de un .xlsx; suelta el libro y compacta el heap de objetos grandes si pesó.</summary>
     public static byte[] Bytes(XLWorkbook libro)
     {
-        using var flujo = new MemoryStream();
-        libro.SaveAs(flujo);
-        return flujo.ToArray();
+        byte[] bytes;
+        using (var flujo = new MemoryStream(64 * 1024))
+        {
+            libro.SaveAs(flujo);
+            bytes = flujo.ToArray();
+        }
+        libro.Dispose();
+        if (bytes.Length >= 512 * 1024)
+            SoltarObjetosGrandes();
+        return bytes;
+    }
+
+    internal static void SoltarObjetosGrandes()
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     /// <summary>

@@ -66,6 +66,7 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
     /// calculó) va en la copia de las cajas: si cambia, la nueva llega con los cambios (entrega 5, partes 2 y 3).
     /// </summary>
     private LoVendido _vendidos = LoVendido.Nada;
+    private readonly SemaphoreSlim _cargandoVendidos = new(1, 1);
 
     /// <summary>Lo más vendido de un día, con hasta cuándo vale y su versión; se cambia entero, de un jalón.</summary>
     private sealed record LoVendido(DateTime Hasta, Dictionary<Guid, int> Veces, long Version)
@@ -207,29 +208,46 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
         return (vendidos.Version, vendidos.Veces.Where(x => x.Value > 0).OrderBy(x => x.Key).Select(x => new VecesVendidoDto(x.Key, x.Value)).ToList());
     }
 
+    /// <summary>Mantiene al día lo más vendido en 90 días (se llama en segundo plano para que la primera búsqueda no espere).</summary>
+    public Task MantenerLoMasVendidoAsync(PosDbContext db, CancellationToken ct = default) => VendidosAsync(db, ct);
+
     private async Task<Dictionary<Guid, int>> VendidosAsync(PosDbContext db, CancellationToken ct)
     {
         var ahora = DateTime.UtcNow;
         var vigente = Volatile.Read(ref _vendidos);
         if (ahora < vigente.Hasta)
             return vigente.Veces;
-        var desde = ahora.AddDays(-90);
-        var historicas = await (from l in db.VentasHistoricasLineas
-                                join v in db.VentasHistoricas on l.VentaHistoricaId equals v.Id
-                                where !v.Cancelada && v.FechaUtc >= desde
+        await _cargandoVendidos.WaitAsync(ct);
+        try
+        {
+            ahora = DateTime.UtcNow;
+            vigente = Volatile.Read(ref _vendidos);
+            if (ahora < vigente.Hasta)
+                return vigente.Veces;
+            var generacion = Volatile.Read(ref _generacion);
+            var desde = ahora.AddDays(-90);
+            var historicas = await (from l in db.VentasHistoricasLineas
+                                    join v in db.VentasHistoricas on l.VentaHistoricaId equals v.Id
+                                    where !v.Cancelada && v.FechaUtc >= desde
+                                    group l by l.VarianteId into g
+                                    select new { Variante = g.Key, Veces = g.Count() }).ToListAsync(ct);
+            var delPos = await (from l in db.VentasLineas
+                                join v in db.Ventas on l.VentaId equals v.Id
+                                where v.Estado == EstadoVenta.Pagada && v.CreadaUtc >= desde && l.VarianteId != null
                                 group l by l.VarianteId into g
-                                select new { Variante = g.Key, Veces = g.Count() }).ToListAsync(ct);
-        var delPos = await (from l in db.VentasLineas
-                            join v in db.Ventas on l.VentaId equals v.Id
-                            where v.Estado == EstadoVenta.Pagada && v.CreadaUtc >= desde && l.VarianteId != null
-                            group l by l.VarianteId into g
-                            select new { Variante = g.Key!.Value, Veces = g.Count() }).ToListAsync(ct);
-        var veces = historicas.ToDictionary(x => x.Variante, x => x.Veces);
-        foreach (var x in delPos)
-            veces[x.Variante] = veces.GetValueOrDefault(x.Variante) + x.Veces;
-        // La versión: cuándo se calculó (no se repite mientras corre el servicio).
-        Volatile.Write(ref _vendidos, new LoVendido(ahora.AddDays(1), veces, Math.Max(ahora.Ticks, vigente.Version + 1)));
-        return veces;
+                                select new { Variante = g.Key!.Value, Veces = g.Count() }).ToListAsync(ct);
+            var veces = historicas.ToDictionary(x => x.Variante, x => x.Veces);
+            foreach (var x in delPos)
+                veces[x.Variante] = veces.GetValueOrDefault(x.Variante) + x.Veces;
+            // La versión: cuándo se calculó (no se repite mientras corre el servicio); si la base cambió entera mientras tanto, no se pone.
+            if (generacion == Volatile.Read(ref _generacion))
+                Volatile.Write(ref _vendidos, new LoVendido(ahora.AddDays(1), veces, Math.Max(ahora.Ticks, vigente.Version + 1)));
+            return Volatile.Read(ref _vendidos).Veces;
+        }
+        finally
+        {
+            _cargandoVendidos.Release();
+        }
     }
 
     /// <summary>
@@ -264,16 +282,6 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
     /// </summary>
     public async Task AlDiaAsync(PosDbContext db, CancellationToken ct = default) => await AlMenosAsync(await VersionDeLaBaseAsync(db, ct), ct);
 
-    /// <summary>
-    /// Lo que el vigente no tiene (un código o un producto recién dado de alta): con la versión de la base leída ahora, si ya
-    /// es otra, el índice de esa versión. Lo que sí tiene se contesta sin esperar.
-    /// </summary>
-    private async Task<Indice> AlDiaAsync(PosDbContext db, Indice indice, CancellationToken ct)
-    {
-        var version = await VersionDeLaBaseAsync(db, ct);
-        return version == indice.Version ? indice : await AlMenosAsync(version, ct);
-    }
-
     private static Task<long> VersionDeLaBaseAsync(PosDbContext db, CancellationToken ct) =>
         db.Secuencias.AsNoTracking().Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).FirstOrDefaultAsync(ct);
 
@@ -296,13 +304,19 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
     private async Task<Indice> CargarYPonerAsync(int generacion)
     {
         using var alcance = alcances.CreateScope();
-        var nuevo = await CargarAsync(alcance.ServiceProvider.GetRequiredService<PosDbContext>(), !eleventa.Activo, CancellationToken.None);
+        var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        var nuevo = await CargarAsync(db, !eleventa.Activo, CancellationToken.None);
+        Indice puesto;
         lock (_candado)
         {
             if (generacion == _generacion)
                 _indice = nuevo;
-            return _indice;
+            puesto = _indice;
         }
+        // Lo más vendido queda listo fuera de la primera búsqueda del día.
+        if (generacion == Volatile.Read(ref _generacion) && DateTime.UtcNow >= Volatile.Read(ref _vendidos).Hasta)
+            await VendidosAsync(db, CancellationToken.None);
+        return puesto;
     }
 
     /// <summary>
@@ -357,15 +371,12 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
             .ToListAsync(ct);
         var codigosPorVariante = codigos.ToLookup(c => c.VarianteId);
 
-        static string Descripcion(string producto, string? marca, string? descripcion) =>
-            string.Join(" ", new[] { producto, marca, descripcion }.Where(p => !string.IsNullOrWhiteSpace(p)));
-
         var porVariante = new Dictionary<Guid, Articulo>();
         foreach (var v in variantes)
         {
             var codigo = codigosPorVariante[v.Id].OrderByDescending(c => c.EsBase).Select(c => c.Codigo).FirstOrDefault();
             porVariante[v.Id] = new Articulo(
-                v.Id, Descripcion(v.Producto, v.Marca, v.Descripcion), codigo, v.Impuesto, v.UnidadBase, v.Tipo == TipoProducto.Mercancia,
+                v.Id, DescripcionArticulo(v.Producto, v.Marca, v.Descripcion), codigo, v.Impuesto, v.UnidadBase, v.Tipo == TipoProducto.Mercancia,
                 presentaciones[v.Id].OrderByDescending(p => p.EsBase).ThenBy(p => p.Factor)
                     .Select(p => new PresentacionDto(p.Id, p.Nombre, p.Factor.Milesimas, p.EsBase)).ToList(),
                 precios[v.Id].Select(p => new PrecioDto(p.Id, p.PresentacionId, p.SucursalId, p.CantidadMinima.Milesimas, p.PrecioCentavos)).ToList());
@@ -494,25 +505,46 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
     /// Como <see cref="PorCodigoAsync"/>, y si no hay producto porque las variantes del código dan con más de uno, cuáles (para
     /// decirlo: no se adivina).
     /// </summary>
+    private static string DescripcionArticulo(string producto, string? marca, string? descripcion) =>
+        string.Join(" ", new[] { producto, marca, descripcion }.Where(p => !string.IsNullOrWhiteSpace(p)));
+
     public async Task<(ProductoVentaDto? Producto, IReadOnlyList<string> Ambiguos)> EscanearAsync(PosDbContext db, string codigo, Guid sucursalId,
         CancellationToken ct = default)
     {
         codigo = codigo.Trim();
         var indice = await ActualAsync(ct);
         // Sin importar mayúsculas; entre los que solo cambian en eso, el igual tal cual (CodigosDeEscaneo, como la copia de las cajas).
-        // Primero tal cual, también en el índice al día: un código recién dado de alta gana a una variante del de antes.
         var elCodigo = indice.Escaneo.Buscar(codigo);
-        if (elCodigo is null)
+        if (elCodigo is not null)
+            return (await ProductoAsync(db, indice.Version, indice.PorVariante[elCodigo.VarianteId], elCodigo.PresentacionId, sucursalId, ct), []);
+
+        var version = await VersionDeLaBaseAsync(db, ct);
+        if (version == indice.Version)
         {
-            indice = await AlDiaAsync(db, indice, ct);
             var coincidencia = indice.Escaneo.Escanear(codigo);
             if (coincidencia is { EsAmbigua: true })
                 return (null, coincidencia.Ambiguos.Select(c => indice.PorVariante.TryGetValue(c.VarianteId, out var a) ? $"{a.Descripcion} ({c.Codigo})" : c.Codigo).ToList());
-            elCodigo = coincidencia?.Codigo;
-            if (elCodigo is null)
+            if (coincidencia?.Codigo is not { } hallado)
                 return (null, []);
+            return (await ProductoAsync(db, indice.Version, indice.PorVariante[hallado.VarianteId], hallado.PresentacionId, sucursalId, ct), []);
         }
-        return (await ProductoAsync(db, indice.Version, indice.PorVariante[elCodigo.VarianteId], elCodigo.PresentacionId, sucursalId, ct), []);
+
+        // Un código recién dado de alta (alta rápida) se lee puntual en la base mientras la recarga completa corre aparte.
+        _ = RecargaAsync(CancellationToken.None);
+        var suelta = await EscanearEnLaBaseAsync(db, codigo, ct);
+        if (suelta is { EsAmbigua: true })
+        {
+            var nombres = await DescripcionesAsync(db, indice, suelta.Ambiguos.Select(c => c.VarianteId).Distinct().ToList(), ct);
+            return (null, suelta.Ambiguos.Select(c => nombres.TryGetValue(c.VarianteId, out var desc) ? $"{desc} ({c.Codigo})" : c.Codigo).ToList());
+        }
+        if (suelta?.Codigo is not { } nuevoCodigo)
+            return (null, []);
+        var articulo = indice.PorVariante.TryGetValue(nuevoCodigo.VarianteId, out var yaEnIndice)
+            ? yaEnIndice
+            : await ArticuloSueltoAsync(db, nuevoCodigo.VarianteId, ct);
+        if (articulo is null)
+            return (null, []);
+        return (await ProductoAsync(db, version, articulo, nuevoCodigo.PresentacionId, sucursalId, ct), []);
     }
 
     /// <param name="conExistencia">Sin ella, no se lee la base: para armar una venta, que no la usa.</param>
@@ -520,9 +552,94 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
         bool conExistencia = true)
     {
         var indice = await ActualAsync(ct);
-        if (!indice.PorVariante.TryGetValue(varianteId, out var a) && !(indice = await AlDiaAsync(db, indice, ct)).PorVariante.TryGetValue(varianteId, out a))
+        if (indice.PorVariante.TryGetValue(varianteId, out var a))
+            return conExistencia ? await ProductoAsync(db, indice.Version, a, null, sucursalId, ct) : Producto(a, null, indice.Version, null);
+        var version = await VersionDeLaBaseAsync(db, ct);
+        if (version == indice.Version)
             return null;
-        return conExistencia ? await ProductoAsync(db, indice.Version, a, null, sucursalId, ct) : Producto(a, null, indice.Version, null);
+        // Lo recién dado de alta (alta rápida) se lee solo esa variante en lugar de bloquear esperando el catálogo completo.
+        _ = RecargaAsync(CancellationToken.None);
+        var suelta = await ArticuloSueltoAsync(db, varianteId, ct);
+        if (suelta is null)
+            return null;
+        return conExistencia ? await ProductoAsync(db, version, suelta, null, sucursalId, ct) : Producto(suelta, null, version, null);
+    }
+
+    private static async Task<CoincidenciaDeCodigo?> EscanearEnLaBaseAsync(PosDbContext db, string codigo, CancellationToken ct)
+    {
+        var claves = new[] { codigo }
+            .Concat(VariantesDeCodigo.De(codigo).Select(v => v.Clave))
+            .Select(c => c.ToLowerInvariant())
+            .Distinct()
+            .ToList();
+        var encontrados = await db.CodigosBarras.AsNoTracking()
+            .Where(c => claves.Contains(c.Codigo.ToLower()) && c.Presentacion!.Variante.Activa && c.Presentacion.Variante.Producto!.Activo)
+            .Select(c => new CodigoLocalDto(c.Codigo, c.Presentacion!.VarianteId, c.PresentacionId))
+            .ToListAsync(ct);
+        return encontrados.Count == 0 ? null : new CodigosDeEscaneo(encontrados).Escanear(codigo);
+    }
+
+    private static async Task<Dictionary<Guid, string>> DescripcionesAsync(PosDbContext db, Indice indice, List<Guid> variantes, CancellationToken ct)
+    {
+        var resultado = new Dictionary<Guid, string>();
+        var faltantes = new List<Guid>();
+        foreach (var id in variantes)
+        {
+            if (indice.PorVariante.TryGetValue(id, out var a))
+                resultado[id] = a.Descripcion;
+            else
+                faltantes.Add(id);
+        }
+        if (faltantes.Count > 0)
+        {
+            var deLaBase = await db.Variantes.AsNoTracking()
+                .Where(v => faltantes.Contains(v.Id))
+                .Select(v => new { v.Id, Producto = v.Producto!.Nombre, Marca = v.Producto.Marca == null ? null : v.Producto.Marca.Nombre, v.Descripcion })
+                .ToListAsync(ct);
+            foreach (var v in deLaBase)
+                resultado[v.Id] = DescripcionArticulo(v.Producto, v.Marca, v.Descripcion);
+        }
+        return resultado;
+    }
+
+    private static async Task<Articulo?> ArticuloSueltoAsync(PosDbContext db, Guid varianteId, CancellationToken ct)
+    {
+        var v = await db.Variantes.AsNoTracking()
+            .Where(x => x.Id == varianteId && x.Activa && x.Producto!.Activo)
+            .Select(x => new
+            {
+                x.Id,
+                x.Descripcion,
+                x.UnidadBase,
+                Producto = x.Producto!.Nombre,
+                Marca = x.Producto.Marca == null ? null : x.Producto.Marca.Nombre,
+                x.Producto.Impuesto,
+                x.Producto.Tipo,
+            })
+            .FirstOrDefaultAsync(ct);
+        if (v is null)
+            return null;
+        var presentaciones = await db.Presentaciones.AsNoTracking()
+            .Where(p => p.VarianteId == varianteId)
+            .ToListAsync(ct);
+        var precios = await db.Precios.AsNoTracking()
+            .Where(p => p.VarianteId == varianteId)
+            .ToListAsync(ct);
+        var codigos = await db.CodigosBarras.AsNoTracking()
+            .Where(c => c.Presentacion!.VarianteId == varianteId)
+            .Select(c => new { c.Codigo, c.Presentacion!.EsBase })
+            .ToListAsync(ct);
+        var codigo = codigos.OrderByDescending(c => c.EsBase).Select(c => c.Codigo).FirstOrDefault();
+        return new Articulo(
+            v.Id,
+            DescripcionArticulo(v.Producto, v.Marca, v.Descripcion),
+            codigo,
+            v.Impuesto,
+            v.UnidadBase,
+            v.Tipo == TipoProducto.Mercancia,
+            presentaciones.OrderByDescending(p => p.EsBase).ThenBy(p => p.Factor)
+                .Select(p => new PresentacionDto(p.Id, p.Nombre, p.Factor.Milesimas, p.EsBase)).ToList(),
+            precios.Select(p => new PrecioDto(p.Id, p.PresentacionId, p.SucursalId, p.CantidadMinima.Milesimas, p.PrecioCentavos)).ToList());
     }
 
     /// <summary>

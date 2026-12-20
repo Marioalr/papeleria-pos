@@ -154,7 +154,7 @@ public class RegistroCajaTests : IAsyncLifetime
         Assert.Equal(2400, existencia.CostoCentavos);
         var guardada = await lectura.Ventas.Include(v => v.Lineas).Include(v => v.Cobros).SingleAsync(v => v.Folio == 1);
         Assert.Equal((3000L, 2000L), (guardada.TotalCentavos, guardada.Cobros.Single().CambioCentavos));
-        Assert.Equal(1, await lectura.AperturasCajon.CountAsync(a => a.Motivo == MotivoApertura.Venta));
+        Assert.Equal(0, await lectura.AperturasCajon.CountAsync(a => a.Motivo == MotivoApertura.Venta));
         Assert.Empty(await new RegistroInventario(lectura).VerificarExistenciasAsync());
     }
 
@@ -234,5 +234,20 @@ public class RegistroCajaTests : IAsyncLifetime
 
         Assert.Equal(ResultadoPin.Correcto, ana.VerificarPin("1111", _base.Reloj.Ahora.UtcDateTime));
         Assert.DoesNotContain("1111", ana.PinHash);
+    }
+
+    [Fact]
+    public async Task Con_cajon_configurado_una_venta_en_efectivo_anota_la_apertura_y_sin_cajon_no()
+    {
+        await using var db = _base.Contexto();
+        var sinCajon = new RegistroCaja(db);
+        var turno = await sinCajon.AbrirTurnoAsync(_caja.Id, _cajera.Id, 0);
+
+        await sinCajon.CobrarAsync(VentaDe(turno, 1), [new CobroSolicitado(FormaPago.Efectivo, 1000)]);
+        Assert.Equal(0, await db.AperturasCajon.CountAsync(a => a.Motivo == MotivoApertura.Venta));
+
+        var conCajon = new RegistroCaja(db, conCajon: true);
+        await conCajon.CobrarAsync(VentaDe(turno, 1), [new CobroSolicitado(FormaPago.Efectivo, 1000)]);
+        Assert.Equal(1, await db.AperturasCajon.CountAsync(a => a.Motivo == MotivoApertura.Venta));
     }
 }

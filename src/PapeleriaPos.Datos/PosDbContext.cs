@@ -46,6 +46,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     public DbSet<EnvioAEleventa> EnviosAEleventa => Set<EnvioAEleventa>();
     public DbSet<RecepcionEleventaRenglon> RecepcionesEnEleventa => Set<RecepcionEleventaRenglon>();
     public DbSet<AperturaEleventa> AperturasEnEleventa => Set<AperturaEleventa>();
+    public DbSet<ExistenciaInicialEleventa> ExistenciasInicialesEnEleventa => Set<ExistenciaInicialEleventa>();
     public DbSet<ClienteRegistrado> ClientesRegistrados => Set<ClienteRegistrado>();
     public DbSet<MovimientoCredito> MovimientosCredito => Set<MovimientoCredito>();
     public DbSet<Abono> Abonos => Set<Abono>();

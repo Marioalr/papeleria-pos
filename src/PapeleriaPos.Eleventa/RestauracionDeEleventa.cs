@@ -123,6 +123,10 @@ public static class RestauracionDeEleventa
                                                   join a in db.AperturasEnEleventa.AsNoTracking() on e.Id equals a.EnvioId
                                                   where e.Tipo == TipoEnvioEleventa.AperturaDePaquete
                                                   select a.AjusteDestinoEleventa).MaxAsync(ct));
+        Mayor("GEN_INVENTARIO_AJUSTES_ID", await (from e in desdeReanudado
+                                                  join i in db.ExistenciasInicialesEnEleventa.AsNoTracking() on e.Id equals i.EnvioId
+                                                  where e.Tipo == TipoEnvioEleventa.ExistenciaInicial
+                                                  select i.AjusteEleventa).MaxAsync(ct));
         // Las recepciones (un recibo por producto). Las «Alta inicial» de un producto del catálogo usan el mismo contador, pero su recibo no se
         // guarda aquí (solo el PRODUCTOS.ID): no cuentan hasta que se guarde (por revisar con el catálogo).
         Mayor("GEN_INVENTARIO_RECIBOS_ID", await (from e in desdeReanudado

@@ -22,7 +22,7 @@ public sealed class TicketYaSalio(string mensaje) : InvalidOperationException(me
 /// Lo que pasa en una caja y se guarda: turnos, cobros, entradas y salidas de efectivo y cortes. Cada operación es una
 /// sola transacción: o queda todo o no queda nada.
 /// </summary>
-public sealed class RegistroCaja(PosDbContext db)
+public sealed class RegistroCaja(PosDbContext db, bool conCajon = false)
 {
     private DateTime Ahora => db.Reloj.GetUtcNow().UtcDateTime;
 
@@ -343,7 +343,7 @@ public sealed class RegistroCaja(PosDbContext db)
                 control.Registrar(venta.SucursalId, venta.CajaId, venta.CajeroId, AccionControlada.ArticuloComun,
                     $"{comun.Descripcion} × {comun.Cantidad}", comun.ImporteCentavos, venta.Id);
             db.Ventas.Add(venta);
-            if (venta.LlevaEfectivo)
+            if (conCajon && venta.LlevaEfectivo)
                 db.AperturasCajon.Add(new AperturaCajon { CajaId = venta.CajaId, TurnoId = turno.Id, UsuarioId = venta.CajeroId, Motivo = MotivoApertura.Venta, VentaId = venta.Id, FechaUtc = ahora });
             if (!turno.Abierto)
             {
@@ -557,9 +557,9 @@ public sealed class RegistroCaja(PosDbContext db)
             db.Cortes.Add(corte);
             await CerrarEnEleventaAsync(turno, ct);
             await db.SaveChangesAsync(ct);
-            // Si era el último turno abierto de la sucursal, sale el resumen del día por Telegram.
-            await AlertasTelegram.ResumenSiEsElUltimoAsync(db, corte, turno.SucursalId, ct);
-            await db.SaveChangesAsync(ct);
+            // Si era el último turno abierto de la sucursal y Telegram está configurado, sale el resumen del día.
+            if (await AlertasTelegram.ResumenSiEsElUltimoAsync(db, corte, turno.SucursalId, ct))
+                await db.SaveChangesAsync(ct);
             if (tx is not null)
                 await tx.CommitAsync(ct);
             return corte;
@@ -930,9 +930,9 @@ public sealed class RegistroCaja(PosDbContext db)
             db.Cortes.Add(corte);
             await CerrarEnEleventaAsync(turno, ct);
             await db.SaveChangesAsync(ct);
-            // Si era el último turno abierto de la sucursal, sale el resumen del día por Telegram.
-            await AlertasTelegram.ResumenSiEsElUltimoAsync(db, corte, turno.SucursalId, ct);
-            await db.SaveChangesAsync(ct);
+            // Si era el último turno abierto de la sucursal y Telegram está configurado, sale el resumen del día.
+            if (await AlertasTelegram.ResumenSiEsElUltimoAsync(db, corte, turno.SucursalId, ct))
+                await db.SaveChangesAsync(ct);
             if (tx is not null)
                 await tx.CommitAsync(ct);
             return corte;

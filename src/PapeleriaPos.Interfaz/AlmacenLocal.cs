@@ -925,6 +925,14 @@ public sealed class Lote
         return this;
     }
 
+    internal long DiarioCredito(Guid turnoId)
+    {
+        using var comando = AlmacenLocal.Comando(_conexion, _transaccion,
+            "SELECT COALESCE(SUM(Credito), 0) FROM Diario WHERE TurnoId = $turno",
+            ("$turno", turnoId.ToString()));
+        return Convert.ToInt64(comando.ExecuteScalar());
+    }
+
     /// <summary>
     /// A la cuenta propia: lo fiado (+) o abonado (−) que el servicio todavía no le confirma. Con el mismo Id se reemplaza
     /// (lo anotado antes de mandarlo, y otra vez si se hizo sin conexión), salvo que ya esté confirmado: mandarlo otra vez

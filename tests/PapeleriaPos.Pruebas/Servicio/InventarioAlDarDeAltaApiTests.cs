@@ -165,18 +165,23 @@ public sealed class InventarioAlDarDeAltaApiTests(ServicioDePrueba servicio) : I
     }
 
     [Fact]
-    public async Task En_el_piloto_con_eleventa_no_se_da_de_alta_con_lo_que_hay()
+    public async Task En_el_piloto_con_eleventa_si_se_da_de_alta_con_lo_que_hay()
     {
         await using var piloto = Piloto();
         var e = await PrepararAsync(piloto.CreateClient());
         var conHay = $"Alta piloto hay {Guid.NewGuid():N}"[..26];
         var sinHay = $"Alta piloto sin {Guid.NewGuid():N}"[..26];
 
-        var rechazo = await GuardarAsync(e, e.Encargado, Ficha(e, conHay, TipoProducto.Mercancia, Variante("", 5_000, 1000)));
+        // Terminar el puente, sección 3.4 (PR 5): «¿Cuántas hay?» al dar de alta sale como ExistenciaInicial (no como recepción),
+        // así que se permite también en el piloto con eleventa.
+        var fichaConHay = await Leer<FichaProductoDto>(await GuardarAsync(e, e.Encargado, Ficha(e, conHay, TipoProducto.Mercancia, Variante("", 5_000, 1000))));
+        var variante = Assert.Single(fichaConHay.Variantes);
+        Assert.Equal(5m, variante.Existencia);
+        Assert.Null(variante.HayMilesimas);
+        await using (var db = servicio.Base())
+            Assert.True(await db.EntradasInventario.AnyAsync(x => x.VarianteId == variante.Id!.Value && x.Cantidad == Cantidad.Piezas(5)));
 
-        Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(rechazo, HttpStatusCode.BadRequest));
-        Assert.False(await ExisteAsync(conHay));
-        // El alta sin lo que hay, como siempre (lo dado de alta aquí va a eleventa como artículo común).
+        // El alta sin lo que hay sigue funcionando igual.
         await Leer<FichaProductoDto>(await GuardarAsync(e, e.Encargado, Ficha(e, sinHay, TipoProducto.Mercancia, Variante("", null, 1000))));
         Assert.True(await ExisteAsync(sinHay));
     }

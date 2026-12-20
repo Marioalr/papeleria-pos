@@ -80,8 +80,19 @@ public static class BaseDeDatos
         // Y las notas que guardó un agente de antes con el mensaje del error (revisión del #287).
         await SinNombreDeDocumento.LimpiarLasNotasAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA optimize;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);
+    }
+
+    /// <summary>
+    /// Mantiene la base en forma fuera de las peticiones críticas: actualiza estadísticas del optimizador (<c>PRAGMA optimize</c>)
+    /// y recorta el archivo WAL cuando es seguro hacerlo (<c>PRAGMA wal_checkpoint(TRUNCATE)</c>).
+    /// </summary>
+    public static async Task MantenerAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        await db.Database.ExecuteSqlRawAsync("PRAGMA optimize;", ct);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);", ct);
     }
 
     /// <summary>
@@ -92,8 +103,14 @@ public static class BaseDeDatos
     /// </summary>
     public const string LoBorradoEnCeros = "PRAGMA secure_delete=ON;";
 
-    /// <summary>Lo que se ejecuta en cada conexión a la base al abrirla: los ajustes contra apagones y <see cref="LoBorradoEnCeros"/>.</summary>
-    internal static readonly string AlAbrir = $"{AjustesContraApagones.Pragmas} {LoBorradoEnCeros}";
+    /// <summary>
+    /// Tope de tamaño para el archivo WAL de SQLite (16 MB): si una operación grande o un lector abierto lo hizo crecer,
+    /// SQLite lo recorta al siguiente checkpoint en lugar de dejar cientos de MB acumulados.
+    /// </summary>
+    public const string TopeDelWal = "PRAGMA journal_size_limit=16777216;";
+
+    /// <summary>Lo que se ejecuta en cada conexión a la base al abrirla: los ajustes contra apagones, <see cref="TopeDelWal"/> y <see cref="LoBorradoEnCeros"/>.</summary>
+    internal static readonly string AlAbrir = $"{AjustesContraApagones.Pragmas} {TopeDelWal} {LoBorradoEnCeros}";
 
     /// <summary>
     /// Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>: <c>synchronous=FULL</c> y <c>busy_timeout</c>) y

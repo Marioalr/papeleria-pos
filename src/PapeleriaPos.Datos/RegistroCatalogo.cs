@@ -214,7 +214,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         return new FichaProductoDto(p.Id, p.Nombre, p.DepartamentoId, p.Marca?.Nombre, p.Tipo, p.Impuesto, p.ClaveSat, p.Activo, p.PorCompletar,
             p.Variantes.OrderBy(v => v.Descripcion, StringComparer.CurrentCultureIgnoreCase).Select(v =>
             {
-                var presentaciones = v.Presentaciones.OrderByDescending(x => x.EsBase).ThenBy(x => x.Factor).ToList();
+                var presentaciones = v.Presentaciones.Where(x => x.Activa).OrderByDescending(x => x.EsBase).ThenBy(x => x.Factor).ToList();
                 var existencia = existencias.GetValueOrDefault(v.Id);
                 return new VarianteFichaDto(v.Id, v.Descripcion, v.UnidadBase, v.Activa,
                     presentaciones.Select(x => new PresentacionFichaDto(x.Id, x.Nombre, x.Factor.Milesimas, x.EsBase,
@@ -228,8 +228,9 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                         x.UltimaCompraUtc is { } u ? HoraMexico.ALocal(u) : null)).ToList(),
                     deEleventa.Contains(v.Id), new MinimoYMaximoDto(v.InventarioMinimo?.Milesimas, v.InventarioMaximo?.Milesimas),
                     ultimos.TryGetValue(v.Id, out var ultimo) ? ultimo : null,
-                    NombreEnEleventa: enEleventa.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null,
-                    EnEleventa: enEleventa.Contains(v.Id));
+                    NombreEnEleventa: lecturaDeEleventa && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null,
+                    EnEleventa: enEleventa.Contains(v.Id),
+                    AltaIntentada: v.HoraDelAltaUtc is not null);
             }).ToList(),
             deEleventa.Count > 0 ? TrastiendaEnElPiloto.ProductosEnEleventa : null, DeEleventaCompleto(p.Variantes, deEleventa));
     }
@@ -466,7 +467,9 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                 throw new ArgumentException("Lo que ya hay se escribe al darlo de alta; después, en Inventario › Agregar inventario.");
             if (f.Tipo != TipoProducto.Mercancia)
                 throw new ArgumentException("Un servicio no lleva inventario: quita lo que escribiste en «¿Cuántas hay?».");
-            await agregar.PuedeAsync(s.UsuarioId, s.SucursalId, ct);
+            // Terminar el puente, sección 3.4 (PR 5): «¿Cuántas hay?» al dar de alta sale como ExistenciaInicial (no como recepción),
+            // así que solo exige el permiso y se permite aunque el «Interruptor con eleventa» esté apagado.
+            await agregar.ExigirAsync(s.UsuarioId, s.SucursalId, ct);
         }
         var departamento = await db.Departamentos.AsNoTracking().SingleOrDefaultAsync(d => d.Id == f.DepartamentoId, ct)
             ?? throw new ArgumentException("Elige el departamento.");
@@ -539,6 +542,16 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
             guardadas.Add((fv, variante));
             (variante.Descripcion, variante.UnidadBase, variante.Activa) =
                 (Texto.ConMayusculaInicial(fv.Descripcion.Trim(), fv.Id is null ? null : variante.Descripcion), fv.Unidad, fv.Activa);
+            // Terminar el puente, sección 3.1 (PR 5): «Nombre en eleventa» se puede cambiar hasta el primer intento de alta.
+            if (!deEleventaAhora.Contains(variante.Id) && variante.HoraDelAltaUtc is null && fv.NombreEnEleventa is { } nombreEleventa)
+            {
+                var limpio = nombreEleventa.Trim();
+                if (limpio.Length > 255)
+                    throw new ArgumentException($"El nombre en eleventa de «{Nombre(producto, variante)}» es de más de 255 letras.");
+                if (limpio.Any(char.IsControl))
+                    throw new ArgumentException($"El nombre en eleventa de «{Nombre(producto, variante)}» tiene caracteres que eleventa no guarda.");
+                variante.NombreEnEleventa = limpio.Length > 0 ? limpio : null;
+            }
             if (MinimoYMaximo(producto, variante, f.Tipo, fv.MinimoYMaximo, nueva: fv.Id is null) is { } cambioMinimo)
                 cambios.Add(cambioMinimo);
             await PresentacionesAsync(variante, fv, ct);
@@ -880,7 +893,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     private async Task PresentacionesAsync(Variante variante, VarianteFichaDto fv, CancellationToken ct)
     {
         var enviadas = fv.Presentaciones.Where(p => p.Id is not null).Select(p => p.Id!.Value).ToHashSet();
-        foreach (var quitada in variante.Presentaciones.Where(p => !enviadas.Contains(p.Id)).ToList())
+        foreach (var quitada in variante.Presentaciones.Where(p => p.Activa && !enviadas.Contains(p.Id)).ToList())
         {
             if (await db.Set<VentaLinea>().AnyAsync(l => l.PresentacionId == quitada.Id, ct) || await db.Precios.AnyAsync(p => p.PresentacionId == quitada.Id && p.SucursalId != null, ct))
                 throw new InvalidOperationException($"La presentación «{quitada.Nombre}» ya se vendió: no se puede quitar.");

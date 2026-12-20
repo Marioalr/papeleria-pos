@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PapeleriaPos.Datos.Central;
+using PapeleriaPos.Nucleo.Contratos;
 
 namespace PapeleriaPos.Servicio.Central.Panel;
 
@@ -118,6 +119,9 @@ public static class PanelDelCentral
         builder.Services.TryAddSingleton(p => new QueTanAlDia(
             carpeta,
             p.GetRequiredService<ReplicasDelCentral>(),
+            p.GetRequiredService<TimeProvider>()));
+        builder.Services.TryAddSingleton(p => new VentasDelPanel(
+            p.GetRequiredService<LecturaDeReplicas>(),
             p.GetRequiredService<TimeProvider>()));
         builder.Services.TryAddSingleton(p => new ProductosDelPanel(
             p.GetRequiredService<LecturaDeReplicas>(),
@@ -376,6 +380,188 @@ public static class PanelDelCentral
             { StatusCode = status };
         });
 
+        app.MapGet("/sucursal/{id:guid}/ventas", [Authorize] async (
+            Guid id,
+            string? periodo,
+            DateOnly? fecha,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            VentasDelPanel ventas,
+            IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+            if (!estado.PuedeAbrirConsultas)
+                return Results.Redirect($"/sucursal/{id:D}");
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            var tipo = ParsearPeriodo(periodo);
+            ReporteVentasDelPanel? resultado = null;
+            string? error = null;
+            var status = StatusCodes.Status200OK;
+            try
+            {
+                resultado = await ventas.ReporteAsync(pase, tipo, fecha, estado.CobraEnEleventaEfectivo, contexto.RequestAborted);
+                if (resultado is null)
+                    return Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                error = ex.Message;
+                status = StatusCodes.Status400BadRequest;
+            }
+            catch (ReplicaDanada)
+            {
+                error = "No se puede leer la copia de esta sucursal. Avísale al dueño.";
+                status = StatusCodes.Status503ServiceUnavailable;
+            }
+            catch (TimeoutException)
+            {
+                error = "La consulta tardó demasiado. Intenta con un período más corto.";
+                status = StatusCodes.Status503ServiceUnavailable;
+            }
+
+            return (IResult)new RazorComponentResult<Ventas>(new Dictionary<string, object?>
+            {
+                [nameof(Ventas.Cuenta)] = cuenta,
+                [nameof(Ventas.Estado)] = estado,
+                [nameof(Ventas.Periodo)] = tipo,
+                [nameof(Ventas.Fecha)] = fecha,
+                [nameof(Ventas.Resultado)] = resultado,
+                [nameof(Ventas.Error)] = error,
+                [nameof(Ventas.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Ventas.TokenValor)] = ficha.RequestToken,
+            })
+            { StatusCode = status };
+        });
+
+        app.MapGet("/sucursal/{id:guid}/ventas/periodo", [Authorize] async (
+            Guid id,
+            DateOnly? desde,
+            DateOnly? hasta,
+            Guid? caja,
+            int? pagina,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            VentasDelPanel ventas,
+            IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+            if (!estado.PuedeAbrirConsultas)
+                return Results.Redirect($"/sucursal/{id:D}");
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            VentasPorPeriodoDelPanel? resultado = null;
+            string? error = null;
+            var status = StatusCodes.Status200OK;
+            try
+            {
+                resultado = await ventas.PorPeriodoAsync(pase, desde, hasta, caja, pagina ?? 0, estado.CobraEnEleventaEfectivo, contexto.RequestAborted);
+                if (resultado is null)
+                    return Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                error = ex.Message;
+                status = StatusCodes.Status400BadRequest;
+            }
+            catch (ReplicaDanada)
+            {
+                error = "No se puede leer la copia de esta sucursal. Avísale al dueño.";
+                status = StatusCodes.Status503ServiceUnavailable;
+            }
+            catch (TimeoutException)
+            {
+                error = "La consulta tardó demasiado. Intenta con menos días.";
+                status = StatusCodes.Status503ServiceUnavailable;
+            }
+
+            return (IResult)new RazorComponentResult<VentasPorPeriodo>(new Dictionary<string, object?>
+            {
+                [nameof(VentasPorPeriodo.Cuenta)] = cuenta,
+                [nameof(VentasPorPeriodo.Estado)] = estado,
+                [nameof(VentasPorPeriodo.Desde)] = desde,
+                [nameof(VentasPorPeriodo.Hasta)] = hasta,
+                [nameof(VentasPorPeriodo.Resultado)] = resultado,
+                [nameof(VentasPorPeriodo.Error)] = error,
+                [nameof(VentasPorPeriodo.TokenNombre)] = ficha.FormFieldName,
+                [nameof(VentasPorPeriodo.TokenValor)] = ficha.RequestToken,
+            })
+            { StatusCode = status };
+        });
+
+        app.MapGet("/sucursal/{id:guid}/ventas/{ventaId:guid}", [Authorize] async (
+            Guid id,
+            Guid ventaId,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            VentasDelPanel ventas,
+            IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+            if (!estado.PuedeAbrirConsultas)
+                return Results.Redirect($"/sucursal/{id:D}");
+
+            TicketDelPanel? detalle;
+            try
+            {
+                detalle = await ventas.TicketAsync(pase, ventaId, contexto.RequestAborted);
+            }
+            catch (ReplicaDanada)
+            {
+                return Results.Text("No se puede leer la copia de esta sucursal. Avísale al dueño.", "text/plain; charset=utf-8",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+            catch (TimeoutException)
+            {
+                return Results.Text("La consulta tardó demasiado.", "text/plain; charset=utf-8",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+            if (detalle is null)
+                return Results.NotFound();
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<Ticket>(new Dictionary<string, object?>
+            {
+                [nameof(Ticket.Cuenta)] = cuenta,
+                [nameof(Ticket.Estado)] = estado,
+                [nameof(Ticket.Detalle)] = detalle,
+                [nameof(Ticket.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Ticket.TokenValor)] = ficha.RequestToken,
+            });
+        });
         app.MapGet("/sucursal/{id:guid}/productos", [Authorize] async (
             Guid id,
             HttpContext contexto,
@@ -725,6 +911,15 @@ public static class PanelDelCentral
         error = null;
         return true;
     }
+
+    private static PeriodoReporte ParsearPeriodo(string? periodo) =>
+        (periodo ?? "").Trim().ToLowerInvariant() switch
+        {
+            "semana" => PeriodoReporte.Semana,
+            "mes" => PeriodoReporte.Mes,
+            "anio" or "año" => PeriodoReporte.Anio,
+            _ => PeriodoReporte.Hoy,
+        };
 
     private static string? SanitizarCuentaPrefill(string? cuenta)
     {

@@ -167,25 +167,18 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
     }
 
     [Fact]
-    public async Task Doce_asterisco_de_algo_que_no_existe_conserva_la_cantidad_al_darlo_de_alta()
+    public async Task Doce_asterisco_de_algo_que_no_existe_no_ofrece_darlo_de_alta_y_se_recuerda()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
         await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
 
         await v.EscanearAsync("12*9911223344560");
-        await v.Pantalla.EsperarAsync(t => t.Contains("Darlo de alta aquí"), "el aviso");
-        await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Darlo de alta aquí"));
-        await v.Pantalla.EsperarElementoAsync("alta-nombre");
-        await v.Pantalla.EscribirAsync("alta-nombre", "Libreta de la auditoría");
-        await v.Pantalla.EsperarAsync(t => t.Contains("Cuadernos"), "los departamentos");
-        var precio = await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Atributos.GetValueOrDefault("inputmode")?.ToString() == "decimal", "el precio");
-        await v.Pantalla.DispararAsync(precio, "oninput", new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = "12.50" });
-        await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Dar de alta y agregar"));
-        await v.Pantalla.EsperarAsync(t => t.Contains("quedó dado de alta"), "el alta");
+        await v.Pantalla.EsperarAsync(t => t.Contains("No existe «9911223344560»"), "el aviso");
 
-        Assert.StartsWith("12 ", (await VentaConCopia.RenglonesAsync(v.Pantalla))[0]);
-        // Y ya no se recuerda como lo que no entró.
-        Assert.DoesNotContain("no se agregó", await Texto(v));
+        // Terminar el puente, sección 3.2 (PR 5): «Darlo de alta aquí» salió de la venta; solo queda el artículo común.
+        Assert.DoesNotContain("Darlo de alta aquí", await Texto(v));
+        Assert.NotNull(await v.Pantalla.BotonAsync("Venderlo como artículo común"));
+        Assert.Contains("9911223344560", await Texto(v));
     }
 
     // ── El descuento que nadie autorizó ─────────────────────────────────────

@@ -74,6 +74,24 @@ public sealed class ReportesDeVentas(PosDbContext db)
     }
 
     /// <summary>
+    /// Entrada exclusiva del panel del central (docs/propuestas/central-panel.md, §2, paso P4): no revisa usuario ni permisos de la
+    /// tienda (el llamador en <c>Datos/Central</c> exige un <see cref="Central.PaseDelPanel"/>) y usa la hora del central
+    /// (<paramref name="ahoraUtc"/>) en lugar del reloj de la réplica. Es <c>internal</c> para que ninguna ruta de la tienda pueda alcanzarla.
+    /// </summary>
+    internal Task<ReporteVentasDto> ArmarParaPanelAsync(
+        Guid sucursalId, PeriodoReporte tipo, DateOnly? fecha, bool conUtilidad, bool piloto, DateTime ahoraUtc, CancellationToken ct = default)
+    {
+        if (!Enum.IsDefined(tipo))
+            throw new ArgumentException("No hay ese período: hoy, la semana, el mes o el año.");
+        var ahora = HoraMexico.ALocal(DateTime.SpecifyKind(ahoraUtc, DateTimeKind.Utc));
+        var dia = fecha ?? DateOnly.FromDateTime(ahora);
+        if (dia > DateOnly.FromDateTime(ahora))
+            throw new ArgumentException(TodaviaNoLlega);
+        var p = PeriodoDeReporte.De(tipo, dia, ahora);
+        return LeerAsync(sucursalId, p, DateOnly.FromDateTime(ahora), conUtilidad, piloto, ct);
+    }
+
+    /// <summary>
     /// Todo se lee de un mismo momento de la base: una lectura diferida (sin el candado de escritura, así que no detiene ningún
     /// cobro), con la conexión abierta para todas las sumas. Lo que se cobre mientras tanto no cambia unas cifras sí y otras no:
     /// la venta neta, los departamentos y las formas de pago suman lo mismo. También lo usan las ventas y las impresiones por período,
@@ -119,7 +137,7 @@ public sealed class ReportesDeVentas(PosDbContext db)
         Dictionary<DateTime, DeUnaHora>? horasAnterior = null, horasAlCorte = null;
         List<Renglon>? renglonesAnterior = null;
         var completo = Rango.De(p.DesdeAnterior, p.HastaAnterior);
-        var compara = !piloto || marca is not null && marca.CubreEntero(completo.DesdeUtc, completo.HastaUtc);
+        var compara = !piloto || MarcaCubrePeriodo(marca, completo.DesdeUtc, completo.HastaUtc);
         if (compara)
         {
             horasAnterior = await PorHoraAsync(sucursal, completo, conHistorial, ct);
@@ -154,9 +172,27 @@ public sealed class ReportesDeVentas(PosDbContext db)
     internal static Task<Nucleo.Historico.HistorialDeEleventa?> MarcaAsync(PosDbContext db, Guid sucursal, CancellationToken ct) =>
         db.HistorialesDeEleventa.AsNoTracking().FirstOrDefaultAsync(h => h.SucursalId == sucursal, ct);
 
+    /// <summary>
+    /// Indica si la marca del historial tiene su primera orilla válida (o ya llegó al inicio de eleventa) y cubre entero el periodo.
+    /// Si llega sin primera orilla (<see cref="Nucleo.Historico.HistorialDeEleventa.CompletoDesdeUtc"/> vacío o inválido), no se compara nada.
+    /// </summary>
+    internal static bool MarcaCubrePeriodo(Nucleo.Historico.HistorialDeEleventa? marca, DateTime desdeUtc, DateTime hastaUtc)
+    {
+        if (marca is null)
+            return false;
+        if (!marca.LlegoAlInicio && (marca.CompletoDesdeUtc == default || marca.CompletoDesdeUtc <= DateTime.MinValue.AddDays(1)))
+            return false;
+        return marca.CubreEntero(desdeUtc, hastaUtc);
+    }
+
     /// <summary>Lo que el reporte dice de la marca: desde y hasta cuándo cuenta lo de eleventa, y si se comparó contra el año pasado.</summary>
     internal static HistorialEnElReporteDto? EnElReporte(Nucleo.Historico.HistorialDeEleventa? marca, bool compara) => marca is null ? null
-        : new HistorialEnElReporteDto(marca.LlegoAlInicio ? null : HoraMexico.ALocal(marca.CompletoDesdeUtc), HoraMexico.ALocal(marca.HastaUtc), compara);
+        : new HistorialEnElReporteDto(
+            marca.LlegoAlInicio || marca.CompletoDesdeUtc == default || marca.CompletoDesdeUtc <= DateTime.MinValue.AddDays(1)
+                ? null
+                : HoraMexico.ALocal(marca.CompletoDesdeUtc),
+            HoraMexico.ALocal(marca.HastaUtc),
+            compara);
 
     /// <summary>
     /// Qué parte del historial de eleventa cuenta: todo (fuera del piloto) o, en el piloto, lo que cubre su marca (desde su orilla de abajo,

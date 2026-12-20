@@ -83,10 +83,10 @@ public class PantallaVentaTests(ServicioEnPrueba prueba) : IClassFixture<Servici
         // «Salir» se abrió y se cerró arriba: ninguna ventana encima.
         Assert.NotEqual(true, pagina.VentanaAbierta);
 
-        // Un código que no existe: lo dice y ofrece lo que sus permisos dejan, como el prototipo (el cajero puede las dos).
+        // Un código que no existe: lo dice y ofrece el artículo común (PR 5, §3.2 quitó «Darlo de alta aquí» de la venta).
         await dibujo.Dispatcher.InvokeAsync(() => pantalla.Escaneado("7500000000017"));
         await Esperar(() => dibujo.TieneRenglon("No existe «7500000000017». Revisa el código o elige:"));
-        Assert.NotNull(dibujo.Boton("Darlo de alta aquí"));
+        Assert.Null(dibujo.Boton("Darlo de alta aquí"));
         await dibujo.Dispatcher.InvokeAsync(() => dibujo.ApretarAsync(dibujo.Boton("Venderlo como artículo común")!.Value));
         Assert.True(pagina.VentanaAbierta);
         Assert.True(dibujo.TieneRenglon("Artículo común"));

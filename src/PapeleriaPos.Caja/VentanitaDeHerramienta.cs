@@ -13,6 +13,8 @@ namespace PapeleriaPos.Caja;
 internal sealed class VentanitaDeHerramienta : Window
 {
     private readonly BlazorWebView _vista;
+    private readonly ServiceProvider _servicios;
+    private int _soltada;
 
     /// <param name="paginaHost">La página de wwwroot de la caja (juntar.html, fondo.html).</param>
     /// <param name="servicios">Lo que la página pide (la herramienta, su módulo de JavaScript).</param>
@@ -29,20 +31,17 @@ internal sealed class VentanitaDeHerramienta : Window
         var coleccion = new ServiceCollection();
         coleccion.AddWpfBlazorWebView();
         servicios(coleccion);
+        _servicios = coleccion.BuildServiceProvider();
         _vista = new BlazorWebView
         {
             HostPage = $@"wwwroot\{paginaHost}",
-            Services = coleccion.BuildServiceProvider(),
+            Services = _servicios,
         };
         _vista.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = componente });
         _vista.BlazorWebViewInitialized += AlIniciar;
         Content = _vista;
         // Al frente aunque WhatsApp lo esté: se abre desde el panel, con el atajo, desde otro programa.
-        Loaded += (_, _) =>
-        {
-            Activate();
-            _vista.WebView?.Focus();
-        };
+        Loaded += AlCargar;
     }
 
     /// <summary>De vuelta al frente (aunque estuviera minimizada), con el teclado en la página: Enter y Alt+M sirven sin dar clic.</summary>
@@ -50,6 +49,38 @@ internal sealed class VentanitaDeHerramienta : Window
     {
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
+        Activate();
+        _vista.WebView?.Focus();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _ = SoltarAsync();
+        base.OnClosed(e);
+    }
+
+    internal async Task SoltarAsync()
+    {
+        if (Interlocked.Exchange(ref _soltada, 1) != 0)
+            return;
+        Loaded -= AlCargar;
+        _vista.BlazorWebViewInitialized -= AlIniciar;
+        _vista.RootComponents.Clear();
+        Content = null;
+        var webView = _vista.WebView;
+        try
+        {
+            await _vista.DisposeAsync();
+        }
+        finally
+        {
+            webView?.Dispose();
+            await _servicios.DisposeAsync();
+        }
+    }
+
+    private void AlCargar(object sender, RoutedEventArgs e)
+    {
         Activate();
         _vista.WebView?.Focus();
     }

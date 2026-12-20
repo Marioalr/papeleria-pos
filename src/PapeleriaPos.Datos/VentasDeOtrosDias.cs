@@ -128,6 +128,27 @@ public sealed partial class VentasDeOtrosDias(PosDbContext db)
             .ToList());
     }
 
+    /// <summary>
+    /// Entrada exclusiva del panel del central (docs/propuestas/central-panel.md, §2, paso P4): devuelve una venta de la sucursal
+    /// (o <c>null</c> si no existe o pertenece a otra sucursal) sin revisar usuario ni permisos de la tienda. Es <c>internal</c>
+    /// para que ninguna ruta de la tienda pueda alcanzarla.
+    /// </summary>
+    internal async Task<UnaVenta?> UnaParaPanelAsync(Guid sucursalId, Guid ventaId, DateTime ahoraUtc, CancellationToken ct = default)
+    {
+        var venta = await Cobradas(sucursalId).Where(v => v.Id == ventaId).Include(v => v.Lineas).Include(v => v.Cobros).AsSplitQuery()
+            .SingleOrDefaultAsync(ct);
+        if (venta is null)
+            return null;
+        var devoluciones = await db.Devoluciones.AsNoTracking().Where(d => d.VentaId == ventaId).OrderBy(d => d.FechaUtc)
+            .Select(d => new { d.FechaUtc, d.EsCancelacion, d.TotalCentavos, d.ReembolsoEfectivoCentavos, d.UsuarioId, d.Motivo }).ToListAsync(ct);
+        var quienes = devoluciones.Select(d => d.UsuarioId).Distinct().ToList();
+        var nombres = await db.Usuarios.AsNoTracking().Where(u => quienes.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
+        return new UnaVenta(venta, (await FilasAsync([venta], ct, DateTime.SpecifyKind(ahoraUtc, DateTimeKind.Utc)))[0], devoluciones
+            .Select(d => new DevolucionDeLaVentaDto(HoraMexico.ALocal(d.FechaUtc), d.EsCancelacion, d.TotalCentavos, d.ReembolsoEfectivoCentavos,
+                nombres.GetValueOrDefault(d.UsuarioId, "—"), d.Motivo))
+            .ToList());
+    }
+
     /// <summary>Con «Ver reportes de ventas» en «Puede», las de todos; si no, las suyas. También dice si el usuario sigue activo.</summary>
     private async Task<bool> VeTodasAsync(Guid usuarioId, Guid sucursalId, CancellationToken ct) =>
         (await new ServicioControl(db).EvaluarAsync(usuarioId, sucursalId, AccionControlada.VerReportes, ct: ct)).Nivel == NivelPermiso.Permitido;
@@ -145,7 +166,7 @@ public sealed partial class VentasDeOtrosDias(PosDbContext db)
     private async Task<Nucleo.Turnos.Caja> CajaAsync(Guid cajaId, CancellationToken ct) =>
         await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
 
-    private async Task<List<VentaDeUnDiaDto>> FilasAsync(List<Venta> ventas, CancellationToken ct)
+    private async Task<List<VentaDeUnDiaDto>> FilasAsync(List<Venta> ventas, CancellationToken ct, DateTime? ahoraUtc = null)
     {
         var ids = ventas.Select(v => v.Id).ToList();
         var devuelto = (await db.Devoluciones.AsNoTracking().Where(d => ids.Contains(d.VentaId) && !d.EsCancelacion)
@@ -159,7 +180,7 @@ public sealed partial class VentasDeOtrosDias(PosDbContext db)
         var cajas = await db.Cajas.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
         var personas = ventas.Select(v => v.CajeroId).Distinct().ToList();
         var nombres = await db.Usuarios.AsNoTracking().Where(u => personas.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
-        var ahora = db.Reloj.GetUtcNow().UtcDateTime;
+        var ahora = ahoraUtc ?? db.Reloj.GetUtcNow().UtcDateTime;
         return ventas.Select(v => new VentaDeUnDiaDto(v.Id, v.FolioTexto!, folios.GetValueOrDefault(v.Id), HoraMexico.ALocal(v.PagadaUtc!.Value),
                 v.CajaId, cajas.GetValueOrDefault(v.CajaId, "Caja"), v.CajeroId, nombres.GetValueOrDefault(v.CajeroId, "—"), v.TotalCentavos,
                 (int)v.NumeroDeArticulos, Formas(v), v.Estado == EstadoVenta.Cancelada, devuelto.GetValueOrDefault(v.Id),
