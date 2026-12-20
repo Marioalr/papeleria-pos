@@ -249,6 +249,10 @@ else
         {
             <p class="aviso" id="cel-ya-contados">@YaContadosArriba(yaContados)</p>
         }
+        @if (c.Renglones.Count(r => r.EnOtraLista is not null) is var enOtras && enOtras > 0)
+        {
+            <p class="aviso" id="cel-en-otras-listas">@EnOtrasListasArriba(enOtras)</p>
+        }
         <div class="resultados compra revision">
             <table>
                 <thead>
@@ -291,12 +295,21 @@ else
                             {
                                 <div class="nota" id="cel-ya-contado-@indice">@YaContadoNota(yaContado, quitado)</div>
                             }
+                            @if (r.Superado is null && r.EnOtraLista is { } enOtraLista)
+                            {
+                                <div class="aviso" id="cel-otra-lista-@indice">@EnOtraListaNota(enOtraLista, quitado)</div>
+                            }
                         </td>
                         <td class="num">
                             @if (r.Superado is null && !quitado)
                             {
+                                var desc = string.Join(" ", new[]
+                                {
+                                    r.YaContado is null ? null : $"cel-ya-contado-{indice}",
+                                    r.EnOtraLista is null ? null : $"cel-otra-lista-{indice}",
+                                }.Where(s => s is not null));
                                 <input id="cel-cant-@indice" data-numero data-ctrl-supr class="umbral" inputmode="decimal" aria-label="@($"Contado de «{r.Descripcion}»")"
-                                       aria-describedby="@(r.YaContado is null ? null : $"cel-ya-contado-{indice}")"
+                                       aria-describedby="@(string.IsNullOrEmpty(desc) ? null : desc)"
                                        value="@_cantidades.GetValueOrDefault(r.VarianteId)"
                                        @oninput="e => _cantidades[r.VarianteId] = e.Value?.ToString() ?? string.Empty"
                                        @onkeydown="e => AlTeclearAsync(e, indice)" />
@@ -709,6 +722,15 @@ else
     private static string YaContadosArriba(int n) =>
         (n == 1 ? "1 producto de esta lista ya se contó" : $"{n} productos de esta lista ya se contaron")
         + $" en los últimos {AvisoYaContado.Dias} días: revisa su nota.";
+
+    /// <summary>Arriba de la lista: cuántos productos también vienen en otra lista del celular pendiente de revisar.</summary>
+    private static string EnOtrasListasArriba(int n) =>
+        (n == 1 ? "1 producto de esta lista también viene" : $"{n} productos de esta lista también vienen")
+        + " en otra lista por revisar: no se suman entre listas, revisa su aviso.";
+
+    private static string EnOtraListaNota(string enOtraLista, bool quitado) => quitado
+        ? $"{enOtraLista} Se quita de esta lista."
+        : $"{enOtraLista} No se suman entre listas: si son partes del mismo producto, cuéntalo completo o quítalo con Ctrl+Supr para revisar la otra.";
 
     /// <summary>Lo que se agrega al «Listo…» al aceptarla: «, 3 ya se habían contado en los últimos 14 días (quedó lo de esta lista)».</summary>
     private static string YaContadosAlAceptar(int n) =>

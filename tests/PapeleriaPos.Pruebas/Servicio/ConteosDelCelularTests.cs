@@ -888,4 +888,46 @@ public sealed class ConteosDelCelularTests
             ],
             revisar.Renglones.Select(r => r.YaContado));
     }
+
+    /// <summary>
+    /// A5-O04: cuando dos listas del celular pendientes de revisar en la sucursal cuentan el mismo producto, al abrir cualquiera
+    /// se avisa visiblemente que ese producto también viene en la otra lista (sin sumarlas entre sí); al rechazarse o aceptarse
+    /// la otra lista, deja de avisar como pendiente.
+    /// </summary>
+    [Fact]
+    public async Task Si_dos_listas_pendientes_cuentan_el_mismo_producto_avisa_al_revisarlas()
+    {
+        await using var t = await TiendaAsync();
+        var compartido = await ProductoAsync(t, "Cuaderno contado en dos celulares", 20);
+        var unico = await ProductoAsync(t, "Regla de un solo celular", 10);
+
+        // Otro celular en la misma sucursal manda su lista a la Caja 2.
+        var otro = t.Servicio.Fabrica.CreateClient();
+        var altaOtro = await Leer<AltaCajaDto>(await otro.PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", t.SucursalId, null, "Celular de Ana", "CA", "Moto G")));
+        otro.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, altaOtro.Llave);
+
+        var hora1 = DateTime.UtcNow.AddMinutes(-12);
+        var hora2 = DateTime.UtcNow.AddMinutes(-6);
+        var lista1 = Lista(t, hora1, Piezas(compartido, 7), Piezas(unico, 4));
+        var lista2 = new SolicitudMandarConteo(Guid.NewGuid(), t.Caja2Dto.Id, hora2, t.Cajero.UsuarioId, [Piezas(compartido, 5)]);
+        await Leer<EstadoConteoDto>(await MandarAsync(t, lista1));
+        await Leer<EstadoConteoDto>(await otro.PostAsJsonAsync($"api/cajas/{altaOtro.Caja.Id}/mandar-conteo", lista2));
+
+        var rev1 = await RevisarAsync(t, lista1.Id);
+        Assert.Equal([$"Este producto también viene en la lista de Celular de Ana (Cajero de prueba): 5, {HoraComoLaCaja(hora2).TrimStart('a', ' ', 'l', 's')}.", null],
+            rev1.Renglones.Select(r => r.EnOtraLista is { } s ? s.Replace("a las ", "") : null));
+        Assert.Contains("Este producto también viene en la lista de Celular de Ana (Cajero de prueba)", rev1.Renglones[0].EnOtraLista!);
+        Assert.Null(rev1.Renglones[1].EnOtraLista);
+
+        var rev2 = await RevisarAsync(t, lista2.Id);
+        Assert.Contains("Este producto también viene en la lista de Celular de Luis: 7", Assert.Single(rev2.Renglones).EnOtraLista!);
+
+        // Al aceptar la lista 1, ya no es pendiente: al abrir la lista 2 deja de decir EnOtraLista y pasa a YaContado.
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, lista1.Id, t.Encargado.UsuarioId, Queda(compartido, 7), Queda(unico, 4)));
+        var rev2Despues = await RevisarAsync(t, lista2.Id);
+        var r2 = Assert.Single(rev2Despues.Renglones);
+        Assert.Null(r2.EnOtraLista);
+        Assert.NotNull(r2.YaContado);
+    }
 }
