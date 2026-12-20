@@ -86,6 +86,13 @@ public enum TipoEnvioEleventa
     /// piezas). Lo que lleva está en <see cref="AperturaEleventa"/>. No lleva turno ni depende de nada más de la bandeja.
     /// </summary>
     AperturaDePaquete,
+
+    /// <summary>
+    /// La existencia inicial que se le manda a eleventa justo después de un alta que insertó de verdad (docs/propuestas/puente-terminacion.md,
+    /// sección 3.4, G1/M1/M2; PR 5): un ajuste relativo guardado como «del POS» para que los conteos del celular no lo descarten. Lo que
+    /// lleva está en <see cref="ExistenciaInicialEleventa"/>. No lleva turno ni depende de nada más de la bandeja.
+    /// </summary>
+    ExistenciaInicial,
 }
 
 /// <summary>Lo que se sabe de cada tipo de envío sin abrirlo.</summary>
@@ -99,7 +106,7 @@ public static class TiposDeEnvioEleventa
 
     /// <summary>Los de <see cref="SinTurno"/>, como lista: para las consultas a la base.</summary>
     public static IReadOnlyList<TipoEnvioEleventa> Todos { get; } =
-        [TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Producto, TipoEnvioEleventa.Departamento, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete];
+        [TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Producto, TipoEnvioEleventa.Departamento, TipoEnvioEleventa.Recepcion, TipoEnvioEleventa.AperturaDePaquete, TipoEnvioEleventa.ExistenciaInicial];
 }
 
 /// <summary>

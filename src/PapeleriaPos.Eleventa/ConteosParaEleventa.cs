@@ -90,6 +90,8 @@ public static class ConteosParaEleventa
             return new(null, NoEstaEnEleventa);
         var delPos = await db.ConteosDelCelularRenglones.AsNoTracking().Where(x => x.VarianteId == r.VarianteId && x.AjusteEleventa != null)
             .Select(x => x.AjusteEleventa!.Value).ToListAsync(ct);
+        delPos.AddRange(await db.ExistenciasInicialesEnEleventa.AsNoTracking().Where(x => x.VarianteId == r.VarianteId && x.AjusteEleventa != null)
+            .Select(x => x.AjusteEleventa!.Value).ToListAsync(ct));
         return new(new AjusteParaEleventa(producto, diferencia.EnUnidades, HoraMexico.ALocal(marca), HoraMexico.ALocal(contado), delPos), null);
     }
 

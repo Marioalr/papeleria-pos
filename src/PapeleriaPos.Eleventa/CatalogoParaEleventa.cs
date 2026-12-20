@@ -275,6 +275,9 @@ public static class CatalogoParaEleventa
                     .Where(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdNuevo == varianteId && m.IdOrigen != idOrigen).ToListAsync(ct));
                 if (deOtro is null)
                     db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Variante), IdOrigen = idOrigen, IdNuevo = varianteId });
+                // Terminar el puente, sección 3.4 (G1/M1/M2; PR 5): solo cuando el alta insertó de verdad (o su reintento encontró su propio
+                // recibo «Alta inicial»), se encola en la misma transacción su existencia inicial como ajuste relativo.
+                await ExistenciasInicialesParaEleventa.EncolarSiHaceFaltaAsync(db, varianteId, r.ProductoId, ahoraUtc, ct);
             }
         }
         // Cómo se llama allá: el nombre del alta, o en un cambio el que ya tenía (el puente no lo cambia), solo si aquí todavía no estaba

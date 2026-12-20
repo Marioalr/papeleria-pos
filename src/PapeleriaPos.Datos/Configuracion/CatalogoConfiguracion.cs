@@ -60,6 +60,7 @@ internal sealed class PresentacionConfiguracion : IEntityTypeConfiguration<Prese
 {
     public void Configure(EntityTypeBuilder<Presentacion> b)
     {
+        b.Property(p => p.Activa).HasDefaultValue(true);
         b.HasMany(p => p.Codigos).WithOne(c => c.Presentacion).HasForeignKey(c => c.PresentacionId);
         b.HasIndex(p => p.Version);
     }
