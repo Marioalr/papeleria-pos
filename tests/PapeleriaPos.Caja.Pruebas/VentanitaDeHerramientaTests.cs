@@ -54,7 +54,14 @@ public sealed class VentanitaDeHerramientaTests
                     typeof(ComponenteVacio),
                     800,
                     600,
-                    servicios => servicios.AddSingleton(recursoLocal));
+                    servicios => servicios.AddSingleton(_ => recursoLocal));
+
+                // ServiceProvider solo suelta singletons creados por fábrica una vez resueltos;
+                // AddSingleton(instancia) no se suelta porque el dueño es quien la creó.
+                var proveedor = (ServiceProvider)typeof(VentanitaDeHerramienta)
+                    .GetField("_servicios", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(ventana)!;
+                Assert.Same(recursoLocal, proveedor.GetRequiredService<RecursoRastreado>());
 
                 var alCerrar = ventana.SoltarAsync();
                 alCerrar.GetAwaiter().GetResult();
