@@ -3,6 +3,7 @@
    Es la pestaña de F4 en la caja y la pantalla del celular. En el piloto con eleventa no se cuenta aquí: solo la nota
    (en la caja, la tarea ni se ofrece; en el celular, la página la dice). *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 <div class="conteo-completo @(EnCelular ? "celular" : "")">
     @if (_piloto is { } piloto)
@@ -45,7 +46,7 @@
         {
             <div class="encabezado-conteo">
                 <span>@(PuedeAdministrar ? "Abre el departamento que van a contar; al terminar, revísalo y ciérralo." : "Elige el departamento que te toca contar.")</span>
-                <button class="boton chico" disabled="@_ocupado" @onclick="CargarAsync">Actualizar</button>
+                <button id="conteo-actualizar" class="boton chico" disabled="@_ocupado" @onclick="CargarAsync">Actualizar</button>
             </div>
             <ul class="departamentos">
                 @foreach (var dep in Visibles)
@@ -116,6 +117,16 @@
     [Parameter] public Guid? ConteoInicial { get; set; }
 
     [Parameter] public EventCallback<Guid?> AlCambiarConteo { get; set; }
+
+    private bool _yaEnfoco;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_yaEnfoco || !_listo || _piloto is not null || _conteoId is not null || _departamentos is null)
+            return;
+        _yaEnfoco = true;
+        await Js.EnfocarAsync("#conteo-actualizar");
+    }
 
     private List<DepartamentoConteoDto>? _departamentos;
 

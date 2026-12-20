@@ -1688,4 +1688,77 @@ caja.paginaAbierta(true);
 caja.paginaAbierta(false);
 console.log('ok 32: Alt+E en una página con la franja del interruptor (sin AltGr), y Esc en data-esc');
 
+// 33. 1F / Ola 3A después: Esc dentro de un subpanel de F2 (Servicio, Papel o Cambiar precio) solo hace clic en su «Volver» y no cierra F2.
+{
+    const porIdAntes = documento.getElementById;
+    caja.ventanaAbierta(true, true);
+    for (const idVolver of ['imp-servicio-volver', 'imp-papel-volver', 'imp-precio-regresar']) {
+        let clics = 0;
+        const botonVolver = new HTMLButtonElement({ id: idVolver });
+        botonVolver.click = () => { clics++; };
+        documento.getElementById = id => id === idVolver ? botonVolver : null;
+        const antes = llamadas.length;
+        const detenido = tecla(captura, 'Escape', 172000);
+        assert.equal(detenido, true, `Esc debe detenerse en ${idVolver}`);
+        assert.equal(clics, 1, `Esc debe hacer clic en ${idVolver}`);
+        assert.equal(llamadas.length, antes, `Esc no debe enviarse a pantalla cuando ${idVolver} está abierto`);
+    }
+    documento.getElementById = porIdAntes;
+    caja.ventanaAbierta(false);
+}
+console.log('ok 33: Esc en Servicio, Papel y Cambiar precio regresa a las tarjetas sin cerrar F2');
+
+// 34. A1-07: Tab y Shift+Tab dentro de una ventana modal (.fondo-ventana .ventana) no se escapan detrás de ella.
+{
+    const buscarAntes = documento.querySelectorAll;
+    const primero = new HTMLButtonElement({ id: 'modal-primero' });
+    const segundo = new HTMLButtonElement({ id: 'modal-segundo' });
+    primero.offsetParent = {};
+    segundo.offsetParent = {};
+    const modal = {
+        contains: el => el === primero || el === segundo,
+        querySelectorAll: () => [primero, segundo],
+    };
+    documento.querySelectorAll = sel => sel === '.fondo-ventana .ventana' ? [modal] : [];
+    segundo.focus();
+    assert.equal(tecla(segundo, 'Tab', 173000), true);
+    assert.equal(documento.activo, primero);
+    assert.equal(tecla(primero, 'Tab', 173100, { shiftKey: true }), true);
+    assert.equal(documento.activo, segundo);
+    const afuera = new HTMLButtonElement({ id: 'atras-del-modal' });
+    afuera.focus();
+    assert.equal(tecla(afuera, 'Tab', 173200), true);
+    assert.equal(documento.activo, primero);
+    documento.querySelectorAll = buscarAntes;
+}
+console.log('ok 34: Tab y Shift+Tab se quedan dentro de la ventana modal');
+
+// 35. A1-06: imprimirMarco regresa el foco al elemento previo al terminar la impresión (afterprint).
+{
+    const buscarAntes = documento.querySelector;
+    const boton = new HTMLButtonElement({ id: 'btn-imprimir-etiquetas' });
+    boton.isConnected = true;
+    boton.focus();
+    let impreso = false;
+    let focoEnMarco = false;
+    const escuchasMarco = {};
+    const marco = {
+        contentWindow: {
+            addEventListener: (tipo, fn) => { escuchasMarco[tipo] = fn; },
+            removeEventListener: (tipo, fn) => { if (escuchasMarco[tipo] === fn) delete escuchasMarco[tipo]; },
+            focus: () => { focoEnMarco = true; documento.activo = marco; },
+            print: () => { impreso = true; },
+        },
+    };
+    documento.querySelector = sel => sel === '#marco-etiquetas' ? marco : null;
+    caja.imprimirMarco('#marco-etiquetas');
+    assert.equal(focoEnMarco, true);
+    assert.equal(impreso, true);
+    escuchasMarco.afterprint?.();
+    assert.equal(documento.activo, boton);
+    assert.equal(escuchasMarco.afterprint, undefined);
+    documento.querySelector = buscarAntes;
+}
+console.log('ok 35: imprimirMarco regresa el foco al elemento previo');
+
 console.log('todo ok');

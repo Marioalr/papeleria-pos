@@ -97,6 +97,7 @@ else
     private string? _aviso;
     private string? _seApago;
     private string? _enfocar;
+    private SolicitudAbrirPaquete? _pendiente;
     private FranjaDelInterruptor? _franja;
     private DotNetObjectReference<AbrirPaquete>? _referencia;
 
@@ -208,14 +209,22 @@ else
         (_error, _aviso) = (null, null);
         try
         {
-            var apertura = await Cliente.AbrirPaqueteAsync(new SolicitudAbrirPaquete(Sesion.UsuarioId, Caja.SucursalId, _origen.VarianteId,
-                (long)Math.Round(total.Paquetes * 1000), _destino.VarianteId, (long)Math.Round(total.Piezas * 1000)));
+            // Mismo Id si se repite lo mismo sin haber recibido respuesta (A13-04): evita abrir el paquete dos veces.
+            var solicitud = new SolicitudAbrirPaquete(Sesion.UsuarioId, Caja.SucursalId, _origen.VarianteId,
+                (long)Math.Round(total.Paquetes * 1000), _destino.VarianteId, (long)Math.Round(total.Piezas * 1000));
+            if (_pendiente is { } p && (p with { Id = null }) == solicitud)
+                solicitud = p;
+            else
+                _pendiente = solicitud = solicitud with { Id = Ids.Nuevo() };
+            var apertura = await Cliente.AbrirPaqueteAsync(solicitud);
+            _pendiente = null;
             _aviso = $"Listo: salió {Formato.Numero(apertura.Cantidad)} «{apertura.Origen}» y entraron {Formato.Numero(apertura.CantidadDestino)} «{apertura.Destino}».";
             _recientes = await Cliente.AperturasAsync(Caja.SucursalId);
             (_origen, _destino, _cantidad, _piezas) = (null, null, "1", "");
         }
         catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoApagado)
         {
+            _pendiente = null;
             _seApago = ex.Message;
         }
         catch (ErrorCaja ex)
@@ -241,9 +250,9 @@ else
 
     private void SalirSinGuardar()
     {
-        (_seApago, _origen, _destino, _cantidad, _piezas, _error) = (null, null, null, "1", "", null);
+        (_seApago, _origen, _destino, _cantidad, _piezas, _error, _pendiente) = (null, null, null, "1", "", null, null);
         _enfocar = "#codigo-compra";
     }
 
-    private void Reiniciar() => (_origen, _destino, _cantidad, _piezas, _error) = (null, null, "1", "", null);
+    private void Reiniciar() => (_origen, _destino, _cantidad, _piezas, _error, _pendiente) = (null, null, "1", "", null, null);
 }
