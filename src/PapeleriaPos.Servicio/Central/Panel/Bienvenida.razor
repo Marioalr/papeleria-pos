@@ -1,0 +1,17 @@
+@using Microsoft.AspNetCore.Components
+
+<Plantilla Titulo="Panel del central" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta">
+        <h1>Panel del central</h1>
+        <p class="subtitulo">Sesión activa para <strong>@Cuenta</strong>.</p>
+        <div class="acciones-panel">
+            <a id="panel-cambiar-contrasena" href="/contrasena" class="boton secundario" autofocus>Cambiar contraseña</a>
+        </div>
+    </section>
+</Plantilla>
+
+@code {
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+}

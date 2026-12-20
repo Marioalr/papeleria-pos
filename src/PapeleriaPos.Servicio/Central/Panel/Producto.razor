@@ -1,0 +1,261 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo.Catalogo
+@using PapeleriaPos.Nucleo.Contratos
+@using PapeleriaPos.Nucleo.Inventario
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>@(Ficha?.Nombre ?? "Producto")</h1>
+            <a id="producto-volver" href="@UrlVolver" class="liga-compacta" autofocus>Volver a productos</a>
+        </div>
+
+        <AlDia Estado="@Estado" />
+
+        @if (!Estado.PuedeAbrirConsultas)
+        {
+            <p class="nota">Las consultas de esta sucursal todavía no se pueden abrir.</p>
+        }
+        else if (Ficha is not null)
+        {
+            <p class="producto-meta producto-meta-ficha">
+                @if (!string.IsNullOrWhiteSpace(Ficha.Departamento))
+                {
+                    <span>@Ficha.Departamento</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(Ficha.Marca))
+                {
+                    <span> · @Ficha.Marca</span>
+                }
+                @if (!Ficha.Activo)
+                {
+                    <span class="etiqueta">Inactivo</span>
+                }
+                @if (Ficha.PorCompletar)
+                {
+                    <span class="etiqueta">Por completar</span>
+                }
+            </p>
+
+            @foreach (var variante in Ficha.Variantes)
+            {
+                <article class="tarjeta-variante">
+                    <div class="encabezado-variante">
+                        <h2>@(string.IsNullOrWhiteSpace(variante.Descripcion) ? Ficha.Nombre : variante.Descripcion)</h2>
+                        <span class="etiqueta">@NombreUnidad(variante.Unidad)</span>
+                        @if (!variante.Activa)
+                        {
+                            <span class="etiqueta">Inactiva</span>
+                        }
+                    </div>
+
+                    <dl class="datos-variante">
+                        <div>
+                            <dt>Existencia en @Estado.Nombre</dt>
+                            <dd>@FormatearCantidad(variante.Existencia)</dd>
+                        </div>
+                        @if (Ficha.ConCostos)
+                        {
+                            @if (variante.CostoPromedioCentavos is { } promedio)
+                            {
+                                <div>
+                                    <dt>Costo promedio</dt>
+                                    <dd>@FormatearPrecioDecimal(promedio)</dd>
+                                </div>
+                            }
+                            @if (variante.UltimoCostoCentavos is { } ultimo)
+                            {
+                                <div>
+                                    <dt>Último costo</dt>
+                                    <dd>@FormatearPrecio(ultimo)</dd>
+                                </div>
+                            }
+                            @if (variante.MargenCentesimas is { } margen)
+                            {
+                                <div>
+                                    <dt>Margen</dt>
+                                    <dd>@(margen <= Margen.MasBajo ? "Muy debajo del costo" : Margen.Texto(margen))</dd>
+                                </div>
+                            }
+                        }
+                    </dl>
+
+                    @if (variante.Precios.Count > 0)
+                    {
+                        <div class="bloque-variante">
+                            <h3>Precios</h3>
+                            <ul class="lista-simple">
+                                @foreach (var precio in variante.Precios)
+                                {
+                                    <li>
+                                        <span>@DescripcionPrecio(precio)</span>
+                                        <strong>@FormatearPrecio(precio.PrecioCentavos)</strong>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+
+                    @if (variante.Presentaciones.Any(p => p.Codigos.Count > 0))
+                    {
+                        <div class="bloque-variante">
+                            <h3>Códigos</h3>
+                            <ul class="lista-simple">
+                                @foreach (var presentacion in variante.Presentaciones)
+                                {
+                                    @foreach (var codigo in presentacion.Codigos)
+                                    {
+                                        <li>
+                                            <span>@presentacion.Nombre</span>
+                                            <code>@codigo.Codigo</code>
+                                        </li>
+                                    }
+                                }
+                            </ul>
+                        </div>
+                    }
+
+                    @if (Ficha.ConCostos && variante.Proveedores.Count > 0)
+                    {
+                        <div class="bloque-variante">
+                            <h3>Proveedores y costos</h3>
+                            <ul class="lista-simple">
+                                @foreach (var proveedor in variante.Proveedores)
+                                {
+                                    <li>
+                                        <span>@proveedor.Proveedor@(string.IsNullOrWhiteSpace(proveedor.CodigoProveedor) ? "" : $" ({proveedor.CodigoProveedor})")</span>
+                                        <strong>@FormatearPrecio(proveedor.UltimoCostoCentavos)</strong>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+
+                    <div class="bloque-variante">
+                        <h3>Últimos movimientos</h3>
+                        @if (variante.Movimientos.Count == 0)
+                        {
+                            <p class="nota">Sin movimientos registrados en esta sucursal.</p>
+                        }
+                        else
+                        {
+                            <div class="tabla-desplazable">
+                                <table class="tabla-movimientos">
+                                    <thead>
+                                        <tr>
+                                            <th>Fecha</th>
+                                            <th>Tipo</th>
+                                            <th class="num">Cantidad</th>
+                                            <th class="num">Queda</th>
+                                            <th>Detalle</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var mov in variante.Movimientos)
+                                        {
+                                            <tr>
+                                                <td>@mov.FechaLocal.ToString("dd/MM/yyyy HH:mm", EsMx)</td>
+                                                <td>@NombreMovimiento(mov.Tipo)</td>
+                                                <td class="num">@FormatearMovimiento(mov.Cantidad)</td>
+                                                <td class="num">@FormatearCantidad(mov.Existencia)</td>
+                                                <td>@DetalleMovimiento(mov)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                </article>
+            }
+        }
+    </section>
+</Plantilla>
+
+@code {
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public FichaProductoPanel? Ficha { get; set; }
+    [Parameter] public string? ConsultaVolver { get; set; }
+    [Parameter] public int PaginaVolver { get; set; } = 1;
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private string Titulo => Ficha is { } f
+        ? $"{f.Nombre} · {Estado.Nombre} · Panel del central"
+        : $"Producto · {Estado.Nombre} · Panel del central";
+
+    private string UrlVolver
+    {
+        get
+        {
+            var baseUrl = $"/sucursal/{Estado.SucursalId:D}/productos";
+            var parametros = new List<string>();
+            if (!string.IsNullOrWhiteSpace(ConsultaVolver))
+                parametros.Add($"q={Uri.EscapeDataString(ConsultaVolver)}");
+            if (PaginaVolver > 1)
+                parametros.Add($"p={PaginaVolver.ToString(CultureInfo.InvariantCulture)}");
+            return parametros.Count == 0 ? baseUrl : $"{baseUrl}?{string.Join("&", parametros)}";
+        }
+    }
+
+    private static string FormatearPrecio(long? centavos) =>
+        centavos is { } c ? (c / 100m).ToString("C2", EsMx) : "—";
+
+    private static string FormatearPrecioDecimal(decimal centavos) =>
+        (centavos / 100m).ToString("C2", EsMx);
+
+    private static string FormatearCantidad(decimal? cantidad) =>
+        cantidad is { } n ? n.ToString("0.###", EsMx) : "—";
+
+    private static string FormatearMovimiento(decimal cantidad) =>
+        cantidad > 0 ? $"+{cantidad.ToString("0.###", EsMx)}" : cantidad.ToString("0.###", EsMx);
+
+    private static string DescripcionPrecio(PrecioFichaDto precio)
+    {
+        var baseTexto = string.IsNullOrWhiteSpace(precio.Presentacion) ? "Por unidad" : precio.Presentacion;
+        return precio.CantidadMinimaMilesimas > 1000
+            ? $"{baseTexto} (desde {(precio.CantidadMinimaMilesimas / 1000m).ToString("0.###", EsMx)})"
+            : baseTexto;
+    }
+
+    private static string NombreUnidad(UnidadBase unidad) => unidad switch
+    {
+        UnidadBase.Pieza => "Pieza",
+        UnidadBase.PiezaAGranel => "Pieza a granel",
+        UnidadBase.Metro => "Metro",
+        UnidadBase.Litro => "Litro",
+        UnidadBase.Kilogramo => "Kilogramo",
+        _ => unidad.ToString(),
+    };
+
+    private static string NombreMovimiento(TipoMovimiento tipo) => tipo switch
+    {
+        TipoMovimiento.InventarioInicial => "Inventario inicial",
+        TipoMovimiento.Venta => "Venta",
+        TipoMovimiento.Devolucion => "Devolución",
+        TipoMovimiento.Compra => "Compra",
+        TipoMovimiento.Ajuste => "Ajuste",
+        TipoMovimiento.Conteo => "Conteo",
+        TipoMovimiento.TraspasoEntrada => "Traspaso entrada",
+        TipoMovimiento.TraspasoSalida => "Traspaso salida",
+        TipoMovimiento.ConsumoServicio => "Consumo",
+        TipoMovimiento.AperturaPaquete => "Apertura de paquete",
+        TipoMovimiento.Merma => "Merma",
+        _ => tipo.ToString(),
+    };
+
+    private static string DetalleMovimiento(MovimientoProductoDto mov)
+    {
+        var partes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(mov.Documento))
+            partes.Add(mov.Documento);
+        if (!string.IsNullOrWhiteSpace(mov.Motivo))
+            partes.Add(mov.Motivo);
+        return partes.Count == 0 ? "—" : string.Join(" · ", partes);
+    }
+}

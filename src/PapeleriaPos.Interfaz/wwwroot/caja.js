@@ -776,6 +776,50 @@ function alPresionar(e) {
             return;
         }
     }
+    // Esc dentro de un subpanel de F2 (Servicio, Papel o Cambiar precio): solo regresa a las tarjetas, con el clic de su «Volver»;
+    // F2 se queda abierto.
+    if (tecla === 'Escape' && hayVentana) {
+        const volver = document.getElementById('imp-servicio-volver')
+            || document.getElementById('imp-papel-volver')
+            || document.getElementById('imp-precio-regresar');
+        if (volver) {
+            e.preventDefault();
+            e.stopPropagation();
+            volver.click();
+            return;
+        }
+    }
+    // Tab dentro de una ventana modal (.fondo-ventana): no deja que el cursor se vaya detrás de ella (A1-07).
+    if (tecla === 'Tab') {
+        const modales = document.querySelectorAll('.fondo-ventana .ventana');
+        if (modales.length > 0) {
+            const modal = modales[modales.length - 1];
+            const enfocables = [...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+                .filter(el => el.offsetParent !== null || el === document.activeElement);
+            if (enfocables.length === 0) {
+                e.preventDefault();
+                return;
+            }
+            const primero = enfocables[0];
+            const ultimo = enfocables[enfocables.length - 1];
+            const activo = document.activeElement;
+            if (!modal.contains(activo)) {
+                e.preventDefault();
+                (e.shiftKey ? ultimo : primero).focus();
+                return;
+            }
+            if (e.shiftKey && activo === primero) {
+                e.preventDefault();
+                ultimo.focus();
+                return;
+            }
+            if (!e.shiftKey && activo === ultimo) {
+                e.preventDefault();
+                primero.focus();
+                return;
+            }
+        }
+    }
     if (enterEnUnaSeccion(e)) return;
     // En una tarjeta de F2, Espacio la elige y las flechas pasan a otra (lo hace la pantalla): que no muevan lo de atrás.
     if (hayVentana && esTarjeta(e.target) && (tecla === ' ' || tecla === 'ArrowUp' || tecla === 'ArrowDown')) e.preventDefault();
@@ -1586,8 +1630,21 @@ export function mostrarEnMarco(selector, html) {
 export function imprimirMarco(selector) {
     const marco = document.querySelector(selector);
     if (!marco || !marco.contentWindow) return;
-    marco.contentWindow.focus();
-    marco.contentWindow.print();
+    const previo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const ventanaMarco = marco.contentWindow;
+    let restaurado = false;
+    const regresarFoco = () => {
+        if (restaurado) return;
+        restaurado = true;
+        ventanaMarco.removeEventListener('afterprint', regresarFoco);
+        window.focus?.();
+        if (previo && previo.isConnected) previo.focus();
+        else document.querySelector('#codigo')?.focus();
+    };
+    ventanaMarco.addEventListener('afterprint', regresarFoco, { once: true });
+    ventanaMarco.focus();
+    ventanaMarco.print();
+    setTimeout(regresarFoco, 0);
 }
 
 // La foto de un producto (Productos, F3; entrega 13, parte 2): con el cursor en su cuadro, Ctrl+V pega la imagen que se

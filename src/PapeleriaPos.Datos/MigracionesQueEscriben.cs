@@ -42,6 +42,8 @@ public static class MigracionesQueEscriben
         ["20261211052459_NombreEnEleventa"] = [],
         // Terminar el puente, PR 2: dos columnas de Variantes, vacías (las fija el puente en el primer intento de un alta).
         ["20261211093201_AltaFijaEnEleventa"] = [],
+        // Terminar el puente, PR 4: AperturaPaqueteId en EnviosAEleventa y tabla nueva AperturasEnEleventa (no viajan al central).
+        ["20261219231310_AperturaPaqueteEnEleventa"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

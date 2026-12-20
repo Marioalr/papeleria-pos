@@ -11,16 +11,21 @@ namespace PapeleriaPos.Datos;
 /// Abrir paquete (docs/fase-2-inventario.md, entrega 2, parte 3): cuando el paquete y la pieza son productos distintos
 /// (como vienen de eleventa), sale el paquete a su costo y entran las piezas con ese mismo costo. Sin existencia del
 /// paquete también se puede (se vende sin existencia): sale a su último costo. En el piloto con eleventa
-/// (<paramref name="lecturaDeEleventa"/>) no se abre aquí: el inventario se lleva en eleventa (<see cref="TrastiendaEnElPiloto"/>).
+/// (<paramref name="lecturaDeEleventa"/>) se abre con el «Interruptor con eleventa» prendido (<see cref="AbrirPaqueteConEleventa"/>):
+/// va a eleventa como dos ajustes en una sola transacción (baja el paquete y suben las piezas).
 /// </summary>
-public sealed class RegistroAperturas(PosDbContext db, bool lecturaDeEleventa = false)
+public sealed class RegistroAperturas(PosDbContext db, bool lecturaDeEleventa = false, bool escribeAEleventa = false)
 {
     private DateTime Ahora => db.Reloj.GetUtcNow().UtcDateTime;
 
     public async Task<AperturaDto> AbrirAsync(SolicitudAbrirPaquete s, CancellationToken ct = default)
     {
         await new ServicioControl(db).ExigirAsync(s.UsuarioId, s.SucursalId, AccionControlada.AbrirPaquete, "No tienes permiso para abrir paquetes.", ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await AbrirPaqueteConEleventa.RevisarAsync(db, lecturaDeEleventa, escribeAEleventa, ct);
+        var idPedido = s.Id is { } pedido && pedido != Guid.Empty ? pedido : (Guid?)null;
+        // La misma solicitud otra vez (se perdió la respuesta): ya está hecha. Con otro contenido, no es la misma: 409 (A13-04).
+        if (idPedido is { } idAntes && await YaEstaAsync(s, idAntes, ct) is { } hecha)
+            return hecha;
         if (s.OrigenId == s.DestinoId)
             throw new ArgumentException("El paquete y lo que trae son productos distintos.");
         var origen = await VarianteAsync(s.OrigenId, ct);
@@ -34,24 +39,67 @@ public sealed class RegistroAperturas(PosDbContext db, bool lecturaDeEleventa = 
         // Desde aquí, con el candado de escritura (revisión del PR #138): la existencia que se lee es la que se escribe; lo que se
         // agregue o se venda mientras tanto espera, en lugar de perderse.
         await using var transaccion = await db.Database.BeginTransactionAsync(ct);
-        var inventario = new RegistroInventario(db);
-        var id = Ids.Nuevo();
-        var salida = Kardex.Salida(s.SucursalId, origen, TipoMovimiento.AperturaPaquete, cantidad, await inventario.ExistenciaAsync(s.SucursalId, origen.Id, ct),
-            await new RegistroCaja(db).UltimoCostoAsync(origen.Id, ct), Ahora, documentoTipo: nameof(AperturaPaquete), documentoId: id);
-        var costo = -salida.CostoCentavos;
-        await inventario.AgregarAsync(salida, ct);
-        await inventario.AgregarAsync(Kardex.Entrada(s.SucursalId, destino, TipoMovimiento.AperturaPaquete, cantidadDestino, costo, Ahora,
-            documentoTipo: nameof(AperturaPaquete), documentoId: id), ct);
-        db.AperturasPaquete.Add(new AperturaPaquete
+        try
         {
-            Id = id, SucursalId = s.SucursalId, OrigenId = origen.Id, Cantidad = cantidad, DestinoId = destino.Id, CantidadDestino = cantidadDestino,
-            CostoCentavos = costo, UsuarioId = s.UsuarioId, FechaUtc = Ahora,
-        });
-        new ServicioControl(db).Registrar(s.SucursalId, null, s.UsuarioId, AccionControlada.AbrirPaquete,
-            $"Abrió {cantidad} «{RegistroCompras.Nombre(origen)}» en {cantidadDestino} «{RegistroCompras.Nombre(destino)}»", costo);
-        await db.SaveChangesAsync(ct);
-        await transaccion.CommitAsync(ct);
-        return (await RecientesAsync(s.SucursalId, 1, ct)).Single();
+            // Otra petición con el mismo Id pudo guardarla mientras esta esperaba su turno.
+            if (idPedido is { } idDentro && await YaEstaAsync(s, idDentro, ct) is { } guardada)
+                return guardada;
+            var ahora = Ahora;
+            var inventario = new RegistroInventario(db);
+            var id = idPedido ?? Ids.Nuevo();
+            var salida = Kardex.Salida(s.SucursalId, origen, TipoMovimiento.AperturaPaquete, cantidad, await inventario.ExistenciaAsync(s.SucursalId, origen.Id, ct),
+                await new RegistroCaja(db).UltimoCostoAsync(origen.Id, ct), ahora, documentoTipo: nameof(AperturaPaquete), documentoId: id);
+            var costo = -salida.CostoCentavos;
+            await inventario.AgregarAsync(salida, ct);
+            await inventario.AgregarAsync(Kardex.Entrada(s.SucursalId, destino, TipoMovimiento.AperturaPaquete, cantidadDestino, costo, ahora,
+                documentoTipo: nameof(AperturaPaquete), documentoId: id), ct);
+            var apertura = new AperturaPaquete
+            {
+                Id = id, SucursalId = s.SucursalId, OrigenId = origen.Id, Cantidad = cantidad, DestinoId = destino.Id, CantidadDestino = cantidadDestino,
+                CostoCentavos = costo, UsuarioId = s.UsuarioId, FechaUtc = ahora,
+            };
+            db.AperturasPaquete.Add(apertura);
+            if (lecturaDeEleventa && escribeAEleventa)
+                await AbrirPaqueteConEleventa.EncolarAsync(db, apertura, origen, destino, ahora, ct);
+            new ServicioControl(db).Registrar(s.SucursalId, null, s.UsuarioId, AccionControlada.AbrirPaquete,
+                $"Abrió {cantidad} «{RegistroCompras.Nombre(origen)}» en {cantidadDestino} «{RegistroCompras.Nombre(destino)}»", costo);
+            await db.SaveChangesAsync(ct);
+            await transaccion.CommitAsync(ct);
+            return await DtoAsync(apertura, ct);
+        }
+        catch
+        {
+            // Lo que se quedó a medias en el contexto no se guarda después por otro camino.
+            db.ChangeTracker.Clear();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// La que ya se guardó con el Id de <paramref name="s"/>; vacía si no hay. Si con ese Id se guardó otra cosa, no es un
+    /// reintento: <see cref="SolicitudDistinta"/> (409).
+    /// </summary>
+    private async Task<AperturaDto?> YaEstaAsync(SolicitudAbrirPaquete s, Guid id, CancellationToken ct)
+    {
+        if (await db.AperturasPaquete.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct) is not { } apertura)
+            return null;
+        if (!EsLaMisma(apertura, s))
+            throw new SolicitudDistinta("Ese intento de abrir un paquete ya se había guardado con otros datos: no se abrió nada.");
+        return await DtoAsync(apertura, ct);
+    }
+
+    private static bool EsLaMisma(AperturaPaquete a, SolicitudAbrirPaquete s) =>
+        a.SucursalId == s.SucursalId && a.OrigenId == s.OrigenId && a.Cantidad.Milesimas == s.CantidadMilesimas
+        && a.DestinoId == s.DestinoId && a.CantidadDestino.Milesimas == s.CantidadDestinoMilesimas && a.UsuarioId == s.UsuarioId;
+
+    private async Task<AperturaDto> DtoAsync(AperturaPaquete a, CancellationToken ct)
+    {
+        var ids = new[] { a.OrigenId, a.DestinoId }.Distinct().ToList();
+        var nombres = (await db.Variantes.AsNoTracking().Include(v => v.Producto).ThenInclude(p => p!.Marca).Where(v => ids.Contains(v.Id)).ToListAsync(ct))
+            .ToDictionary(v => v.Id, RegistroCompras.Nombre);
+        var usuario = await db.Usuarios.AsNoTracking().Where(u => u.Id == a.UsuarioId).Select(u => u.Nombre).SingleOrDefaultAsync(ct) ?? "?";
+        return new AperturaDto(HoraMexico.ALocal(a.FechaUtc), nombres.GetValueOrDefault(a.OrigenId, "?"), a.Cantidad.EnUnidades,
+            nombres.GetValueOrDefault(a.DestinoId, "?"), a.CantidadDestino.EnUnidades, usuario);
     }
 
     public async Task<List<AperturaDto>> RecientesAsync(Guid sucursalId, int maximo = 30, CancellationToken ct = default)

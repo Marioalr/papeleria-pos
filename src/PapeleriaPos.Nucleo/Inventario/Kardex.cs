@@ -73,16 +73,21 @@ public static class Kardex
     /// <summary>
     /// Lo que entra con la existencia en cero o negativa (se vendió sin existencia) cruza el cero: lo que queda vale lo que costó
     /// lo que entró, no la suma con lo que faltaba, que se valuó a otro costo. Con −10 a $10 y 12 que llegan a $20 quedan 2 a $20,
-    /// no 2 a $70; y a $7, 2 a $7, no a −$8. El kardex solo se suma: la corrección es otro renglón, de cantidad cero, del mismo
+    /// no 2 a $70; y a $7, 2 a $7, no a −$8. Lo mismo cuando había existencia positiva sin valor (entró a costo $0 por no saberse
+    /// el costo, auditoría 2, A13-54): al entrar mercancía con costo real, la existencia previa no promedia con $0 sino que toma
+    /// el costo unitario de lo que entró. El kardex solo se suma: la corrección es otro renglón, de cantidad cero, del mismo
     /// documento. Vacío si no hace falta. Lo mismo arregla una existencia que ya quedó con su valor en negativo.
     /// </summary>
     public static MovimientoInventario? CorreccionAlEntrar(Existencia antes, MovimientoInventario entrada)
     {
-        if (!entrada.Cantidad.EsPositiva || (antes.Cantidad.EsPositiva && antes.CostoCentavos >= 0))
+        if (!entrada.Cantidad.EsPositiva || (antes.Cantidad.EsPositiva && antes.CostoCentavos > 0))
             return null;
         var queda = antes.Cantidad + entrada.Cantidad;
         var correccion = Redondeo.Dividir((Int128)entrada.CostoCentavos * queda.Milesimas, entrada.Cantidad.Milesimas) - (antes.CostoCentavos + entrada.CostoCentavos);
-        return Correccion(entrada, correccion, "Corrige el valor: entró mercancía con la existencia en negativo, a otro costo.");
+        var motivo = antes.Cantidad.EsPositiva && antes.CostoCentavos == 0
+            ? "Corrige el valor: entró mercancía con la existencia anterior sin valor."
+            : "Corrige el valor: entró mercancía con la existencia en negativo, a otro costo.";
+        return Correccion(entrada, correccion, motivo);
     }
 
     /// <summary>

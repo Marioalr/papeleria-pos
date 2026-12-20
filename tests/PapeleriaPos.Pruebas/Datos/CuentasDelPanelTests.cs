@@ -353,4 +353,81 @@ public sealed class CuentasDelPanelTests : IDisposable
         foreach (var secreto in new[] { emitida.Temporal, Inicial, Nueva, "otra-actual-incorrecta", "OtraClaveMas#2026", "pbkdf2-sha256" })
             Assert.DoesNotContain(secreto, logs, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task La_sesion_vence_a_los_treinta_minutos_sin_uso_y_a_las_doce_horas_aunque_se_use()
+    {
+        await PrepararAsync();
+        var reloj = RelojDePrueba.AlMediodia();
+        var cuentas = new CuentasDelPanel(_carpeta, reloj);
+        var emitida = await cuentas.CrearCuentaAsync("encargado");
+        Assert.IsType<ResultadoCambioContrasena.Cambiada>(
+            await cuentas.EstablecerContrasenaConTemporalAsync("encargado", emitida.Temporal, "ClaveSesion#2026"));
+
+        var inactiva = await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.10");
+        Assert.NotNull(inactiva);
+
+        // A los 29 minutos sigue vigente y renueva actividad.
+        reloj.Avanzar(TimeSpan.FromMinutes(29));
+        Assert.NotNull(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, inactiva.SesionId));
+
+        // 29 minutos más después de renovarse sigue vigente; al llegar a 30 min sin uso, vence.
+        reloj.Avanzar(TimeSpan.FromMinutes(29));
+        Assert.NotNull(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, inactiva.SesionId));
+        reloj.Avanzar(TimeSpan.FromMinutes(30));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, inactiva.SesionId));
+
+        // Otra sesión usada continuamente cada 20 minutos: a las 11h 59m vive; al cumplir 12h exactas, vence.
+        var continua = await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.11");
+        Assert.NotNull(continua);
+        for (var i = 0; i < 35; i++)
+        {
+            reloj.Avanzar(TimeSpan.FromMinutes(20));
+            Assert.NotNull(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, continua.SesionId));
+        }
+        // Van 35 * 20 = 700 minutos (11h 40m). Avanzamos 19 min (11h 59m): sigue vigente.
+        reloj.Avanzar(TimeSpan.FromMinutes(19));
+        Assert.NotNull(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, continua.SesionId));
+        // Un minuto más (12h exactas): vence aunque se usó hace 1 minuto.
+        reloj.Avanzar(TimeSpan.FromMinutes(1));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, continua.SesionId));
+    }
+
+    [Fact]
+    public async Task Cambiar_contrasena_cierra_las_otras_sesiones_y_apagar_o_reiniciar_cierra_todas()
+    {
+        await PrepararAsync();
+        var reloj = RelojDePrueba.AlMediodia();
+        var cuentas = new CuentasDelPanel(_carpeta, reloj);
+        var emitida = await cuentas.CrearCuentaAsync("encargado");
+        Assert.IsType<ResultadoCambioContrasena.Cambiada>(
+            await cuentas.EstablecerContrasenaConTemporalAsync("encargado", emitida.Temporal, "ClaveUnoSegura#2026"));
+
+        var sesion1 = (await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.10"))!;
+        var sesion2 = (await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.11"))!;
+        Assert.Equal(2, await cuentas.ContarSesionesActivasAsync("encargado"));
+
+        // Cambiar contraseña conservando sesion1 cierra sesion2 y deja sesion1 viva.
+        Assert.IsType<ResultadoCambioContrasena.Cambiada>(
+            await cuentas.CambiarContrasenaAsync(emitida.CuentaId, "ClaveUnoSegura#2026", "ClaveDosSegura#2026", sesion1.SesionId));
+        Assert.NotNull(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion1.SesionId));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion2.SesionId));
+
+        // Cerrar sesiones explícitamente desde el central.
+        var sesion3 = (await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.12"))!;
+        Assert.Equal(2, await cuentas.CerrarSesionesDeCuentaAsync("encargado"));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion1.SesionId));
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion3.SesionId));
+
+        // Apagar la cuenta cierra todas sus sesiones.
+        var sesion4 = (await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.13"))!;
+        await cuentas.CambiarEstadoAsync("encargado", false);
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion4.SesionId));
+
+        // Encender y reiniciar contraseña también cierra todas las sesiones.
+        await cuentas.CambiarEstadoAsync("encargado", true);
+        var sesion5 = (await cuentas.CrearSesionAsync(emitida.CuentaId, "100.64.0.14"))!;
+        await cuentas.ReiniciarContrasenaAsync("encargado");
+        Assert.Null(await cuentas.ValidarYRefrescarSesionAsync(emitida.CuentaId, sesion5.SesionId));
+    }
 }

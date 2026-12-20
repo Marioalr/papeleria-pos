@@ -72,6 +72,19 @@ public sealed class ReplicasDelCentral
     public static string Cadena(string ruta) =>
         new SqliteConnectionStringBuilder { DataSource = ruta, Pooling = false, ForeignKeys = false }.ToString();
 
+    /// <summary>
+    /// La cadena de conexión de solo lectura de una réplica (panel del central, paso P2): sin pool, sin referencias y con
+    /// <see cref="SqliteOpenMode.ReadOnly"/> para que la base nunca se modifique al leerla.
+    /// </summary>
+    public static string CadenaSoloLectura(string ruta) =>
+        new SqliteConnectionStringBuilder
+        {
+            DataSource = ruta,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+            ForeignKeys = false,
+        }.ToString();
+
     /// <summary>Lo mismo que hace el central con una base vacía: las migraciones del POS, en WAL, y nada más. No se cancela a la mitad.</summary>
     public static async Task MigrarAsync(string ruta, CancellationToken ct)
     {
@@ -355,6 +368,39 @@ public sealed class ReplicasDelCentral
         await abierta.OpenAsync(ct);
         BaseDeDatos.Ajustar(abierta);
         return abierta;
+    }
+
+    /// <summary>
+    /// Abre la réplica vigente de una sucursal estrictamente en modo de solo lectura (panel del central, paso P2): nunca la migra ni
+    /// escribe nada en ella, nunca lee una réplica apartada y devuelve <c>null</c> si el archivo aún no existe. Si está marcada como
+    /// dañada, no es una base de SQLite o no se deja abrir, lanza <see cref="ReplicaDanada"/>.
+    /// </summary>
+    public async Task<SqliteConnection?> AbrirSoloLecturaAsync(Guid sucursal, CancellationToken ct = default)
+    {
+        var ruta = RutaDe(sucursal);
+        if (_danadas.TryGetValue(ruta, out var problema))
+            throw new ReplicaDanada(sucursal, problema);
+        if (!File.Exists(ruta))
+            return null;
+        if (!EsSqlite(ruta))
+            throw new ReplicaDanada(sucursal, "El archivo de la réplica no es una base de SQLite.");
+
+        SqliteConnection? abierta = null;
+        try
+        {
+            abierta = new SqliteConnection(CadenaSoloLectura(ruta));
+            await abierta.OpenAsync(ct);
+            await using var ajustes = abierta.CreateCommand();
+            ajustes.CommandText = "PRAGMA query_only = 1; PRAGMA busy_timeout = 5000;";
+            await ajustes.ExecuteNonQueryAsync(ct);
+            return abierta;
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            if (abierta is not null)
+                await abierta.DisposeAsync();
+            throw new ReplicaDanada(sucursal, ex.Message);
+        }
     }
 
     /// <summary>Cuántos disparadores tiene una base (en una réplica, ninguno).</summary>

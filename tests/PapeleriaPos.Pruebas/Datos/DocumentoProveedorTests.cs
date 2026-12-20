@@ -215,4 +215,80 @@ public class DocumentoProveedorTests
         Assert.Equal([u1, u2], leido.SustituyeA);
         Assert.Null(sinSustitucion.SustituyeA);
     }
+
+    [Fact]
+    public void Del_pdf_total_de_piezas_no_sustituye_el_total_monetario()
+    {
+        var pdf = Pdf(
+            (700, [(40, "CLAVE"), (130, "DESCRIPCION"), (330, "CANT"), (440, "P.UNIT"), (510, "IMPORTE")]),
+            (680, [(40, "A1"), (130, "LAPIZ GRAFITO"), (330, "20"), (440, "5.00"), (510, "100.00")]),
+            (650, [(440, "SUBTOTAL"), (510, "100.00")]),
+            (635, [(440, "IVA 16%"), (510, "16.00")]),
+            (620, [(440, "TOTAL"), (510, "$116.00")]),
+            (605, [(40, "TOTAL DE PIEZAS:"), (160, "20")]));
+
+        var leido = LectorDocumentos.Leer(pdf);
+
+        Assert.Equal(11600, leido.TotalCentavos);
+        Assert.Equal(11600, Assert.Single(leido.Lineas).ImporteCentavos);
+    }
+
+    [Fact]
+    public void Del_pdf_con_subtotal_que_no_cuadra_no_reparte_la_diferencia()
+    {
+        var pdf = Pdf(
+            (700, [(40, "CLAVE"), (130, "DESCRIPCION"), (330, "CANT"), (440, "P.UNIT"), (510, "IMPORTE")]),
+            (680, [(40, "A1"), (130, "LAPIZ GRAFITO"), (330, "20"), (440, "5.00"), (510, "100.00")]),
+            (665, [(40, "A2"), (130, "RENGLON INCOMPLETO")]),
+            (640, [(440, "SUBTOTAL"), (510, "200.00")]),
+            (625, [(440, "IVA 16%"), (510, "32.00")]),
+            (610, [(440, "TOTAL"), (510, "$232.00")]));
+
+        var leido = LectorDocumentos.Leer(pdf);
+
+        Assert.Equal(10000, Assert.Single(leido.Lineas).ImporteCentavos);
+        Assert.Contains(leido.Avisos, a => a.Contains("No se repartió") && a.Contains("faltó leer"));
+    }
+
+    [Fact]
+    public void Del_pdf_sin_subtotal_no_reparte_la_diferencia()
+    {
+        var pdf = Pdf(
+            (700, [(40, "CLAVE"), (130, "DESCRIPCION"), (330, "CANT"), (440, "P.UNIT"), (510, "IMPORTE")]),
+            (680, [(40, "A1"), (130, "LAPIZ GRAFITO"), (330, "20"), (440, "5.00"), (510, "100.00")]),
+            (640, [(440, "TOTAL"), (510, "$232.00")]));
+
+        var leido = LectorDocumentos.Leer(pdf);
+
+        Assert.Equal(10000, Assert.Single(leido.Lineas).ImporteCentavos);
+        Assert.Contains(leido.Avisos, a => a.Contains("no se repartió"));
+    }
+
+    [Fact]
+    public void La_factura_con_retenciones_que_explican_el_total_no_avisa_revisa_los_costos()
+    {
+        var xml = Encoding.UTF8.GetBytes("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0"
+                Serie="F" Folio="99" Fecha="2026-10-07T10:00:00" SubTotal="100.00" Moneda="MXN" Total="106.00" TipoDeComprobante="I">
+              <cfdi:Emisor Rfc="DEC010101AB1" Nombre="DISTRIBUIDORA ESCOLAR DEL CENTRO" RegimenFiscal="601" />
+              <cfdi:Receptor Rfc="XAXX010101000" Nombre="PAPELERIA" UsoCFDI="G01" />
+              <cfdi:Conceptos>
+                <cfdi:Concepto ClaveProdServ="44121701" NoIdentificacion="A1" Cantidad="1" ClaveUnidad="H87" Unidad="PIEZA"
+                    Descripcion="PRODUCTO" ValorUnitario="100" Importe="100.00" ObjetoImp="02">
+                  <cfdi:Impuestos>
+                    <cfdi:Traslados><cfdi:Traslado Base="100.00" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="16.00" /></cfdi:Traslados>
+                    <cfdi:Retenciones><cfdi:Retencion Base="100.00" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.100000" Importe="10.00" /></cfdi:Retenciones>
+                  </cfdi:Impuestos>
+                </cfdi:Concepto>
+              </cfdi:Conceptos>
+              <cfdi:Impuestos TotalImpuestosTrasladados="16.00" TotalImpuestosRetenidos="10.00" />
+              <cfdi:Complemento><tfd:TimbreFiscalDigital Version="1.1" UUID="55555555-5555-5555-5555-555555555555" /></cfdi:Complemento>
+            </cfdi:Comprobante>
+            """);
+
+        var leido = LectorDocumentos.Leer(xml);
+
+        Assert.DoesNotContain(leido.Avisos, a => a.Contains("Revisa los costos"));
+    }
 }

@@ -215,6 +215,7 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         {
             SucursalId = sucursal.Id, Epoca = cabecera.Epoca, Hasta = cabecera.Hasta, FechaUtc = reloj.GetUtcNow().UtcDateTime, Resultado = "",
             Estructura = resumen?.Estructura, Programa = resumen?.Programa,
+            CortaEnEleventa = resumen?.Piloto, CobraEnEleventa = resumen?.CobraEnEleventa,
         };
         return await ContestarAsync(central, sucursal, guardado, await CompararAsync(sucursal.Id, cabecera, resumen, ct), ct);
     }
@@ -683,6 +684,8 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 NuncaComparadoDesdeUtc = EnUtc(nuncaDesde), NuncaComparadoDeMas = vive - nuncaDesde > SinCompararMaximo,
                 ReplicaSinLeerDesdeUtc = EnUtc(sinLeer?.FechaUtc),
                 ReplicaSinLeerDeMas = sinLeer is not null && sinLeer.UltimaUtc - sinLeer.FechaUtc > SinCuadreMaximo,
+                CortaEnEleventa = ultimo?.CortaEnEleventa,
+                CobraEnEleventa = ultimo?.CobraEnEleventa,
             });
         }
         return estados;
@@ -959,6 +962,12 @@ public sealed record EstadoDelCuadre(Guid Sucursal, string Nombre, DateTime? Ult
     /// registro dice en cuál.
     /// </summary>
     public bool DiaSinCompararDeMas { get; init; }
+
+    /// <summary>Si la tienda dijo que corta en eleventa en su último cuadre (nulo si no se sabe).</summary>
+    public bool? CortaEnEleventa { get; init; }
+
+    /// <summary>Si la tienda dijo que cobra en eleventa en su último cuadre (nulo si no lo mandó o no se sabe).</summary>
+    public bool? CobraEnEleventa { get; init; }
 
     /// <summary>Si el latido debe marcar falla por esta sucursal.</summary>
     public bool Falla =>

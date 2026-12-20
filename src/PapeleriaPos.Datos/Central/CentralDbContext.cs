@@ -28,6 +28,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<CuentaDelPanel> Cuentas => Set<CuentaDelPanel>();
     public DbSet<PermisoDelPanel> PermisosDelPanel => Set<PermisoDelPanel>();
     public DbSet<RastroDelPanel> RastroDelPanel => Set<RastroDelPanel>();
+    public DbSet<SesionDelPanel> SesionesDelPanel => Set<SesionDelPanel>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -126,6 +127,16 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             e.Property(r => r.Direccion).IsRequired();
             e.HasIndex(r => r.FechaUtc);
             e.HasIndex(r => r.CuentaId);
+        });
+        modelBuilder.Entity<SesionDelPanel>(e =>
+        {
+            e.ToTable("SesionesDelPanel");
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Direccion).IsRequired();
+            e.HasIndex(s => s.CuentaId);
+            e.HasIndex(s => s.VenceAbsolutoUtc);
+            e.HasOne<CuentaDelPanel>().WithMany().HasForeignKey(s => s.CuentaId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
@@ -332,6 +343,19 @@ public class CuadreDeSucursal
     /// programa; nunca un importe ni una cantidad. Nulo si el día no se comparó.
     /// </summary>
     public string? Dias { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que corta en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.Piloto"/>) en este cuadre.
+    /// Nulo si es un cuadre de antes de P2 o si el resumen no se leyó completo (versión del cuadre más nueva).
+    /// </summary>
+    public bool? CortaEnEleventa { get; set; }
+
+    /// <summary>
+    /// Si la tienda dijo que cobra en eleventa (<see cref="PapeleriaPos.Nucleo.Central.ResumenDelCuadre.CobraEnEleventa"/>) en este
+    /// cuadre. Opcional: nulo si una tienda anterior no lo manda o si es un cuadre de antes de P2; el panel entonces cuenta como si
+    /// cobrara en eleventa.
+    /// </summary>
+    public bool? CobraEnEleventa { get; set; }
 }
 
 /// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
@@ -422,6 +446,27 @@ public class RastroDelPanel
     public DateTime FechaUtc { get; set; }
 
     /// <summary>La dirección desde la que entró (p. ej. IP de NetBird).</summary>
+    public required string Direccion { get; set; }
+}
+
+/// <summary>
+/// Una sesión activa del panel mínimo de solo consulta en <c>central.db</c> (paso P1b): vence a los 30 minutos sin uso y a las
+/// 12 horas aunque se use; se borra al salir, al cambiar la contraseña (las demás sesiones), al apagar/reiniciar la cuenta o desde
+/// <c>central-cuenta</c>.
+/// </summary>
+public class SesionDelPanel
+{
+    public Guid Id { get; set; }
+
+    public int CuentaId { get; set; }
+
+    public DateTime CreadaUtc { get; set; }
+
+    public DateTime UltimaActividadUtc { get; set; }
+
+    public DateTime VenceAbsolutoUtc { get; set; }
+
+    /// <summary>La dirección desde la que se abrió la sesión (p. ej. IP de NetBird).</summary>
     public required string Direccion { get; set; }
 }
 

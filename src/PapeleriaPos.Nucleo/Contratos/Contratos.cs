@@ -1342,8 +1342,12 @@ public sealed record OpcionCatalogoDto(Guid Id, string Nombre);
 /// El precio de menudeo de cada una (centavos, lo que paga el cliente por la unidad: la hoja), para precargar con él lo que se cobra por
 /// hoja de ese papel al elegirlo (el dueño, 2026-11-22). Un servicio de antes no lo manda.
 /// </param>
+/// <param name="DeLaConfiguracion">
+/// Para P en F2, sin departamento de papel (el dueño, 2026-12-02: «limitar la tecla P cuando la sucursal no tiene departamento de papel»): las
+/// variantes son solo los productos de los papeles de la Configuración de esa impresora, no todo el catálogo.
+/// </param>
 public sealed record PapelesDelInventarioDto(IReadOnlyList<string> Departamentos, IReadOnlyList<OpcionCatalogoDto> Variantes,
-    IReadOnlyDictionary<Guid, long>? Precios = null);
+    IReadOnlyDictionary<Guid, long>? Precios = null, bool DeLaConfiguracion = false);
 
 /// <summary>
 /// Lo que cuesta el producto de un papel (el dueño, 2026-11-30: al elegirlo en la Configuración, que se precarguen sus costos): por unidad (la
@@ -1514,7 +1518,8 @@ public sealed record SolicitudOrdenDeCompra(Guid UsuarioId, Guid? OrdenId);
 
 /// <param name="CantidadMilesimas">Paquetes que se abren, en la unidad del paquete.</param>
 /// <param name="CantidadDestinoMilesimas">Piezas que salieron de todos, en la unidad de la pieza.</param>
-public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas);
+/// <param name="Id">Id de la apertura (lo pone la caja): un segundo intento con el mismo Id regresa lo ya abierto sin repetirlo (A13-04).</param>
+public sealed record SolicitudAbrirPaquete(Guid UsuarioId, Guid SucursalId, Guid OrigenId, long CantidadMilesimas, Guid DestinoId, long CantidadDestinoMilesimas, Guid? Id = null);
 
 public sealed record AperturaDto(DateTime FechaLocal, string Origen, decimal Cantidad, string Destino, decimal CantidadDestino, string Usuario);
 

@@ -37,6 +37,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Hoja de estilos estática del panel del central (Central/Panel/panel.css): sin scripts ni estilos inline. -->
+    <EmbeddedResource Include="Central\Panel\panel.css" />
     <!-- Las pruebas abren y cierran el paso a lo que corre a la vez (lo elegido en la búsqueda) para revisar cada orden. -->
     <InternalsVisibleTo Include="PapeleriaPos.Pruebas" />
   </ItemGroup>

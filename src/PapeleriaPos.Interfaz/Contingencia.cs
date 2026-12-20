@@ -804,9 +804,9 @@ public sealed partial class Contingencia
 
     private static TimeSpan Restante(DateTime limite) => limite - DateTime.UtcNow is var falta && falta > TimeSpan.Zero ? falta : TimeSpan.Zero;
 
-    private async Task LatirAsync(CancellationToken ct)
+    internal async Task LatirAsync(CancellationToken ct, TimeSpan? latido = null)
     {
-        using var reloj = new PeriodicTimer(Latido);
+        using var reloj = new PeriodicTimer(latido ?? Latido);
         try
         {
             // La caja de la prueba arranca su propio servicio: hasta que conteste, no se pasa a sin conexión.
@@ -814,7 +814,7 @@ public sealed partial class Contingencia
             {
                 await _conexion.Listo.WaitAsync(ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // Si no arrancó, la pantalla lo dice; el latido sigue intentando.
             }
@@ -824,7 +824,7 @@ public sealed partial class Contingencia
                 {
                     await LatidoAsync();
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     // El latido nunca tumba la caja: lo intenta otra vez en unos segundos.
                 }
@@ -2550,6 +2550,27 @@ public sealed partial class Contingencia
 
     public Task TurnoCerradoEnLineaAsync() => _almacen.EscribirAsync(l => l.Borrar("turno").Borrar("base").LimpiarDiario(), "el turno");
 
+    /// <summary>
+    /// Refresca la cuenta del turno abierto desde el servicio (por ejemplo, al rechazar una transferencia o devolver algo fiado):
+    /// así el corte o el efectivo sin conexión no siguen contando lo rechazado ni dejan lo fiado sin ajustar.
+    /// </summary>
+    public async Task RefrescarTurnoEnLineaAsync(bool refrescarCredito = false)
+    {
+        if (refrescarCredito)
+            _refrescarCredito = true;
+        TurnoDto? turno;
+        try
+        {
+            turno = _almacen.Leer<TurnoDto>("turno");
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return;
+        }
+        if (turno is not null)
+            await TurnoEnLineaAsync(turno);
+    }
+
     public Task CobroEnLineaAsync(Guid turnoId, TicketDto ticket)
     {
         // El último folio de esta caja es el de su serie para sin conexión: en línea sale sin letra (Folios, 2026-11-22), así que el de en
@@ -2603,19 +2624,36 @@ public sealed partial class Contingencia
     }
 
     /// <summary>
-    /// El reembolso sale del efectivo del turno abierto de esta caja; una cancelación deja de contar como venta, y su
-    /// tarjeta, su transferencia y lo fiado dejan de contar en el corte (como en el del servicio, que solo suma las vigentes).
+    /// El reembolso sale del efectivo del turno abierto de esta caja; una cancelación deja de contar como venta, su tarjeta y su
+    /// transferencia dejan de contar en el corte, y lo fiado devuelto (de una cancelación o de una devolución parcial del mismo
+    /// turno) baja la cuenta del corte (como en el servicio).
     /// </summary>
-    public Task DevolucionEnLineaAsync(ComprobanteDevolucionDto d) =>
-        _almacen.EscribirAsync(lote =>
+    public Task DevolucionEnLineaAsync(ComprobanteDevolucionDto d)
+    {
+        if (d.AlCreditoCentavos > 0)
+            _refrescarCredito = true;
+        return _almacen.EscribirAsync(lote =>
         {
             if (lote.Leer<TurnoDto>("turno") is not { } turno)
                 return;
+            long bajaCredito = 0;
+            if (d.AlCreditoCentavos > 0)
+            {
+                if (d.EsCancelacion)
+                    bajaCredito = d.AlCreditoCentavos;
+                else
+                {
+                    var baseCredito = lote.Leer<BaseTurno>("base") is { } b && b.TurnoId == turno.Id ? b.Totales.Credito : 0;
+                    var actual = baseCredito + lote.DiarioCredito(turno.Id);
+                    bajaCredito = Math.Min(d.AlCreditoCentavos, Math.Max(0, actual));
+                }
+            }
             lote.Anotar(new AnotacionDiario(Ids.Nuevo(), turno.Id, Ventas: d.EsCancelacion ? -1 : 0, Devoluciones: d.ReembolsoEfectivoCentavos,
                 Cancelaciones: d.EsCancelacion ? 1 : 0, Redondeo: -d.RedondeoCentavos,
                 Tarjeta: d.EsCancelacion ? -d.TarjetaCentavos : 0, Transferencia: d.EsCancelacion ? -d.TransferenciaCentavos : 0,
-                Credito: d.EsCancelacion ? -d.AlCreditoCentavos : 0));
+                Credito: -bajaCredito));
         }, "una devolución");
+    }
 
     /// <summary>Un abono recibido en línea entra a la cuenta del turno: en efectivo suma al esperado.</summary>
     public Task AbonoEnLineaAsync(Guid turnoId, ComprobanteAbonoDto c)
