@@ -228,7 +228,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                         x.UltimaCompraUtc is { } u ? HoraMexico.ALocal(u) : null)).ToList(),
                     deEleventa.Contains(v.Id), new MinimoYMaximoDto(v.InventarioMinimo?.Milesimas, v.InventarioMaximo?.Milesimas),
                     ultimos.TryGetValue(v.Id, out var ultimo) ? ultimo : null,
-                    NombreEnEleventa: !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null,
+                    NombreEnEleventa: lecturaDeEleventa && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null,
                     EnEleventa: enEleventa.Contains(v.Id),
                     AltaIntentada: v.HoraDelAltaUtc is not null);
             }).ToList(),

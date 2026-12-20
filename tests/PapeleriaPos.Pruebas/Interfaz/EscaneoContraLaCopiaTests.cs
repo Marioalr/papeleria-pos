@@ -135,7 +135,7 @@ public sealed class EscaneoContraLaCopiaTests(ServicioDePrueba servicio) : IClas
     }
 
     [Fact]
-    public async Task Si_la_principal_dice_que_no_existe_ofrece_darlo_de_alta_o_el_articulo_comun()
+    public async Task Si_la_principal_dice_que_no_existe_ofrece_el_articulo_comun_y_no_el_alta_rapida()
     {
         await using var v = await AbrirAsync();
 
@@ -143,7 +143,8 @@ public sealed class EscaneoContraLaCopiaTests(ServicioDePrueba servicio) : IClas
         await v.Pantalla.EsperarAsync(t => t.Contains("No existe «9900000000204». Revisa el código o elige:"), "el aviso de que no existe");
 
         Assert.Empty(await RenglonesAsync(v.Pantalla));
-        Assert.NotNull(await v.Pantalla.BotonAsync("Darlo de alta aquí"));
+        // Terminar el puente, sección 3.2 (PR 5): «Darlo de alta aquí» salió de la venta; solo queda el artículo común.
+        Assert.DoesNotContain("Darlo de alta aquí", await v.Pantalla.TextoAsync());
         Assert.NotNull(await v.Pantalla.BotonAsync("Venderlo como artículo común"));
         Assert.Null(v.Contingencia.Foto!.PorCodigo("9900000000204"));
     }

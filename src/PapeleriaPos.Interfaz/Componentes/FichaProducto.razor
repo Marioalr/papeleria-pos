@@ -117,7 +117,7 @@ else
                         <span class="nota">Renombrado aquí: ya no toma las correcciones de nombre que le hagas en eleventa.</span>
                     }
                 }
-                else if (!varias && _enElPiloto is not null && !v0.EnEleventa && !v0.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+                else if (!varias && _esPiloto && !v0.EnEleventa && !v0.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
                 {
                     <label class="ficha-et" for="ficha-nombre-en-eleventa" style="margin-top:.35rem">Nombre en eleventa</label>
                     <input id="ficha-nombre-en-eleventa" value="@NombreEnEleventaMostrado(p, v0)"
@@ -408,7 +408,7 @@ else
                                         @Candado
                                     }</span>
                             }
-                            else if (_enElPiloto is not null && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+                            else if (_esPiloto && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
                             {
                                 <span class="ficha-v-nota">
                                     <label for="var-en-eleventa-@n">Nombre en eleventa</label>
@@ -733,6 +733,7 @@ else
 
     /// <summary>En el piloto, lo que dice la página de Departamentos (los departamentos son de aquí).</summary>
     private string? _enElPiloto;
+    private bool _esPiloto;
 
     /// <summary>Los que se crearon desde esta ficha: se ofrecen aunque <see cref="Opciones"/> no los traiga todavía.</summary>
     private readonly List<OpcionCatalogoDto> _creados = [];
@@ -845,16 +846,18 @@ else
     /// </summary>
     private async Task PilotoAsync()
     {
-        if (!PuedeEditar || !PuedeAgregarInventario)
+        if (!PuedeEditar)
             return;
         try
         {
             // Con el interruptor con eleventa prendido, «¿Cuántas hay?» sí va (como «Agregar inventario», y a eleventa).
             var piloto = await Cliente.TrastiendaEnElPilotoAsync();
+            _esPiloto = piloto.Inventario is not null || piloto.Productos is not null;
             _inventarioEnEleventa = piloto.SeRecibeAqui ? null : piloto.Inventario;
         }
         catch (ErrorCaja)
         {
+            _esPiloto = false;
             _inventarioEnEleventa = null;
         }
         _pilotoSabido = true;
@@ -1962,7 +1965,7 @@ else
                 }
             }
             string? nombreEnEleventaEnviar = null;
-            if (_enElPiloto is not null && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
+            if (_esPiloto && !v.EnEleventa && !v.AltaIntentada && p.Tipo == TipoProducto.Mercancia)
             {
                 var candidato = NombreEnEleventaMostrado(p, v).Trim();
                 if (candidato.Length > 255)

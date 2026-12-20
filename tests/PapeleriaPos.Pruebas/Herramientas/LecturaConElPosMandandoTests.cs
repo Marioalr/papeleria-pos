@@ -260,7 +260,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Lo_que_ya_existia_solo_aqui_no_se_da_de_alta_al_editarlo_ni_al_recibirlo_y_su_existencia_sigue()
+    public async Task Lo_que_ya_existia_solo_aqui_se_da_de_alta_al_editarlo_y_al_recibirlo_y_su_existencia_sigue()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
         // Solo aquí, con existencia, desde antes de mandar el POS.
@@ -269,15 +269,17 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         {
             db.Existencias.Add(new Existencia { SucursalId = (await db.Sucursales.FirstAsync()).Id, VarianteId = lapiz, Cantidad = Cantidad.Piezas(7) });
             await db.SaveChangesAsync();
-            // Se edita con el POS mandando, y se recibe: no entra nada a la bandeja. Su alta, con su existencia inicial, es del PR 5 del
-            // puente (respuesta 2 de la revisora): un alta en cero haría que la lectura borrara lo que solo está aquí.
+            // Terminar el puente, secciones 3.2 y 3.4 (PR 5): al editarlo entra su alta a la bandeja (con su existencia inicial, para que la
+            // lectura siguiente no borre lo que solo está aquí) y detrás su recepción.
             (await db.Precios.SingleAsync(p => p.VarianteId == lapiz)).PrecioCentavos = 900;
             await db.SaveChangesAsync();
             var entrada = await EntradaAsync(db, lapiz, 3);
-            Assert.Null(await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(await db.Variantes.SingleAsync(v => v.Id == lapiz), Cantidad.Piezas(3), 1500)], Ahora));
+            Assert.NotNull(await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(await db.Variantes.SingleAsync(v => v.Id == lapiz), Cantidad.Piezas(3), 1500)], Ahora));
             (await db.Existencias.SingleAsync(x => x.VarianteId == lapiz)).Cantidad = Cantidad.Piezas(10);
             await db.SaveChangesAsync();
-            Assert.Empty(await db.EnviosAEleventa.ToListAsync());
+            var envios = await db.EnviosAEleventa.AsNoTracking().ToListAsync();
+            Assert.Contains(envios, e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId == lapiz && e.Estado == EstadoEnvioEleventa.Pendiente);
+            Assert.Contains(envios, e => e.Tipo == TipoEnvioEleventa.Recepcion && e.Estado == EstadoEnvioEleventa.Pendiente);
         }
 
         // Una lectura: eleventa no lo tiene, y su existencia de aquí sigue igual.
@@ -285,7 +287,6 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 
         await using var lectura = _base.Contexto();
         Assert.Equal(Cantidad.Piezas(10), (await lectura.Existencias.SingleAsync(x => x.VarianteId == lapiz)).Cantidad);
-        Assert.Empty(await lectura.EnviosAEleventa.ToListAsync());
     }
 
     [Fact]
