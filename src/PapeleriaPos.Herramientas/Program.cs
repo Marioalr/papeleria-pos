@@ -899,6 +899,15 @@ static string? PedirOculto(string pregunta) => PinUsuario.LeerSinVerse(pregunta)
 
 static async Task<int> PrepararPruebaAsync(string[] args)
 {
+    if (args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("-h", StringComparer.OrdinalIgnoreCase))
+    {
+        Console.WriteLine("""
+            preparar-prueba [--salida prueba.db] [--ejemplos Ejemplos] [--reemplazar]
+                La base de la prueba con una persona real: la papelería ficticia con la caja y los usuarios de prueba,
+                un chat de Telegram simulado, impresiones por cobrar, y una factura XML y una nota PDF de ejemplo.
+            """);
+        return 0;
+    }
     var salida = Opcion(args, "--salida") ?? "prueba.db";
     var ejemplos = Opcion(args, "--ejemplos") ?? "Ejemplos";
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(salida))!);

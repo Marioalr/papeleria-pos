@@ -17,6 +17,7 @@ namespace PapeleriaPos.Datos;
 public sealed class RegistroConteoCiclico(PosDbContext db, bool lecturaDeEleventa = false)
 {
     private const int DiasDeVenta = 90;
+    private static readonly SemaphoreSlim CandadoAlArmar = new(1, 1);
 
     private DateTime Ahora => db.Reloj.GetUtcNow().UtcDateTime;
 
@@ -77,20 +78,36 @@ public sealed class RegistroConteoCiclico(PosDbContext db, bool lecturaDeElevent
             return existente;
 
         var elegidos = SeleccionConteo.Elegir(await CandidatosAsync(sucursalId, ct));
-        var conteo = new ConteoCiclico { SucursalId = sucursalId, Fecha = hoy, CreadoUtc = Ahora };
-        conteo.Renglones.AddRange(elegidos.Select((v, i) => new ConteoCiclicoRenglon { ConteoId = conteo.Id, Orden = i + 1, VarianteId = v }));
-        db.ConteosCiclicos.Add(conteo);
+        await CandadoAlArmar.WaitAsync(ct);
         try
         {
-            await db.SaveChangesAsync(ct);
+            await using var transaccion = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+            if (db.Database.IsSqlite())
+                await db.Database.ExecuteSqlRawAsync("UPDATE ConteosCiclicos SET CreadoUtc = CreadoUtc WHERE 0 = 1;", ct);
+            if (await db.ConteosCiclicos.Include(c => c.Renglones).SingleOrDefaultAsync(c => c.SucursalId == sucursalId && c.Fecha == hoy, ct) is { } yaArmado)
+                return yaArmado;
+
+            var conteo = new ConteoCiclico { SucursalId = sucursalId, Fecha = hoy, CreadoUtc = Ahora };
+            conteo.Renglones.AddRange(elegidos.Select((v, i) => new ConteoCiclicoRenglon { ConteoId = conteo.Id, Orden = i + 1, VarianteId = v }));
+            db.ConteosCiclicos.Add(conteo);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                if (transaccion is not null)
+                    await transaccion.CommitAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                // Otra instancia lo armó al mismo tiempo: vale el suyo.
+                db.ChangeTracker.Clear();
+                return await db.ConteosCiclicos.Include(c => c.Renglones).SingleAsync(c => c.SucursalId == sucursalId && c.Fecha == hoy, ct);
+            }
+            return conteo;
         }
-        catch (DbUpdateException)
+        finally
         {
-            // Otra caja lo armó al mismo tiempo: vale el suyo.
-            db.ChangeTracker.Clear();
-            return await db.ConteosCiclicos.Include(c => c.Renglones).SingleAsync(c => c.SucursalId == sucursalId && c.Fecha == hoy, ct);
+            CandadoAlArmar.Release();
         }
-        return conteo;
     }
 
     /// <summary>Lo que pesa cada producto de inventario activo en la sucursal: su valor, lo vendido en 90 días y cuándo se contó.</summary>

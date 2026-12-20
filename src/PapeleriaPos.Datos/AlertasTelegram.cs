@@ -231,15 +231,17 @@ public static class AlertasTelegram
 
     private static string ClaveVencido(Guid cargoId) => $"vencido:{cargoId}";
 
-    /// <summary>Después de un corte Z: si ya no queda turno abierto en la sucursal, sale el resumen del día. Quien llama guarda.</summary>
-    public static async Task ResumenSiEsElUltimoAsync(PosDbContext db, Corte corte, Guid sucursalId, CancellationToken ct = default)
+    /// <summary>Después de un corte Z: si Telegram está configurado con resumen diario y ya no queda turno abierto en la sucursal, sale el resumen del día. Quien llama guarda si regresa true.</summary>
+    public static async Task<bool> ResumenSiEsElUltimoAsync(PosDbContext db, Corte corte, Guid sucursalId, CancellationToken ct = default)
     {
+        var chats = Chats(db);
+        if (chats.Count == 0 || !Configuracion(db, sucursalId).Avisa(TipoAlerta.ResumenDiario))
+            return false;
         if (await db.Turnos.AnyAsync(t => t.SucursalId == sucursalId && t.CerradoUtc == null && t.Id != corte.TurnoId, ct))
-            return;
-        if (!Configuracion(db, sucursalId).Avisa(TipoAlerta.ResumenDiario))
-            return;
+            return false;
         var texto = await ResumenAsync(db, sucursalId, DateOnly.FromDateTime(HoraMexico.ALocal(corte.FechaUtc)), ct);
-        Agregar(db, Chats(db), TipoAlerta.ResumenDiario, texto, ClaveResumen(corte.Id));
+        Agregar(db, chats, TipoAlerta.ResumenDiario, texto, ClaveResumen(corte.Id));
+        return true;
     }
 
     /// <summary>
