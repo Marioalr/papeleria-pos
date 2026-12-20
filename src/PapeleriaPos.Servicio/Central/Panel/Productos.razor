@@ -1,0 +1,153 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo.Contratos
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Productos · @Estado.Nombre</h1>
+            <a id="productos-volver-sucursal" href="@($"/sucursal/{Estado.SucursalId:D}")" class="liga-compacta">Volver a la sucursal</a>
+        </div>
+
+        <AlDia Estado="@Estado" />
+
+        @if (!Estado.PuedeAbrirConsultas)
+        {
+            <p class="nota">Las consultas de esta sucursal todavía no se pueden abrir.</p>
+        }
+        else
+        {
+            <form method="get" action="@($"/sucursal/{Estado.SucursalId:D}/productos")" class="formulario-busqueda" role="search">
+                <label for="producto-buscar" class="solo-lector">Buscar por nombre, marca o código</label>
+                <input id="producto-buscar"
+                       name="q"
+                       type="search"
+                       value="@Consulta"
+                       placeholder="Nombre, marca o código…"
+                       autocomplete="off"
+                       accesskey="/"
+                       autofocus />
+                <button id="producto-buscar-btn" type="submit" class="boton principal">Buscar</button>
+            </form>
+
+            @if (Resultado is null || Resultado.Productos.Count == 0)
+            {
+                <p class="nota">
+                    @if (string.IsNullOrWhiteSpace(Consulta))
+                    {
+                        <span>Todavía no hay productos activos en la copia de esta sucursal.</span>
+                    }
+                    else
+                    {
+                        <span>No se encontraron productos para «@Consulta».</span>
+                    }
+                </p>
+            }
+            else
+            {
+                <p class="nota resumen-busqueda">
+                    @if (string.IsNullOrWhiteSpace(Consulta))
+                    {
+                        <span>Página @Resultado.Pagina · @Resultado.Productos.Count producto@(Resultado.Productos.Count == 1 ? "" : "s")</span>
+                    }
+                    else
+                    {
+                        <span>Resultados para «@Consulta» · página @Resultado.Pagina · @Resultado.Productos.Count producto@(Resultado.Productos.Count == 1 ? "" : "s")</span>
+                    }
+                    @if (Resultado.Truncado)
+                    {
+                        <span> · Se muestran los primeros @ProductosDelPanel.TopeTotalResultados. Afina la búsqueda.</span>
+                    }
+                </p>
+
+                <ul class="lista-productos">
+                    @for (var i = 0; i < Resultado.Productos.Count; i++)
+                    {
+                        var item = Resultado.Productos[i];
+                        var urlFicha = UrlFicha(item.ProductoId);
+                        <li class="item-producto">
+                            <div class="producto-principal">
+                                <a id="@($"producto-item-{i}")" href="@urlFicha" class="producto-nombre">@item.Nombre</a>
+                                <p class="producto-meta">
+                                    <span>@item.Departamento</span>
+                                    @if (!string.IsNullOrWhiteSpace(item.Marca))
+                                    {
+                                        <span> · @item.Marca</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.Codigo))
+                                    {
+                                        <span> · @item.Codigo</span>
+                                    }
+                                    @if (item.Variantes > 1)
+                                    {
+                                        <span> · @item.Variantes variantes</span>
+                                    }
+                                </p>
+                            </div>
+                            <div class="producto-numeros">
+                                <span class="producto-precio">@FormatearPrecio(item.PrecioCentavos)</span>
+                                <span class="producto-existencia">Existencia: @FormatearCantidad(item.Existencia)</span>
+                            </div>
+                        </li>
+                    }
+                </ul>
+
+                @if (Resultado.Pagina > 1 || (Resultado.HayMas && !Resultado.Truncado))
+                {
+                    <nav class="paginacion-panel" aria-label="Páginas de resultados">
+                        @if (Resultado.Pagina > 1)
+                        {
+                            <a id="productos-pagina-anterior" href="@UrlPagina(Resultado.Pagina - 1)" class="boton secundario">Anterior</a>
+                        }
+                        @if (Resultado.HayMas && !Resultado.Truncado)
+                        {
+                            <a id="productos-pagina-siguiente" href="@UrlPagina(Resultado.Pagina + 1)" class="boton secundario">Siguiente</a>
+                        }
+                    </nav>
+                }
+            }
+        }
+    </section>
+</Plantilla>
+
+@code {
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public string Consulta { get; set; } = "";
+    [Parameter] public ResultadoBusquedaProductosPanel? Resultado { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private string Titulo => $"Productos · {Estado.Nombre} · Panel del central";
+
+    private string UrlPagina(int pagina)
+    {
+        var baseUrl = $"/sucursal/{Estado.SucursalId:D}/productos";
+        var parametros = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Consulta))
+            parametros.Add($"q={Uri.EscapeDataString(Consulta)}");
+        if (pagina > 1)
+            parametros.Add($"p={pagina.ToString(CultureInfo.InvariantCulture)}");
+        return parametros.Count == 0 ? baseUrl : $"{baseUrl}?{string.Join("&", parametros)}";
+    }
+
+    private string UrlFicha(Guid productoId)
+    {
+        var baseUrl = $"/sucursal/{Estado.SucursalId:D}/productos/{productoId:D}";
+        var parametros = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Consulta))
+            parametros.Add($"q={Uri.EscapeDataString(Consulta)}");
+        if (Resultado is { Pagina: > 1 } r)
+            parametros.Add($"p={r.Pagina.ToString(CultureInfo.InvariantCulture)}");
+        return parametros.Count == 0 ? baseUrl : $"{baseUrl}?{string.Join("&", parametros)}";
+    }
+
+    private static string FormatearPrecio(long? centavos) =>
+        centavos is { } c ? (c / 100m).ToString("C2", EsMx) : "—";
+
+    private static string FormatearCantidad(decimal? cantidad) =>
+        cantidad is { } n ? n.ToString("0.###", EsMx) : "—";
+}
