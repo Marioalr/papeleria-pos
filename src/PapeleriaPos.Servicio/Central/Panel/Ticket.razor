@@ -1,0 +1,163 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Ticket @Detalle.Venta.Folio</h1>
+            <a id="panel-volver-periodo"
+               href="@($"/sucursal/{Estado.SucursalId:D}/ventas/periodo?desde={Detalle.Venta.FechaLocal:yyyy-MM-dd}&hasta={Detalle.Venta.FechaLocal:yyyy-MM-dd}")"
+               class="liga-compacta"
+               autofocus>Volver a ventas</a>
+        </div>
+
+        <AlDia Estado="@Estado" />
+
+        <div class="cuadricula-kpi">
+            <div class="kpi">
+                <span class="kpi-etiqueta">Fecha y hora</span>
+                <strong class="kpi-valor-chico">@Detalle.Venta.FechaLocal.ToString("dd/MM/yyyy HH:mm", EsMx)</strong>
+            </div>
+            <div class="kpi">
+                <span class="kpi-etiqueta">Caja</span>
+                <strong class="kpi-valor-chico">@Detalle.Venta.Caja</strong>
+            </div>
+            <div class="kpi">
+                <span class="kpi-etiqueta">Cajero</span>
+                <strong class="kpi-valor-chico">@Detalle.Venta.Cajero</strong>
+            </div>
+            <div class="kpi">
+                <span class="kpi-etiqueta">Total</span>
+                <strong class="kpi-valor">@VentasDelPanel.Pesos(Detalle.Venta.TotalCentavos)</strong>
+            </div>
+        </div>
+
+        @if (Detalle.Venta.Cancelada)
+        {
+            <p class="aviso-error">Ticket cancelado.</p>
+        }
+        else if (Detalle.Venta.DevueltaCompleta)
+        {
+            <p class="franja-al-dia aviso">Ticket devuelto completo (@VentasDelPanel.Pesos(Detalle.Venta.DevueltoCentavos)).</p>
+        }
+        else if (Detalle.Venta.DevueltoCentavos > 0)
+        {
+            <p class="franja-al-dia aviso">Tiene devolución parcial (@VentasDelPanel.Pesos(Detalle.Venta.DevueltoCentavos)).</p>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(Detalle.Nota))
+        {
+            <p class="nota"><strong>Nota:</strong> @Detalle.Nota</p>
+        }
+
+        <section class="bloque-panel" aria-labelledby="titulo-renglones">
+            <h2 id="titulo-renglones" class="subtitulo-bloque">Renglones</h2>
+            <div class="tabla-envoltorio">
+                <table class="tabla-panel">
+                    <thead>
+                        <tr>
+                            <th>Producto</th>
+                            <th class="num">Cant.</th>
+                            <th class="num">Precio</th>
+                            <th class="num">Importe</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in Detalle.Lineas)
+                        {
+                            <tr>
+                                <td>
+                                    @l.Descripcion
+                                    @if (l.DescuentoCentavos > 0)
+                                    {
+                                        <span class="detalle-renglon">Descuento: −@VentasDelPanel.Pesos(l.DescuentoCentavos)</span>
+                                    }
+                                    @if (l.CantidadDevueltaMilesimas > 0)
+                                    {
+                                        <span class="detalle-renglon">Devuelto: @VentasDelPanel.CantidadTexto(l.CantidadDevueltaMilesimas, l.Unidad)</span>
+                                    }
+                                </td>
+                                <td class="num">@VentasDelPanel.CantidadTexto(l.CantidadMilesimas, l.Unidad)</td>
+                                <td class="num">@VentasDelPanel.Pesos(l.PrecioCentavos)</td>
+                                <td class="num">@VentasDelPanel.Pesos(l.ImporteCentavos)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        @if (Detalle.Cobros.Count > 0)
+        {
+            <section class="bloque-panel" aria-labelledby="titulo-cobros">
+                <h2 id="titulo-cobros" class="subtitulo-bloque">Cobros</h2>
+                <div class="tabla-envoltorio">
+                    <table class="tabla-panel">
+                        <thead>
+                            <tr>
+                                <th>Forma</th>
+                                <th class="num">Monto</th>
+                                <th class="num">Cambio</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in Detalle.Cobros)
+                            {
+                                <tr>
+                                    <td>@VentasDelPanel.NombreForma(c.Forma)</td>
+                                    <td class="num">@VentasDelPanel.Pesos(c.MontoCentavos)</td>
+                                    <td class="num">@(c.CambioCentavos > 0 ? VentasDelPanel.Pesos(c.CambioCentavos) : "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        }
+
+        @if (Detalle.Devoluciones.Count > 0)
+        {
+            <section class="bloque-panel" aria-labelledby="titulo-devs">
+                <h2 id="titulo-devs" class="subtitulo-bloque">Devoluciones y cancelaciones</h2>
+                <div class="tabla-envoltorio">
+                    <table class="tabla-panel">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Quien</th>
+                                <th>Motivo</th>
+                                <th class="num">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var d in Detalle.Devoluciones)
+                            {
+                                <tr>
+                                    <td>@d.FechaLocal.ToString("dd/MM/yyyy HH:mm", EsMx)</td>
+                                    <td>@(d.EsCancelacion ? "Cancelación" : "Devolución")</td>
+                                    <td>@d.Quien</td>
+                                    <td>@d.Motivo</td>
+                                    <td class="num">@VentasDelPanel.Pesos(d.TotalCentavos)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        }
+    </section>
+</Plantilla>
+
+@code {
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter, EditorRequired] public TicketDelPanel Detalle { get; set; } = default!;
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    private string Titulo => $"Ticket {Detalle.Venta.Folio} · {Estado.Nombre} · Panel del central";
+}

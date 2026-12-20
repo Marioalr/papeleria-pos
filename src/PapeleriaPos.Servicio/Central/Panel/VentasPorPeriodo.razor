@@ -1,0 +1,195 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using PapeleriaPos.Datos.Central
+@using PapeleriaPos.Nucleo.Contratos
+
+<Plantilla Titulo="@Titulo" Cuenta="@Cuenta" TokenNombre="@TokenNombre" TokenValor="@TokenValor">
+    <section class="tarjeta tarjeta-ancha">
+        <div class="encabezado-sucursal">
+            <h1>Ventas por período · @Estado.Nombre</h1>
+            <a id="panel-volver-sucursal" href="@($"/sucursal/{Estado.SucursalId:D}")" class="liga-compacta">Resumen</a>
+        </div>
+
+        <nav class="pestanas-panel" aria-label="Consultas de @Estado.Nombre">
+            <a href="@($"/sucursal/{Estado.SucursalId:D}/ventas")" class="pestana">Resumen</a>
+            <a href="@($"/sucursal/{Estado.SucursalId:D}/ventas/periodo")" class="pestana activa" aria-current="page">Por período</a>
+        </nav>
+
+        <AlDia Estado="@Estado" />
+
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <p class="aviso-error" role="alert">@Error</p>
+        }
+
+        <form method="get" action="@($"/sucursal/{Estado.SucursalId:D}/ventas/periodo")" class="barra-filtros">
+            <div class="campo-filtro">
+                <label for="periodo-desde">Desde</label>
+                <input id="periodo-desde"
+                       type="date"
+                       name="desde"
+                       value="@DesdeInput"
+                       class="control-filtro"
+                       autofocus />
+            </div>
+            <div class="campo-filtro">
+                <label for="periodo-hasta">Hasta</label>
+                <input id="periodo-hasta"
+                       type="date"
+                       name="hasta"
+                       value="@HastaInput"
+                       class="control-filtro" />
+            </div>
+            @if (Resultado is { Ventas.Cajas.Count: > 1 } resCajas)
+            {
+                <div class="campo-filtro">
+                    <label for="periodo-caja">Caja</label>
+                    <select id="periodo-caja" name="caja" class="control-filtro">
+                        <option value="">Todas</option>
+                        @foreach (var c in resCajas.Ventas.Cajas)
+                        {
+                            <option value="@c.Id.ToString("D")" selected="@(resCajas.Ventas.CajaId == c.Id)">@c.Nombre</option>
+                        }
+                    </select>
+                </div>
+            }
+            <button id="periodo-ver" type="submit" class="boton principal">Buscar</button>
+        </form>
+
+        @if (Resultado is { } res)
+        {
+            var v = res.Ventas;
+            if (!string.IsNullOrEmpty(res.MensajeHistorial))
+            {
+                <p class="franja-al-dia aviso" role="status">@res.MensajeHistorial</p>
+            }
+            @if (v.DelHistorialTickets > 0)
+            {
+                <p class="nota">
+                    En eleventa: @v.DelHistorialTickets.ToString("N0", EsMx) tickets por @VentasDelPanel.Pesos(v.DelHistorialCentavos)
+                    (no se listan uno por uno porque no traen caja, cajero ni forma de pago).
+                </p>
+            }
+
+            <section class="bloque-panel" aria-labelledby="titulo-resumen-periodo">
+                <h2 id="titulo-resumen-periodo" class="subtitulo-bloque">
+                    Totales del POS · @(v.Desde == v.Hasta ? v.Desde.ToString("dd/MM/yyyy", EsMx) : $"{v.Desde:dd/MM/yyyy} al {v.Hasta:dd/MM/yyyy}")
+                </h2>
+                <div class="cuadricula-kpi">
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Venta neta</span>
+                        <strong class="kpi-valor">@VentasDelPanel.Pesos(v.Totales.VentaCentavos)</strong>
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Tickets</span>
+                        <strong class="kpi-valor">@v.Totales.Tickets.ToString("N0", EsMx)</strong>
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Devuelto</span>
+                        <strong class="kpi-valor">@VentasDelPanel.Pesos(v.Totales.DevueltoCentavos)</strong>
+                    </div>
+                    <div class="kpi">
+                        <span class="kpi-etiqueta">Cancelados</span>
+                        <strong class="kpi-valor">@v.Totales.Cancelados.ToString("N0", EsMx)</strong>
+                        <span class="kpi-detalle">@VentasDelPanel.Pesos(v.Totales.CanceladosCentavos)</span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="bloque-panel" aria-labelledby="titulo-tickets">
+                <h2 id="titulo-tickets" class="subtitulo-bloque">Tickets (@v.Total.ToString("N0", EsMx))</h2>
+                @if (v.Ventas.Count == 0)
+                {
+                    <p class="nota">No hay tickets del POS en estos días.</p>
+                }
+                else
+                {
+                    <div class="tabla-envoltorio">
+                        <table class="tabla-panel">
+                            <thead>
+                                <tr>
+                                    <th>Folio</th>
+                                    <th>Hora</th>
+                                    <th>Caja</th>
+                                    <th>Cajero</th>
+                                    <th>Estado</th>
+                                    <th class="num">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var t in v.Ventas)
+                                {
+                                    <tr>
+                                        <td>
+                                            <a href="@($"/sucursal/{Estado.SucursalId:D}/ventas/{t.Id:D}")" class="liga-tabla">@t.Folio</a>
+                                        </td>
+                                        <td>@t.FechaLocal.ToString("dd/MM HH:mm", EsMx)</td>
+                                        <td>@t.Caja</td>
+                                        <td>@t.Cajero</td>
+                                        <td>@EstadoTicket(t)</td>
+                                        <td class="num">@VentasDelPanel.Pesos(t.TotalCentavos)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (TotalPaginas(v) > 1)
+                    {
+                        <nav class="paginacion-panel" aria-label="Páginas de tickets">
+                            @if (v.Pagina > 0)
+                            {
+                                <a href="@UrlPagina(v, v.Pagina - 1)" class="boton secundario">Anterior</a>
+                            }
+                            <span class="paginacion-texto">Página @(v.Pagina + 1) de @TotalPaginas(v)</span>
+                            @if (v.Pagina + 1 < TotalPaginas(v))
+                            {
+                                <a href="@UrlPagina(v, v.Pagina + 1)" class="boton secundario">Siguiente</a>
+                            }
+                        </nav>
+                    }
+                }
+            </section>
+        }
+    </section>
+</Plantilla>
+
+@code {
+    [Parameter, EditorRequired] public string Cuenta { get; set; } = "";
+    [Parameter, EditorRequired] public QueTanAlDiaDeSucursal Estado { get; set; } = default!;
+    [Parameter] public DateOnly? Desde { get; set; }
+    [Parameter] public DateOnly? Hasta { get; set; }
+    [Parameter] public VentasPorPeriodoDelPanel? Resultado { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string TokenNombre { get; set; } = "__RequestVerificationToken";
+    [Parameter] public string? TokenValor { get; set; }
+
+    private static readonly CultureInfo EsMx = CultureInfo.GetCultureInfo("es-MX");
+
+    private string Titulo => $"Ventas por período · {Estado.Nombre} · Panel del central";
+
+    private string DesdeInput => (Desde ?? Resultado?.Ventas.Desde)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+    private string HastaInput => (Hasta ?? Resultado?.Ventas.Hasta)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+
+    private static int TotalPaginas(VentasPorPeriodoDto v) =>
+        v.Tamano <= 0 ? 1 : Math.Max(1, (int)Math.Ceiling(v.Total / (double)v.Tamano));
+
+    private string UrlPagina(VentasPorPeriodoDto v, int pagina)
+    {
+        var qs = $"desde={v.Desde:yyyy-MM-dd}&hasta={v.Hasta:yyyy-MM-dd}&pagina={pagina}";
+        if (v.CajaId is { } c)
+            qs += $"&caja={c:D}";
+        return $"/sucursal/{Estado.SucursalId:D}/ventas/periodo?{qs}";
+    }
+
+    private static string EstadoTicket(VentaDeUnDiaDto t)
+    {
+        if (t.Cancelada)
+            return "Cancelada";
+        if (t.DevueltaCompleta)
+            return "Devuelta";
+        if (t.DevueltoCentavos > 0)
+            return "Devolución parcial";
+        return t.Formas.Count > 0 ? string.Join(", ", t.Formas.Select(VentasDelPanel.NombreForma)) : "Pagada";
+    }
+}
