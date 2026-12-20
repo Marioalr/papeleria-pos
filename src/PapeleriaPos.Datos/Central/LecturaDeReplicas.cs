@@ -24,8 +24,9 @@ public sealed class LecturaDeReplicas
     private readonly ReplicasDelCentral _replicas;
     private readonly SemaphoreSlim _cupo;
     private readonly TimeSpan _tope;
+    private readonly TimeProvider _reloj;
 
-    public LecturaDeReplicas(ReplicasDelCentral replicas, int concurrencia = ConcurrenciaMaxima, TimeSpan? tope = null)
+    public LecturaDeReplicas(ReplicasDelCentral replicas, int concurrencia = ConcurrenciaMaxima, TimeSpan? tope = null, TimeProvider? reloj = null)
     {
         ArgumentNullException.ThrowIfNull(replicas);
         if (concurrencia <= 0)
@@ -36,6 +37,7 @@ public sealed class LecturaDeReplicas
         _replicas = replicas;
         _cupo = new SemaphoreSlim(concurrencia, concurrencia);
         _tope = tope ?? TopeConsulta;
+        _reloj = reloj ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -52,7 +54,7 @@ public sealed class LecturaDeReplicas
         return await ConCupoAsync(pase.SucursalId, async (conexion, topeCt) =>
         {
             var opciones = new DbContextOptionsBuilder<PosDbContext>().UseSqlite(conexion).Options;
-            await using var db = new PosDbContext(opciones);
+            await using var db = new PosDbContext(opciones) { Reloj = _reloj };
             db.Database.SetCommandTimeout(Math.Max(1, (int)Math.Ceiling(_tope.TotalSeconds)));
             return await ReportesDeVentas.EnUnMismoMomentoAsync(db, () => consulta(db, topeCt), topeCt);
         }, ct);

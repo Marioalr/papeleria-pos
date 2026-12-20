@@ -111,7 +111,11 @@ public static class PanelDelCentral
             p.GetRequiredService<TimeProvider>(),
             registro: p.GetRequiredService<ILogger<ReplicasDelCentral>>()));
         builder.Services.TryAddSingleton(p => new LecturaDeReplicas(
-            p.GetRequiredService<ReplicasDelCentral>()));
+            p.GetRequiredService<ReplicasDelCentral>(),
+            reloj: p.GetRequiredService<TimeProvider>()));
+        builder.Services.TryAddSingleton(p => new CortesDelPanel(
+            p.GetRequiredService<LecturaDeReplicas>(),
+            p.GetRequiredService<TimeProvider>()));
         builder.Services.TryAddSingleton(p => new QueTanAlDia(
             carpeta,
             p.GetRequiredService<ReplicasDelCentral>(),
@@ -220,6 +224,160 @@ public static class PanelDelCentral
                 [nameof(Inicio.TokenNombre)] = ficha.FormFieldName,
                 [nameof(Inicio.TokenValor)] = ficha.RequestToken,
             });
+        });
+
+        app.MapGet("/sucursal/{id:guid}/corte-del-dia", [Authorize] async (
+            Guid id,
+            string? fecha,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            CortesDelPanel cortes,
+            IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+
+            var hoy = cortes.Hoy;
+            var dia = hoy;
+            string? error = null;
+            PapeleriaPos.Nucleo.Contratos.CorteDelDiaDto? corte = null;
+            var status = StatusCodes.Status200OK;
+
+            if (estado.PuedeAbrirConsultas)
+            {
+                if (!IntentarLeerFecha(fecha, hoy, out dia, out error))
+                {
+                    status = StatusCodes.Status400BadRequest;
+                }
+                else
+                {
+                    try
+                    {
+                        corte = await cortes.CorteDelDiaAsync(pase, dia, estado.CortaEnEleventa, contexto.RequestAborted);
+                        if (corte is null)
+                            return Results.NotFound();
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        error = ex.Message;
+                        status = StatusCodes.Status400BadRequest;
+                    }
+                    catch (ReplicaDanada)
+                    {
+                        error = "No se puede leer la copia de esta sucursal. Avísale al dueño.";
+                        status = StatusCodes.Status503ServiceUnavailable;
+                    }
+                    catch (TimeoutException)
+                    {
+                        error = "La consulta tardó demasiado. Intenta de nuevo.";
+                        status = StatusCodes.Status504GatewayTimeout;
+                    }
+                }
+            }
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<CorteDelDia>(new Dictionary<string, object?>
+            {
+                [nameof(CorteDelDia.Cuenta)] = cuenta,
+                [nameof(CorteDelDia.Estado)] = estado,
+                [nameof(CorteDelDia.Corte)] = corte,
+                [nameof(CorteDelDia.FechaSeleccionada)] = dia,
+                [nameof(CorteDelDia.Hoy)] = hoy,
+                [nameof(CorteDelDia.Error)] = error,
+                [nameof(CorteDelDia.TokenNombre)] = ficha.FormFieldName,
+                [nameof(CorteDelDia.TokenValor)] = ficha.RequestToken,
+            })
+            { StatusCode = status };
+        });
+
+        app.MapGet("/sucursal/{id:guid}/cortes", [Authorize] async (
+            Guid id,
+            string? fecha,
+            string? caja,
+            string? cajero,
+            HttpContext contexto,
+            CuentasDelPanel cuentas,
+            QueTanAlDia alDia,
+            CortesDelPanel cortes,
+            IAntiforgery antiforgery) =>
+        {
+            if (!int.TryParse(contexto.User.FindFirstValue(ClaimCuentaId), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cuentaId))
+                return Results.Redirect("/entrar");
+
+            var pase = await cuentas.ArmarPaseAsync(cuentaId, id, contexto.RequestAborted);
+            if (pase is null)
+                return Results.NotFound();
+
+            var estado = await alDia.ConsultarAsync(pase, contexto.RequestAborted);
+            if (estado is null)
+                return Results.NotFound();
+
+            var hoy = cortes.Hoy;
+            var dia = hoy;
+            Guid? cajaId = Guid.TryParse(caja, out var parsedCaja) ? parsedCaja : null;
+            Guid? cajeroId = Guid.TryParse(cajero, out var parsedCajero) ? parsedCajero : null;
+            string? error = null;
+            PapeleriaPos.Nucleo.Contratos.HistorialCortesDto? historial = null;
+            var status = StatusCodes.Status200OK;
+
+            if (estado.PuedeAbrirConsultas)
+            {
+                if (!IntentarLeerFecha(fecha, hoy, out dia, out error))
+                {
+                    status = StatusCodes.Status400BadRequest;
+                }
+                else
+                {
+                    try
+                    {
+                        historial = await cortes.HistorialAsync(pase, dia, cajaId, cajeroId, estado.CortaEnEleventa, contexto.RequestAborted);
+                        if (historial is null)
+                            return Results.NotFound();
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        error = ex.Message;
+                        status = StatusCodes.Status400BadRequest;
+                    }
+                    catch (ReplicaDanada)
+                    {
+                        error = "No se puede leer la copia de esta sucursal. Avísale al dueño.";
+                        status = StatusCodes.Status503ServiceUnavailable;
+                    }
+                    catch (TimeoutException)
+                    {
+                        error = "La consulta tardó demasiado. Intenta de nuevo.";
+                        status = StatusCodes.Status504GatewayTimeout;
+                    }
+                }
+            }
+
+            var ficha = antiforgery.GetAndStoreTokens(contexto);
+            var cuenta = contexto.User.Identity?.Name ?? "";
+            return (IResult)new RazorComponentResult<Cortes>(new Dictionary<string, object?>
+            {
+                [nameof(Cortes.Cuenta)] = cuenta,
+                [nameof(Cortes.Estado)] = estado,
+                [nameof(Cortes.Historial)] = historial,
+                [nameof(Cortes.FechaSeleccionada)] = dia,
+                [nameof(Cortes.Hoy)] = hoy,
+                [nameof(Cortes.CajaSeleccionada)] = cajaId,
+                [nameof(Cortes.CajeroSeleccionado)] = cajeroId,
+                [nameof(Cortes.Error)] = error,
+                [nameof(Cortes.TokenNombre)] = ficha.FormFieldName,
+                [nameof(Cortes.TokenValor)] = ficha.RequestToken,
+            })
+            { StatusCode = status };
         });
 
         app.MapGet("/sucursal/{id:guid}/ventas", [Authorize] async (
@@ -404,7 +562,6 @@ public static class PanelDelCentral
                 [nameof(Ticket.TokenValor)] = ficha.RequestToken,
             });
         });
-
         app.MapGet("/sucursal/{id:guid}/productos", [Authorize] async (
             Guid id,
             HttpContext contexto,
@@ -736,6 +893,24 @@ public static class PanelDelCentral
         && ruta.StartsWith('/')
         && !ruta.StartsWith("//", StringComparison.Ordinal)
         && !ruta.StartsWith("/\\", StringComparison.Ordinal);
+
+    private static bool IntentarLeerFecha(string? texto, DateOnly hoy, out DateOnly dia, out string? error)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+        {
+            dia = hoy;
+            error = null;
+            return true;
+        }
+        if (!DateOnly.TryParseExact(texto.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dia))
+        {
+            dia = hoy;
+            error = "La fecha no es válida. Usa el formato AAAA-MM-DD.";
+            return false;
+        }
+        error = null;
+        return true;
+    }
 
     private static PeriodoReporte ParsearPeriodo(string? periodo) =>
         (periodo ?? "").Trim().ToLowerInvariant() switch
