@@ -877,6 +877,20 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         ConRespaldoAsync(async () => await _http.GetAsync<List<BitacoraDto>>(
             $"api/cajas/{cajaId}/bitacora?usuarioId={usuarioId}&desde={desde:yyyy-MM-dd}&hasta={hasta:yyyy-MM-dd}") ?? []);
 
+    /// <summary>La bitácora de la sucursal filtrada por acción y por persona, con totales (auditoría 2, A9-57).</summary>
+    public Task<ConsultaBitacoraDto> ConsultarBitacoraFiltradaAsync(
+        Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta, AccionControlada? accion = null, Guid? personaId = null, bool soloSinUsuario = false)
+    {
+        var query = $"api/cajas/{cajaId}/bitacora/consulta?usuarioId={usuarioId}&desde={desde:yyyy-MM-dd}&hasta={hasta:yyyy-MM-dd}";
+        if (accion is { } a)
+            query += $"&accion={a}";
+        if (soloSinUsuario)
+            query += "&soloSinUsuario=true";
+        else if (personaId is { } p)
+            query += $"&personaId={p}";
+        return ConRespaldoAsync(async () => await _http.GetAsync<ConsultaBitacoraDto>(query) ?? new([], [], 0, 0));
+    }
+
     // ── Las ventas de otros días y el historial de cortes (paridad con eleventa, 2026-10-17): solo con la caja principal ──
 
     /// <summary>

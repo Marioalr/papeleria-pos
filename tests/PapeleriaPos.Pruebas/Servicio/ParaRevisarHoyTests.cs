@@ -122,11 +122,11 @@ public sealed class ParaRevisarHoyTests
             Renglon(t, t.Encargado.UsuarioId, AccionControlada.CostearCompra,
                 $"Cerró la compra C-5 de «Proveedor de prueba»: 3 productos por $90.00{ParaRevisar.MarcaMargenBajo}1 producto (el precio no cambió)", 9000, A(dia, 13)),
             Renglon(t, null, AccionControlada.Devolucion, "Devolución del ticket 7 de eleventa", 2500, A(dia, 14)),
-            // Lo que no se junta: una compra sin diferencias, lo negado (no se hizo), lo que no es para revisar, un servicio de rutina y lo de
-            // otro día.
+            // Lo que no se junta: una compra sin diferencias, lo negado (no se hizo), lo que no es para revisar (primera impresión / entrada),
+            // un servicio de rutina y lo de otro día.
             Renglon(t, t.Encargado.UsuarioId, AccionControlada.CostearCompra, "Cerró la compra C-4 de «Proveedor de prueba»: 2 productos por $50.00", 5000, A(dia, 12)),
             Renglon(t, t.Encargado.UsuarioId, AccionControlada.AjustarInventario, "Ajustó «Lápiz de prueba»: 5 → 1", 400, A(dia, 13), resultado: ResultadoBitacora.Negado),
-            Renglon(t, t.Cajero.UsuarioId, AccionControlada.Reimprimir, "Reimprimió el ticket A-3", null, A(dia, 15)),
+            Renglon(t, t.Cajero.UsuarioId, AccionControlada.Reimprimir, "Primera impresión del ticket A-3: no salió al cobrar (no es una reimpresión)", null, A(dia, 15)),
             Renglon(t, t.Cajero.UsuarioId, AccionControlada.CambiarPrecio,
                 ParaRevisar.ServicioMarcado("Precio de «Impresión 4»: $3.00 → $25.00", "CURP", debajoDeSuPrecio: false), 2500, A(dia, 16)),
             Renglon(t, t.Cajero.UsuarioId, AccionControlada.Descuento, "Descuento de $5.00 en la venta A-1", 500, A(antes, 20)));
@@ -345,7 +345,7 @@ public sealed class ParaRevisarHoyTests
         await SubirAsync(t,
             Renglon(AccionControlada.QuitarProducto, ResultadoBitacora.Hecho, "Quitó un renglón de prueba", 2500),
             Renglon(AccionControlada.QuitarProducto, ResultadoBitacora.Negado, "Intentó quitar otro renglón de prueba", 900),
-            Renglon(AccionControlada.SalidaEfectivo, ResultadoBitacora.Hecho, "Salida de prueba", 1000));
+            Renglon(AccionControlada.EntradaEfectivo, ResultadoBitacora.Hecho, "Entrada de prueba", 1000));
 
         var renglon = Assert.Single(Assert.Single((await ParaRevisarAsync(t, t.Dueno)).Personas, p => p.Nombre == t.Cajero.Nombre).Renglones);
         Assert.Equal((QueRevisar.Eliminado, 2500L, true), (renglon.Que, renglon.MontoCentavos, renglon.SinConexion));
@@ -490,5 +490,40 @@ public sealed class ParaRevisarHoyTests
         Assert.True(nota.Length <= ParaRevisar.LargoNotaNoVendida, $"{nota.Length}: {nota}");
         Assert.EndsWith("…", nota);
         Assert.Equal("«Impresión 3» no vendida (otro): no se cobraron $6.00. Nota: corta", ParaRevisar.NoVendida("«Impresión 3»", "otro", 600, "  corta "));
+    }
+
+    [Fact]
+    public async Task Tambien_incluye_salidas_reimpresiones_entradas_rapidas_y_precios_del_catalogo_sin_contar_primera_impresion()
+    {
+        await using var t = await AbrirAsync();
+        var dia = new DateOnly(2026, 10, 15);
+        await GuardarAsync(t,
+            Renglon(t, t.Cajero.UsuarioId, AccionControlada.SalidaEfectivo, "Salida de efectivo de $250.00 (papelería)", 25000, A(dia, 9)),
+            Renglon(t, t.Cajero.UsuarioId, AccionControlada.Reimprimir, "Reimpresión del ticket A-4. Motivo: se atoró", 8000, A(dia, 10), autorizo: t.Encargado),
+            Renglon(t, t.Encargado.UsuarioId, AccionControlada.AgregarInventario, "Agregó 5 «Cuaderno» (había 2, quedan 7). Costo: $10.00 → $12.50", 6250, A(dia, 11)),
+            Renglon(t, t.Encargado.UsuarioId, AccionControlada.EditarCatalogo, "Precio de «Cuaderno» (menudeo): $20.00 → $25.00", 2500, A(dia, 12)),
+            Renglon(t, t.Encargado.UsuarioId, AccionControlada.EditarCatalogo, "Cambió el precio de 3 productos (+10 %)", null, A(dia, 13)),
+            // Excluidos: primera impresión, marcador de «no salió de la impresora» y ediciones de catálogo que no son de precio.
+            Renglon(t, t.Cajero.UsuarioId, AccionControlada.Reimprimir, "Primera impresión del ticket A-4: no salió al cobrar (no es una reimpresión)", 8000, A(dia, 14)),
+            Renglon(t, t.Cajero.UsuarioId, AccionControlada.Reimprimir, "El ticket A-5 no salió de la impresora y se dejó sin imprimir: su primera impresión no pedirá motivo", null, A(dia, 15)),
+            Renglon(t, t.Encargado.UsuarioId, AccionControlada.EditarCatalogo, "Editó «Cuaderno»", null, A(dia, 16)));
+
+        var completo = await ParaRevisarAsync(t, t.Dueno, dia);
+        Assert.Equal(5, completo.Total);
+        var cajero = completo.Personas.Single(p => p.Nombre == t.Cajero.Nombre);
+        Assert.Equal([(QueRevisar.SalidaEfectivo, 25000L), (QueRevisar.Reimpresion, 8000L)],
+            cajero.Renglones.Select(r => (r.Que, r.MontoCentavos ?? 0)));
+        var encargado = completo.Personas.Single(p => p.Nombre == t.Encargado.Nombre);
+        Assert.Equal([QueRevisar.AgregarInventario, QueRevisar.PrecioCatalogo, QueRevisar.PrecioCatalogo],
+            encargado.Renglones.Select(r => r.Que));
+        Assert.Equal(6250L, encargado.Renglones[0].MontoCentavos);
+
+        // Sin «Ver costos, utilidad y margen», el costo de Agregar inventario no sale ni en monto ni en el texto.
+        await NivelAsync(t, t.Encargado, AccionControlada.CorteDelDia, NivelPermiso.Permitido);
+        var sinCostos = await ParaRevisarAsync(t, t.Encargado, dia);
+        var entradaSinCostos = sinCostos.Personas.Single(p => p.Nombre == t.Encargado.Nombre).Renglones.First(r => r.Que == QueRevisar.AgregarInventario);
+        Assert.Null(entradaSinCostos.MontoCentavos);
+        Assert.DoesNotContain("$12.50", entradaSinCostos.Detalle);
+        Assert.Contains("Cambió su costo", entradaSinCostos.Detalle);
     }
 }

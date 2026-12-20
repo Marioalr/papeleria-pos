@@ -145,26 +145,16 @@ public static class ApiControl
         });
 
         // La bitácora de la sucursal de esa caja, para quien entró con «Consultar la bitácora» (sin volver a escribir su PIN).
-        api.MapGet("/cajas/{cajaId:guid}/bitacora", async (Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta, PosDbContext db) =>
-        {
-            var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId) ?? throw new InvalidOperationException("La caja no existe.");
-            if (hasta < desde)
-                throw new ArgumentException("La fecha «hasta» va después de «desde».");
-            var control = new ServicioControl(db);
-            await control.ExigirParaVerAsync(usuarioId, caja.SucursalId, AccionControlada.ConsultarBitacora);
-            var registros = await control.ConsultarAsync(caja.SucursalId,
-                HoraMexico.AUtc(desde.ToDateTime(TimeOnly.MinValue)), HoraMexico.AUtc(hasta.AddDays(1).ToDateTime(TimeOnly.MinValue)));
-            // Los que traen lo completo de lo que cambiaron (las importaciones de Excel): son pocos, se leen todos. La marca de la bandeja (2G)
-            // también lleva su detalle (de qué turno es), pero no un Excel.
-            var conDetalle = (await db.DetallesBitacora.AsNoTracking().Where(d => d.Tipo == DetalleBitacora.ImportacionDeExcel).Select(d => d.BitacoraId)
-                .ToListAsync()).ToHashSet();
-            // Sin «Ver costos, utilidad y margen», sin los costos: ni el monto que es un costo ni los que dice el texto (auditoría 2, A0-02).
-            var conCostos = await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad);
-            return registros.Select(r => new BitacoraDto(HoraMexico.ALocal(r.Registro.FechaUtc), r.Usuario, r.Registro.Accion,
-                conCostos ? r.Registro.Detalle : CostosEnLaBitacora.SinCostos(r.Registro.Detalle),
-                conCostos || !CostosEnLaBitacora.MontoEsCosto(r.Registro.Accion) ? r.Registro.MontoCentavos : null,
-                r.Autorizo, r.Registro.Resultado, r.Registro.Id, conDetalle.Contains(r.Registro.Id))).ToList();
-        });
+        api.MapGet("/cajas/{cajaId:guid}/bitacora", async (
+            Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta, PosDbContext db,
+            AccionControlada? accion = null, Guid? personaId = null, bool soloSinUsuario = false) =>
+            (await ConsultarBitacoraAsync(cajaId, usuarioId, desde, hasta, accion, personaId, soloSinUsuario, db, conPersonasYTotales: false)).Registros);
+
+        // La bitácora con filtros, personas del periodo y totales (auditoría 2, A9-57).
+        api.MapGet("/cajas/{cajaId:guid}/bitacora/consulta", async (
+            Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta, PosDbContext db,
+            AccionControlada? accion = null, Guid? personaId = null, bool soloSinUsuario = false) =>
+            await ConsultarBitacoraAsync(cajaId, usuarioId, desde, hasta, accion, personaId, soloSinUsuario, db, conPersonasYTotales: true));
 
         // Lo completo de un renglón de la bitácora que cambió muchas cosas a la vez (una importación de Excel: cada producto con lo de
         // antes y lo que quedó), en Excel. Para quien entró con «Consultar la bitácora».
@@ -196,5 +186,53 @@ public static class ApiControl
         var encabezado = (await ApiConfiguracion.ConfiguracionAsync(db, turno.SucursalId, opciones)).RenglonesEncabezado;
         return new ComprobanteMovimientoDto(movimiento.Id.ToString()[^6..].ToUpperInvariant(), movimiento.Tipo, movimiento.MontoCentavos,
             movimiento.Motivo, HoraMexico.ALocal(movimiento.FechaUtc), caja!.Nombre, usuario, encabezado);
+    }
+
+    private static async Task<ConsultaBitacoraDto> ConsultarBitacoraAsync(
+        Guid cajaId, Guid usuarioId, DateOnly desde, DateOnly hasta, AccionControlada? accion, Guid? personaId, bool soloSinUsuario,
+        PosDbContext db, bool conPersonasYTotales)
+    {
+        var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId) ?? throw new InvalidOperationException("La caja no existe.");
+        if (hasta < desde)
+            throw new ArgumentException("La fecha «hasta» va después de «desde».");
+        var control = new ServicioControl(db);
+        await control.ExigirParaVerAsync(usuarioId, caja.SucursalId, AccionControlada.ConsultarBitacora);
+        var desdeUtc = HoraMexico.AUtc(desde.ToDateTime(TimeOnly.MinValue));
+        var hastaUtc = HoraMexico.AUtc(hasta.AddDays(1).ToDateTime(TimeOnly.MinValue));
+        var registros = await control.ConsultarAsync(caja.SucursalId, desdeUtc, hastaUtc, accion, personaId, soloSinUsuario);
+        // Los que traen lo completo de lo que cambiaron (las importaciones de Excel): son pocos, se leen todos. La marca de la bandeja (2G)
+        // también lleva su detalle (de qué turno es), pero no un Excel.
+        var conDetalle = (await db.DetallesBitacora.AsNoTracking().Where(d => d.Tipo == DetalleBitacora.ImportacionDeExcel).Select(d => d.BitacoraId)
+            .ToListAsync()).ToHashSet();
+        // Sin «Ver costos, utilidad y margen», sin los costos: ni el monto que es un costo ni los que dice el texto (auditoría 2, A0-02).
+        var conCostos = await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad);
+        var dtos = registros.Select(r => new BitacoraDto(HoraMexico.ALocal(r.Registro.FechaUtc), r.Usuario, r.Registro.Accion,
+            conCostos ? r.Registro.Detalle : CostosEnLaBitacora.SinCostos(r.Registro.Detalle),
+            conCostos || !CostosEnLaBitacora.MontoEsCosto(r.Registro.Accion) ? r.Registro.MontoCentavos : null,
+            r.Autorizo, r.Registro.Resultado, r.Registro.Id, conDetalle.Contains(r.Registro.Id))).ToList();
+        if (!conPersonasYTotales)
+            return new ConsultaBitacoraDto(dtos, [], dtos.Count, 0);
+
+        var personas = await control.PersonasEnBitacoraAsync(caja.SucursalId, desdeUtc, hastaUtc);
+        int totalRegistros;
+        long totalMontoCentavos;
+        if (dtos.Count < BitacoraDto.Tope)
+        {
+            totalRegistros = dtos.Count;
+            totalMontoCentavos = dtos.Sum(r => r.MontoCentavos ?? 0);
+        }
+        else
+        {
+            var todos = await db.Bitacora.AsNoTracking()
+                .Where(b => b.SucursalId == caja.SucursalId && b.FechaUtc >= desdeUtc && b.FechaUtc < hastaUtc)
+                .Where(b => accion == null || b.Accion == accion)
+                .Where(b => soloSinUsuario ? (b.UsuarioId == null && b.AutorizoId == null)
+                    : (personaId == null || b.UsuarioId == personaId || b.AutorizoId == personaId))
+                .Select(b => new { b.Accion, b.MontoCentavos })
+                .ToListAsync();
+            totalRegistros = todos.Count;
+            totalMontoCentavos = todos.Sum(b => conCostos || !CostosEnLaBitacora.MontoEsCosto(b.Accion) ? b.MontoCentavos ?? 0 : 0);
+        }
+        return new ConsultaBitacoraDto(dtos, personas, totalRegistros, totalMontoCentavos);
     }
 }

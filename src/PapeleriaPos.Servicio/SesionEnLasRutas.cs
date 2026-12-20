@@ -49,7 +49,7 @@ public static class SesionEnLasRutas
     /// </summary>
     public static readonly IReadOnlySet<string> DeOtraPersona = new HashSet<string>(StringComparer.Ordinal)
     {
-        "DeUsuarioId", "cajero", "quienId", "AutorizoId", "AutorizadorId", "RealizadoPorId", "atiende",
+        "DeUsuarioId", "cajero", "quienId", "personaId", "AutorizoId", "AutorizadorId", "RealizadoPorId", "atiende",
     };
 
     /// <summary>

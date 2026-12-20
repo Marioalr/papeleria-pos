@@ -273,6 +273,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         catch
         {
             NumeroDelDia.Deshacer(versiones.PorNumerar);
+            foreach (var b in versiones.BitacoraNueva)
+                b.Huella = null;
             throw;
         }
     }
@@ -293,6 +295,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             using var comando = ComandoParaSubir(nombre);
             return Convert.ToInt64(comando.ExecuteScalar());
         }));
+        if (versiones.BitacoraNueva.Count > 0)
+            EncadenarBitacora(versiones.BitacoraNueva);
         var cambios = base.SaveChanges(acceptAllChangesOnSuccess);
         propia?.Commit();
         return cambios;
@@ -365,6 +369,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         {
             // La transacción regresa los contadores: el número que se puso ya no vale (un reintento lo repetiría).
             NumeroDelDia.Deshacer(versiones.PorNumerar);
+            foreach (var b in versiones.BitacoraNueva)
+                b.Huella = null;
             throw;
         }
     }
@@ -388,6 +394,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         // Lo del catálogo, a la bandeja hacia eleventa en esta misma transacción (terminar el puente, G3).
         await EncolarElCatalogoAsync(versiones, cancellationToken);
         SinDetectar(() => SubirVersiones(versiones, nombre => subidas[nombre]));
+        if (versiones.BitacoraNueva.Count > 0)
+            await EncadenarBitacoraAsync(versiones.BitacoraNueva, cancellationToken);
         var cambios = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (propia is not null)
             await propia.CommitAsync(cancellationToken);
@@ -501,7 +509,10 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         /// <summary>Las impresiones nuevas que llevan su número del día (<see cref="NumeroDelDia"/>).</summary>
         public List<NumeroDelDia.PorNumerar> PorNumerar { get; } = [];
 
-        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || Costos || PorNumerar.Count > 0;
+        /// <summary>Los renglones nuevos de <see cref="Bitacora"/> que llevan huella encadenada.</summary>
+        public List<Bitacora> BitacoraNueva { get; } = [];
+
+        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || Costos || PorNumerar.Count > 0 || BitacoraNueva.Count > 0;
 
         public IEnumerable<string> PorSubir =>
             new[] { (DeLaCopia.Count > 0, Secuencia.Catalogo), (Existencias.Count > 0, Secuencia.Existencias), (Credito, Secuencia.Credito) }
@@ -559,7 +570,46 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         versiones.Existencias.AddRange(ChangeTracker.Entries<Existencia>()
             .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified && e.Property(x => x.Cantidad).IsModified));
         versiones.PorNumerar.AddRange(NumeroDelDia.Buscar(ChangeTracker));
+        versiones.BitacoraNueva.AddRange(ChangeTracker.Entries<Bitacora>().Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity).OrderBy(b => b.FechaUtc).ThenBy(b => b.Id));
         return versiones;
+    }
+
+    private void EncadenarBitacora(List<Bitacora> nuevas)
+    {
+        using var comando = ComandoParaUltimaHuella();
+        var ultima = comando.ExecuteScalar() as string;
+        AplicarHuellas(nuevas, ultima);
+    }
+
+    private async Task EncadenarBitacoraAsync(List<Bitacora> nuevas, CancellationToken ct)
+    {
+        await using var comando = ComandoParaUltimaHuella();
+        var ultima = await comando.ExecuteScalarAsync(ct) as string;
+        AplicarHuellas(nuevas, ultima);
+    }
+
+    private System.Data.Common.DbCommand ComandoParaUltimaHuella()
+    {
+        var comando = Database.GetDbConnection().CreateCommand();
+        comando.Transaction = Database.CurrentTransaction!.GetDbTransaction();
+        comando.CommandText = "SELECT \"Huella\" FROM \"Bitacora\" WHERE \"Huella\" IS NOT NULL ORDER BY \"Huella\" DESC LIMIT 1";
+        return comando;
+    }
+
+    private static void AplicarHuellas(List<Bitacora> nuevas, string? ultima)
+    {
+        long orden = 0;
+        string? anterior = null;
+        if (CadenaBitacora.IntentarLeerOrden(ultima, out var leido))
+            (orden, anterior) = (leido, ultima);
+        foreach (var renglon in nuevas)
+        {
+            orden++;
+            var huella = CadenaBitacora.Calcular(orden, anterior, renglon);
+            renglon.Huella = huella;
+            anterior = huella;
+        }
     }
 
     /// <summary>

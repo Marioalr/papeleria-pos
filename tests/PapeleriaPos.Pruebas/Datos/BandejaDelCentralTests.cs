@@ -91,6 +91,7 @@ public partial class BandejaDelCentralTests : IAsyncLifetime
     private static readonly HashSet<string> RevisadasSiSuben =
     [
         "FotosProducto.Huella", // la huella de la foto (su SHA-256 corto), no de un secreto
+        "Bitacora.Huella", // la huella SHA-256 encadenada del renglón, para comprobar que no se alteró
         "Sucursales.Clave", // «M»: la clave de la sucursal en los folios
         "Productos.ClaveSat", "Productos.ClaveUnidadSat",
         "LigasProveedor.Clave", // el código o la descripción del proveedor con que se liga un renglón de su factura

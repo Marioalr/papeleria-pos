@@ -65,6 +65,21 @@
             <button id="@(Id is null ? null : $"{Id}-boton")" class="vn-cobrar" disabled="@(Corte.Ocupado || d.PorQueNoSeCierra.Count > 0)" @onclick="AlCerrar"><span>Cerrar el día</span></button>
         }
     }
+    @if (d.Cierre?.CambioAlCerrar is { } cambio)
+    {
+        <div class="vn-alerta" id="cerrar-cierre-cambio"><Ico Nombre="info" /><div><span>@cambio</span></div></div>
+    }
+    @if (d.IntegridadBitacora is { } integridad)
+    {
+        @if (string.Equals(integridad, CadenaBitacora.TextoCompleta, StringComparison.Ordinal))
+        {
+            <p class="vn-corte-nota" id="corte-integridad-bitacora">@integridad</p>
+        }
+        else
+        {
+            <div class="vn-alerta" id="corte-integridad-bitacora"><Ico Nombre="info" /><div><span>@integridad</span></div></div>
+        }
+    }
     @if (Corte.VistaPrevia is not null)
     {
         @* Sin impresora (el navegador, las pruebas): como saldría en el papel. *@

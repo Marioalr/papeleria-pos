@@ -429,13 +429,18 @@ public sealed class CopiaViejaEnLaBandejaTests : IAsyncLifetime
         Assert.Equal(6, await db.MovimientosCaja.CountAsync(m => m.TurnoId == turno.Id));
     }
 
-    /// <summary>Otra subida que guarda el mismo renglón justo antes que esta (entre que esta lo busca y lo guarda).</summary>
-    private sealed class OtraSubidaAntes(ServicioDePrueba servicio, Bitacora suya) : SaveChangesInterceptor
+    /// <summary>
+    /// Otra subida que guarda el mismo renglón justo antes de que esta tome el candado de escritura (entre que lo busca y lo guarda).
+    /// Desde 3F, <see cref="PosDbContext"/> abre la transacción antes de <c>base.SaveChangesAsync</c> para encadenar la huella de la bitácora;
+    /// por eso se intercepta antes de <c>BEGIN IMMEDIATE</c> (<see cref="DbTransactionInterceptor"/>).
+    /// </summary>
+    private sealed class OtraSubidaAntes(ServicioDePrueba servicio, Bitacora suya) : DbTransactionInterceptor
     {
         public bool Guardo { get; private set; }
 
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
+        public override async ValueTask<InterceptionResult<System.Data.Common.DbTransaction>> TransactionStartingAsync(
+            System.Data.Common.DbConnection connection, TransactionStartingEventData eventData,
+            InterceptionResult<System.Data.Common.DbTransaction> result, CancellationToken cancellationToken = default)
         {
             if (!Guardo)
             {

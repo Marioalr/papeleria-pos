@@ -1,3 +1,8 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace PapeleriaPos.Nucleo.Control;
 
 public enum ResultadoBitacora
@@ -32,6 +37,12 @@ public class Bitacora
 
     /// <summary>Pasó en una caja sin conexión (con la copia local de reglas y PIN).</summary>
     public bool EnContingencia { get; init; }
+
+    /// <summary>
+    /// Número de orden y firma encadenada con la del renglón anterior (<see cref="CadenaBitacora"/>, auditoría 2, A9-10 b),
+    /// asignada en la transacción que lo guarda. Vacía solo en lo anterior a esa versión.
+    /// </summary>
+    public string? Huella { get; set; }
 }
 
 /// <summary>
@@ -49,6 +60,11 @@ public class DetalleBitacora
     /// </summary>
     public const string MarcaDeLaBandeja = "MarcaDeLaBandeja";
 
+    /// <summary>
+    /// Lo que decía el corte del día al cerrarlo (auditoría 2, A9-10 c), para notar si después dejó de cuadrar.
+    /// </summary>
+    public const string CierreDelDia = "CierreDelDia";
+
     /// <summary>El renglón de la bitácora del que es (uno por renglón).</summary>
     public Guid BitacoraId { get; init; }
 
@@ -57,6 +73,126 @@ public class DetalleBitacora
 
     /// <summary>En JSON.</summary>
     public required string Contenido { get; init; }
+}
+
+/// <summary>Resultado de comprobar la cadena de huellas de la bitácora.</summary>
+public sealed record ResultadoCadenaBitacora(bool Completa, string Mensaje, DateTime? DesdeLocal = null);
+
+/// <summary>
+/// Cadena de huellas sobre cada renglón de <see cref="Bitacora"/> (auditoría 2, A9-10 b): cada renglón nuevo lleva su orden
+/// y la firma SHA-256 de sus campos junto con la huella del anterior, sin importar quién o qué lo escribió (también el
+/// interruptor con eleventa sin usuario ni caja). Si alguien borra, edita o mete un renglón directo en SQLite, la cadena se
+/// rompe y dice desde cuándo cambió.
+/// </summary>
+public static class CadenaBitacora
+{
+    public const string TextoCompleta = "La bitácora está completa.";
+
+    public static string Calcular(long orden, string? huellaAnterior, Bitacora r)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(orden, 1);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Agregar(hash, orden.ToString(CultureInfo.InvariantCulture));
+        Agregar(hash, huellaAnterior ?? "");
+        Agregar(hash, r.Id.ToString("N"));
+        Agregar(hash, r.SucursalId.ToString("N"));
+        Agregar(hash, r.CajaId?.ToString("N") ?? "");
+        Agregar(hash, r.UsuarioId?.ToString("N") ?? "");
+        Agregar(hash, r.Accion.ToString());
+        Agregar(hash, r.Detalle);
+        Agregar(hash, r.MontoCentavos?.ToString(CultureInfo.InvariantCulture) ?? "");
+        Agregar(hash, r.VentaId?.ToString("N") ?? "");
+        Agregar(hash, r.AutorizoId?.ToString("N") ?? "");
+        Agregar(hash, r.Resultado.ToString());
+        var utc = r.FechaUtc.Kind == DateTimeKind.Local ? r.FechaUtc.ToUniversalTime() : r.FechaUtc;
+        Agregar(hash, utc.Ticks.ToString(CultureInfo.InvariantCulture));
+        Agregar(hash, r.EnContingencia ? "1" : "0");
+        return $"{orden:D12}:{Convert.ToHexStringLower(hash.GetHashAndReset())}";
+    }
+
+    public static bool IntentarLeerOrden(string? huella, out long orden)
+    {
+        orden = 0;
+        if (huella is null || huella.Length != 77 || huella[12] != ':')
+            return false;
+        for (var i = 0; i < 12; i++)
+            if (huella[i] is < '0' or > '9')
+                return false;
+        for (var i = 13; i < 77; i++)
+            if (huella[i] is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+                return false;
+        return long.TryParse(huella.AsSpan(0, 12), CultureInfo.InvariantCulture, out orden) && orden >= 1;
+    }
+
+    /// <summary>
+    /// Revisa la integridad de todos los renglones: si todo renglón encadenado coincide con su orden y su huella anterior, y no
+    /// hay renglones posteriores sin huella, devuelve <see cref="TextoCompleta"/>; si no, dice desde cuándo cambió algo.
+    /// </summary>
+    public static ResultadoCadenaBitacora Verificar(IReadOnlyList<Bitacora> renglones)
+    {
+        if (renglones.Count == 0)
+            return new(true, TextoCompleta);
+
+        var conHuella = new List<Bitacora>();
+        var sinHuella = new List<Bitacora>();
+        foreach (var r in renglones)
+        {
+            if (r.Huella is null)
+                sinHuella.Add(r);
+            else
+                conHuella.Add(r);
+        }
+
+        if (conHuella.Count == 0)
+            return new(true, TextoCompleta);
+
+        var malFormados = conHuella.Where(r => !IntentarLeerOrden(r.Huella, out _)).OrderBy(r => r.FechaUtc).ToList();
+        if (malFormados.Count > 0)
+            return Rota(malFormados[0].FechaUtc);
+
+        conHuella.Sort((a, b) => string.CompareOrdinal(a.Huella, b.Huella));
+
+        long esperada = 1;
+        string? anterior = null;
+        DateTime? primerEncadenadoUtc = null;
+        for (var i = 0; i < conHuella.Count; i++)
+        {
+            var actual = conHuella[i];
+            primerEncadenadoUtc ??= actual.FechaUtc;
+            IntentarLeerOrden(actual.Huella, out var orden);
+            if (orden != esperada)
+                return Rota(i > 0 ? conHuella[i - 1].FechaUtc : actual.FechaUtc);
+            var calculada = Calcular(esperada, anterior, actual);
+            if (!string.Equals(actual.Huella, calculada, StringComparison.Ordinal))
+                return Rota(actual.FechaUtc);
+            anterior = actual.Huella;
+            esperada++;
+        }
+
+        if (primerEncadenadoUtc is { } inicioUtc)
+        {
+            var posterioresSinHuella = sinHuella.Where(r => r.FechaUtc > inicioUtc).OrderBy(r => r.FechaUtc).ToList();
+            if (posterioresSinHuella.Count > 0)
+                return Rota(posterioresSinHuella[0].FechaUtc);
+        }
+
+        return new(true, TextoCompleta);
+    }
+
+    private static ResultadoCadenaBitacora Rota(DateTime fechaUtc)
+    {
+        var local = HoraMexico.ALocal(fechaUtc);
+        return new(false, $"La bitácora cambió algo desde el {local:dd/MM/yyyy} a las {local:HH:mm}.", local);
+    }
+
+    private static void Agregar(IncrementalHash hash, string valor)
+    {
+        Span<byte> largo = stackalloc byte[4];
+        var bytes = Encoding.UTF8.GetBytes(valor);
+        BinaryPrimitives.WriteInt32LittleEndian(largo, bytes.Length);
+        hash.AppendData(largo);
+        hash.AppendData(bytes);
+    }
 }
 
 /// <summary>

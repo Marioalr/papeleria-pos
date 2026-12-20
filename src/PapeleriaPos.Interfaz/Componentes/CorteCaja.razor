@@ -523,6 +523,14 @@
                         <strong class="@(t.DiferenciaCentavos < 0 ? "vn-dif-mal" : null)">@(t.DiferenciaCentavos is { } dif ? Formato.ConSigno(dif) : t.CerradoLocal is null ? "abierto" : "—")</strong>
                     </div>
                 }
+                @if (d.Cierre?.CambioAlCerrar is { } cambio)
+                {
+                    <p class="vn-corte-error" id="salir-cierre-cambio">@cambio</p>
+                }
+                @if (d.IntegridadBitacora is { } integridad)
+                {
+                    <p class="@(string.Equals(integridad, CadenaBitacora.TextoCompleta, StringComparison.Ordinal) ? "vn-corte-nota" : "vn-corte-error")" id="salir-integridad-bitacora">@integridad</p>
+                }
                 @if (AlIrAReportes.HasDelegate)
                 {
                     <button class="vn-enlace" id="salir-a-reportes" @onclick="AlIrAReportes">Todo en Reportes ›</button>
