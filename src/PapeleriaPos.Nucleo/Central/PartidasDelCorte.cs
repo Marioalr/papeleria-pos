@@ -57,6 +57,8 @@ public static class PartidasDelCorte
         ["departamentos.impresiones"] = "impresiones (por departamento)",
         ["departamentos.impresionesCosto"] = "el costo de las impresiones",
         ["departamentos.articuloComun"] = "el artículo común",
+        ["eleventa.tickets"] = "los tickets cobrados en eleventa",
+        ["eleventa.cobrado"] = "lo cobrado en eleventa",
     };
 
     /// <summary>Las partidas de cada turno: van después de <c>turnos.&lt;su Id&gt;.</c></summary>
@@ -104,6 +106,10 @@ public static class PartidasDelCorte
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.TransferenciasRechazadas)),
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.TransferenciasRechazadasCentavos)),
         De<CorteDelDiaDto>(nameof(CorteDelDiaDto.RedondeoCentavos)),
+        De<CorteDelDiaDto>(nameof(CorteDelDiaDto.CobradoEnEleventa)),
+
+        De<CobradoEnEleventaDto>(nameof(CobradoEnEleventaDto.Tickets)),
+        De<CobradoEnEleventaDto>(nameof(CobradoEnEleventaDto.TotalCentavos)),
 
         De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Id)), De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.CerradoLocal)),
         De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Tickets)), De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.VendidoCentavos)),
@@ -135,6 +141,19 @@ public static class PartidasDelCorte
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.DeOtroDia))] = "Sale del día y de la hora, que ya son los mismos en los dos lados.",
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.Copias))] = "Texto: el renglón de la cuenta de copias.",
         [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.IntegridadBitacora))] = "Texto: la comprobación de la cadena de la bitácora.",
+        [De<CorteDelDiaDto>(nameof(CorteDelDiaDto.CuadreConEleventa))] = "Estado local del puente: la bandeja y Firebird solo están en la tienda, no en la réplica del central.",
+
+        [De<CobradoEnEleventaDto>(nameof(CobradoEnEleventaDto.HastaLocal))] = "Una hora: los límites del rango ya están en la marca que subió.",
+        [De<CobradoEnEleventaDto>(nameof(CobradoEnEleventaDto.DesdeLocal))] = "Una hora: los límites del rango ya están en la marca que subió.",
+
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.Estado))] = "Estado local del puente: no sube al central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.Enviadas))] = "Cuenta local de la bandeja del puente: no sube al central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.TotalEnviadoPosCentavos))] = "Cuenta local de la bandeja del puente: no sube al central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.TotalEnEleventaCentavos))] = "Lectura directa de Firebird en la tienda: no existe en la réplica del central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.Pendientes))] = "Cuenta local de la bandeja del puente: no sube al central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.PorRevisar))] = "Cuenta local de la bandeja del puente: no sube al central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.ConDiferencia))] = "Lectura local de Firebird y bandeja: no existe en la réplica del central.",
+        [De<CuadreConEleventaDto>(nameof(CuadreConEleventaDto.Detalle))] = "Texto: resumen del cuadre con eleventa.",
 
         [De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.CajaId))] = "Un identificador, no una cuenta: lo cuida la comparación de filas.",
         [De<TurnoDelDiaDto>(nameof(TurnoDelDiaDto.Caja))] = "Un nombre.",
@@ -223,6 +242,11 @@ public static class PartidasDelCorte
                 Sumar(partidas, suyo + "venta", departamento.VentaCentavos);
                 Sumar(partidas, suyo + "costo", departamento.CostoCentavos);
             }
+        }
+        if (corte.CobradoEnEleventa is { } eleventa)
+        {
+            partidas["eleventa.tickets"] = eleventa.Tickets;
+            partidas["eleventa.cobrado"] = eleventa.TotalCentavos;
         }
         return partidas;
     }

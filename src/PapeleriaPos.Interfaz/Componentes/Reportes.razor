@@ -248,6 +248,32 @@ else
                 }
             </div>
 
+            @if (d is not null && (d.CobradoEnEleventa is not null || d.CuadreConEleventa is not null))
+            {
+                <section class="vn-rep-corte" id="rep-eleventa">
+                    <div class="vn-corte-tarjeta">
+                        @if (d.CobradoEnEleventa is { } cobradoEleventa)
+                        {
+                            <div class="vn-corte-linea" id="rep-cobrado-eleventa">
+                                <span>Cobrado en eleventa · @cobradoEleventa.Tickets @(cobradoEleventa.Tickets == 1 ? "ticket" : "tickets")@CorteDelDiaVisto.NotaRangoEleventa(cobradoEleventa)</span>
+                                <strong>@Formato.Dinero(cobradoEleventa.TotalCentavos)</strong>
+                            </div>
+                        }
+                        @if (d.CuadreConEleventa is { } cuadreEleventa)
+                        {
+                            <div class="vn-corte-linea" id="rep-cuadre-eleventa">
+                                <span>Cuadre con eleventa</span>
+                                <span class="@CorteDelDiaVisto.ClaseCuadreEleventa(cuadreEleventa.Estado)">@CorteDelDiaVisto.EstadoCuadreEleventaTexto(cuadreEleventa.Estado)</span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(cuadreEleventa.Detalle))
+                            {
+                                <p class="@(cuadreEleventa.Estado == EstadoCuadreEleventa.Diferencias ? "vn-corte-error" : "vn-corte-nota")" id="rep-cuadre-eleventa-detalle">@cuadreEleventa.Detalle</p>
+                            }
+                        }
+                    </div>
+                </section>
+            }
+
             @if (r is not null)
             {
                 var b = r.Anterior;

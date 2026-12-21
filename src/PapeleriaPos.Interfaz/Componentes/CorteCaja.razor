@@ -515,6 +515,24 @@
                 {
                     <div class="vn-corte-linea restringido"><span>Utilidad bruta@(u.MargenCentesimas is { } m ? $" · margen {Margen.Texto(m)}" : "")</span><strong>@Formato.Dinero(u.UtilidadCentavos)</strong></div>
                 }
+                @if (d.CobradoEnEleventa is { } cobradoEleventa)
+                {
+                    <div class="vn-corte-linea" id="salir-cobrado-eleventa">
+                        <span>Cobrado en eleventa · @cobradoEleventa.Tickets @(cobradoEleventa.Tickets == 1 ? "ticket" : "tickets")@CorteDelDiaVisto.NotaRangoEleventa(cobradoEleventa)</span>
+                        <strong>@Formato.Dinero(cobradoEleventa.TotalCentavos)</strong>
+                    </div>
+                }
+                @if (d.CuadreConEleventa is { } cuadreEleventa)
+                {
+                    <div class="vn-corte-linea" id="salir-cuadre-eleventa">
+                        <span>Cuadre con eleventa</span>
+                        <span class="@CorteDelDiaVisto.ClaseCuadreEleventa(cuadreEleventa.Estado)">@CorteDelDiaVisto.EstadoCuadreEleventaTexto(cuadreEleventa.Estado)</span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(cuadreEleventa.Detalle))
+                    {
+                        <p class="@(cuadreEleventa.Estado == EstadoCuadreEleventa.Diferencias ? "vn-corte-error" : "vn-corte-nota")" id="salir-cuadre-eleventa-detalle">@cuadreEleventa.Detalle</p>
+                    }
+                }
                 <h4>Turnos</h4>
                 @foreach (var t in d.Turnos)
                 {

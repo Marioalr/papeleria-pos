@@ -416,6 +416,13 @@ public sealed record CorteInformativoDto(
 /// Comprobación de la cadena de huellas de la bitácora (<see cref="Control.CadenaBitacora"/>, auditoría 2, A9-10 b):
 /// «La bitácora está completa.» o desde cuándo cambió algo.
 /// </param>
+/// <param name="CobradoEnEleventa">
+/// Lo cobrado directo en eleventa ese día (auditoría 2, A9-56), sin contar lo que cobró el POS y mandó por el puente; vacío
+/// si no hay historial de eleventa para ese día.
+/// </param>
+/// <param name="CuadreConEleventa">
+/// Cuadre de punta a punta entre las ventas del POS del día y eleventa (auditoría 2, A11-56); vacío cuando no aplica el puente.
+/// </param>
 public sealed record CorteDelDiaDto(
     DateOnly Fecha, IReadOnlyList<TurnoDelDiaDto> Turnos, long VendidoCentavos, int Tickets, long EfectivoCentavos, long TarjetaCentavos,
     long TransferenciaCentavos, long FiadoCentavos, int TransferenciasPorVerificar, IReadOnlyList<SalidaDelDiaDto> Salidas, long EntradasCentavos,
@@ -423,7 +430,48 @@ public sealed record CorteDelDiaDto(
     long ImpresionesCentavos, IReadOnlyList<string> PorQueNoSeCierra, IReadOnlyList<string> Avisos, bool Piloto, CierreDelDiaDto? Cierre,
     UtilidadDelDiaDto? Utilidad = null, bool DeOtroDia = false, VentasPorDepartamentoDto? PorDepartamento = null,
     int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null, long RedondeoCentavos = 0,
-    string? IntegridadBitacora = null);
+    string? IntegridadBitacora = null,
+    CobradoEnEleventaDto? CobradoEnEleventa = null,
+    CuadreConEleventaDto? CuadreConEleventa = null);
+
+/// <summary>
+/// Lo cobrado directo en eleventa en un día (auditoría 2, A9-56), desde el historial de eleventa ya leído en la base
+/// (sin contar dos veces lo que cobró el POS y mandó por el puente).
+/// </summary>
+/// <param name="Tickets">Tickets cobrados en eleventa (sin cancelados).</param>
+/// <param name="TotalCentavos">Importe neto cobrado en eleventa (ya con sus devoluciones restadas).</param>
+/// <param name="HastaLocal">Si el historial solo cubre hasta esa hora del día, la hora local hasta donde llega; vacío si cubre el final del día.</param>
+/// <param name="DesdeLocal">Si el historial empieza después del inicio del día, la hora local desde donde cubre; vacío si cubre desde el inicio.</param>
+public sealed record CobradoEnEleventaDto(
+    int Tickets, long TotalCentavos, DateTime? HastaLocal = null, DateTime? DesdeLocal = null);
+
+/// <summary>Cómo salió el cuadre de punta a punta entre el POS y eleventa en el corte del día (auditoría 2, A11-56).</summary>
+public enum EstadoCuadreEleventa
+{
+    /// <summary>No se consultó eleventa (no está configurado, no contestó o se ve desde el central).</summary>
+    SinConsulta = 0,
+    /// <summary>Lo enviado del día está en eleventa y su total coincide.</summary>
+    Cuadrado = 1,
+    /// <summary>Hay operaciones del día pendientes en la bandeja o por revisar; lo enviado coincide (o no se consultó eleventa).</summary>
+    Pendientes = 2,
+    /// <summary>Se detectaron diferencias entre el POS y lo registrado en eleventa.</summary>
+    Diferencias = 3,
+}
+
+/// <summary>
+/// Cuadre de punta a punta entre las ventas del POS del día y eleventa (auditoría 2, A11-56).
+/// </summary>
+/// <param name="Estado">Resultado del cuadre (<see cref="EstadoCuadreEleventa"/>).</param>
+/// <param name="Enviadas">Cuántas ventas del día se confirmaron enviadas a eleventa.</param>
+/// <param name="TotalEnviadoPosCentavos">Total neto esperado en eleventa por las ventas enviadas del día.</param>
+/// <param name="TotalEnEleventaCentavos">Total encontrado en eleventa para esos tickets; vacío si no se consultó eleventa.</param>
+/// <param name="Pendientes">Operaciones del día pendientes en la bandeja hacia eleventa.</param>
+/// <param name="PorRevisar">Operaciones del día por revisar (bandeja, vueltas o ventas a mano sin decidir).</param>
+/// <param name="ConDiferencia">Ventas con diferencia entre el POS y eleventa (faltantes, cambiadas, total distinto o sin envío).</param>
+/// <param name="Detalle">Resumen corto en palabras para mostrar en pantalla e impreso.</param>
+public sealed record CuadreConEleventaDto(
+    EstadoCuadreEleventa? Estado, int Enviadas, long TotalEnviadoPosCentavos, long? TotalEnEleventaCentavos = null,
+    int Pendientes = 0, int PorRevisar = 0, int ConDiferencia = 0, string? Detalle = null);
 
 /// <param name="Tickets">Los de ese día (de un turno que viene de otro día, solo los de hoy), como lo vendido y las formas de pago.</param>
 /// <param name="EsperadoCentavos">El efectivo que debería haber en todo el turno: el de su corte o, si sigue abierto, el de ahora. Vacío en el piloto.</param>

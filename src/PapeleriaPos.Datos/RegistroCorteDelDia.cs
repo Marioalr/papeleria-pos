@@ -17,6 +17,33 @@ namespace PapeleriaPos.Datos;
 /// <param name="BandejaUtc">Cuándo dijo <paramref name="PorSubir"/>: si dejó de decirlo (se apagó o perdió la conexión), ya no se sabe.</param>
 public sealed record PresenciaDeCaja(DateTime? VistoUtc, int? PorSubir, int? ConError, DateTime? BandejaUtc = null);
 
+/// <summary>Un ticket leído en eleventa para el cuadre del corte del día (auditoría 2, A11-56).</summary>
+/// <param name="Id"><c>VENTATICKETS.ID</c>.</param>
+/// <param name="Folio"><c>VENTATICKETS.FOLIO</c>.</param>
+/// <param name="TotalCentavos">Total en centavos (<c>VENTATICKETS.TOTAL</c>).</param>
+/// <param name="Cancelado"><c>ESTA_CANCELADO = 't'</c>.</param>
+/// <param name="MarcaLocal"><c>CREADO_EN</c> en hora local de la tienda.</param>
+public sealed record TicketEnEleventaParaCuadre(int Id, int? Folio, long TotalCentavos, bool Cancelado, DateTime? MarcaLocal);
+
+/// <summary>Resultado de consultar eleventa para el cuadre del corte del día.</summary>
+/// <param name="Tickets">Tickets encontrados por <c>VENTATICKETS.ID</c>; vacío si no se consultó.</param>
+/// <param name="Error">Motivo si no se pudo consultar eleventa; vacío si respondió bien.</param>
+/// <param name="PuenteEscribiendo">Si esta PC tiene encendido el envío del puente a eleventa.</param>
+public sealed record LecturaCuadreEleventa(
+    IReadOnlyDictionary<int, TicketEnEleventaParaCuadre> Tickets,
+    string? Error = null,
+    bool PuenteEscribiendo = false);
+
+/// <summary>
+/// Consulta opcional a eleventa para el cuadre de punta a punta del corte del día (auditoría 2, A11-56).
+/// Sin ella (en pruebas sin Firebird o desde la réplica del central), el corte arma el cuadre con la base local o lo deja sin consultar.
+/// </summary>
+public interface IConsultaCuadreEleventa
+{
+    bool PuenteEscribiendo { get; }
+    Task<LecturaCuadreEleventa> LeerTicketsAsync(IReadOnlyCollection<int> ticketIds, CancellationToken ct = default);
+}
+
 /// <summary>
 /// El corte del día (entrega 6, docs/propuesta-interfaz.md «Corte», 2026-10-14): todas las cajas y turnos de la
 /// sucursal en un día, para quien tiene «ver y cerrar el corte del día». Los turnos del día son los que tocan ese día:
@@ -71,9 +98,16 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
     /// Con la utilidad del día y el costo de cada departamento (y lo vendido por departamento): solo para quien tiene «Ver
     /// costos, utilidad y margen».
     /// </param>
+    /// <param name="eleventa">
+    /// Consulta opcional a eleventa (auditoría 2, A11-56): vacía sin Firebird o desde la réplica del central.
+    /// </param>
+    /// <param name="conCuadreEleventa">
+    /// Si arma el cuadre local del puente con eleventa (lee <c>EnviosAEleventa</c>, que no sube al central). Se apaga desde
+    /// <see cref="Central.DiasDelCuadre"/> y la consola del central, que corren sobre la réplica y no lo usan en las partidas.
+    /// </param>
     public async Task<CorteDelDiaDto> ArmarAsync(
         Guid sucursalId, DateOnly fecha, IReadOnlyDictionary<Guid, PresenciaDeCaja> presencias, bool piloto = false, bool porDepartamento = false,
-        bool conUtilidad = false, CancellationToken ct = default)
+        bool conUtilidad = false, CancellationToken ct = default, IConsultaCuadreEleventa? eleventa = null, bool conCuadreEleventa = true)
     {
         var (desde, hasta) = Rango(fecha);
         var ahora = Ahora;
@@ -222,6 +256,11 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
         UtilidadDelDiaDto? utilidad = null;
         if (porDepartamento || conUtilidad)
             (ventasPorDepartamento, utilidad) = await PorDepartamentoAsync(vigentesDelDia, devueltas, conUtilidad, ct);
+        var cobradoEnEleventa = await CobradoEnEleventaAsync(sucursalId, desde, hasta, piloto, ct);
+        var cuadreConEleventa = conCuadreEleventa
+            ? await CuadreConEleventaAsync(
+                sucursalId, desde, hasta, ids, movimientosDelDia, devolucionesDelDia, piloto, deOtroDia, eleventa, ct)
+            : null;
         return new CorteDelDiaDto(fecha, filas, vendidoCentavos, vigentesDelDia.Count, efectivoCentavos,
             tarjetaCentavos, transferenciaCentavos, fiadoCentavos, porVerificar, salidas,
             entradasCentavos,
@@ -233,7 +272,333 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
             cobrosRechazados.Count + abonosRechazados.Count, cobrosRechazados.Sum(c => c.MontoCentavos) + abonosRechazados.Sum(a => a.MontoCentavos),
             await CopiasAsync(sucursalId, desde, hasta, deOtroDia, ct),
             redondeoCentavos,
-            integridadBitacora);
+            integridadBitacora,
+            cobradoEnEleventa,
+            cuadreConEleventa);
+    }
+
+    private const int GrupoConsulta = 500;
+
+    /// <summary>
+    /// Lo cobrado directo en eleventa ese día (auditoría 2, A9-56), desde el historial de eleventa ya guardado en la base
+    /// (que excluye las ventas del POS mandadas por el puente). Reutilizable también sobre la réplica del central.
+    /// </summary>
+    private async Task<CobradoEnEleventaDto?> CobradoEnEleventaAsync(
+        Guid sucursalId, DateTime desde, DateTime hasta, bool piloto, CancellationToken ct)
+    {
+        var marca = await db.HistorialesDeEleventa.AsNoTracking().FirstOrDefaultAsync(h => h.SucursalId == sucursalId, ct);
+        DateTime recDesde, recHasta;
+        DateTime? desdeLocal = null, hastaLocal = null;
+        if (marca is not null)
+        {
+            recDesde = !marca.LlegoAlInicio && marca.CompletoDesdeUtc > desde ? marca.CompletoDesdeUtc : desde;
+            recHasta = marca.HastaUtc < hasta ? marca.HastaUtc : hasta;
+            if (recDesde >= recHasta)
+                return null;
+            if (!marca.LlegoAlInicio && marca.CompletoDesdeUtc > desde)
+                desdeLocal = HoraMexico.ALocal(recDesde);
+            if (marca.HastaUtc < hasta)
+                hastaLocal = HoraMexico.ALocal(recHasta);
+        }
+        else if (piloto)
+        {
+            return null;
+        }
+        else
+        {
+            (recDesde, recHasta) = (desde, hasta);
+        }
+
+        var historicas = await db.VentasHistoricas.AsNoTracking()
+            .Where(h => h.SucursalId == sucursalId && !h.Cancelada && h.FechaUtc >= recDesde && h.FechaUtc < recHasta)
+            .Select(h => new { h.Id, h.TotalCentavos })
+            .ToListAsync(ct);
+
+        if (historicas.Count > 0)
+        {
+            // Seguro extra: si algún ticket histórico compartiera origen con una venta del puente o anotada a mano, no se cuenta dos veces.
+            var mapeosHistoricos = new List<(string IdOrigen, Guid IdNuevo)>();
+            foreach (var grupo in historicas.Select(h => h.Id).Chunk(GrupoConsulta))
+            {
+                var parte = await db.MapeosImportacion.AsNoTracking()
+                    .Where(m => m.Origen == "eleventa" && m.Entidad == nameof(Nucleo.Historico.VentaHistorica) && grupo.Contains(m.IdNuevo))
+                    .Select(m => new { m.IdOrigen, m.IdNuevo })
+                    .ToListAsync(ct);
+                mapeosHistoricos.AddRange(parte.Select(p => (p.IdOrigen, p.IdNuevo)));
+            }
+            if (mapeosHistoricos.Count > 0)
+            {
+                var origenesPuente = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var grupo in mapeosHistoricos.Select(m => m.IdOrigen).Distinct().Chunk(GrupoConsulta))
+                {
+                    origenesPuente.UnionWith(await db.MapeosImportacion.AsNoTracking()
+                        .Where(m => m.Origen == "eleventa" && (m.Entidad == nameof(Venta) || m.Entidad == "VentaAnotadaAMano") && grupo.Contains(m.IdOrigen))
+                        .Select(m => m.IdOrigen)
+                        .ToListAsync(ct));
+                }
+                if (origenesPuente.Count > 0)
+                {
+                    var excluidas = mapeosHistoricos.Where(m => origenesPuente.Contains(m.IdOrigen)).Select(m => m.IdNuevo).ToHashSet();
+                    historicas = historicas.Where(h => !excluidas.Contains(h.Id)).ToList();
+                }
+            }
+        }
+
+        if (marca is null && historicas.Count == 0)
+            return null;
+
+        return new CobradoEnEleventaDto(historicas.Count, historicas.Sum(h => h.TotalCentavos), hastaLocal, desdeLocal);
+    }
+
+    /// <summary>
+    /// Cuadre de punta a punta del día entre lo cobrado/enviado por el POS y lo registrado en eleventa (auditoría 2, A11-56).
+    /// Nunca bloquea el corte del día ni falla cuando no hay conexión a Firebird (o al correr sobre la réplica del central).
+    /// </summary>
+    private async Task<CuadreConEleventaDto?> CuadreConEleventaAsync(
+        Guid sucursalId, DateTime desde, DateTime hasta, List<Guid> turnoIds,
+        List<MovimientoCaja> movimientosDelDia, List<Devolucion> devolucionesDelDia,
+        bool piloto, bool deOtroDia, IConsultaCuadreEleventa? eleventa, CancellationToken ct)
+    {
+        var ventasDia = await db.Ventas.AsNoTracking()
+            .Where(v => v.SucursalId == sucursalId && v.PagadaUtc >= desde && v.PagadaUtc < hasta
+                && (v.Estado == EstadoVenta.Pagada || v.Estado == EstadoVenta.Cancelada))
+            .Select(v => new { v.Id, v.Estado, v.CreadaUtc, v.TotalCentavos, v.RedondeoCentavos })
+            .ToListAsync(ct);
+
+        var enviosVenta = new Dictionary<Guid, EnvioAEleventa>();
+        foreach (var grupo in ventasDia.Select(v => v.Id).Chunk(GrupoConsulta))
+        {
+            foreach (var e in await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.VentaId != null && grupo.Contains(e.VentaId.Value))
+                .ToListAsync(ct))
+                enviosVenta.TryAdd(e.VentaId!.Value, e);
+        }
+
+        // Otras operaciones del día que también van por la bandeja (devoluciones, cancelaciones, movimientos).
+        var otrosEnviosDia = new List<EnvioAEleventa>();
+        foreach (var grupo in devolucionesDelDia.Select(d => d.Id).Chunk(GrupoConsulta))
+        {
+            otrosEnviosDia.AddRange(await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
+                    && e.DevolucionId != null && grupo.Contains(e.DevolucionId.Value))
+                .ToListAsync(ct));
+        }
+        foreach (var grupo in movimientosDelDia.Select(m => m.Id).Chunk(GrupoConsulta))
+        {
+            otrosEnviosDia.AddRange(await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.MovimientoDeCaja && e.MovimientoId != null && grupo.Contains(e.MovimientoId.Value))
+                .ToListAsync(ct));
+        }
+        var idaIds = await db.Set<DevolucionDeEleventa>().AsNoTracking()
+            .Where(d => d.SucursalId == sucursalId && d.FechaUtc >= desde && d.FechaUtc < hasta)
+            .Select(d => d.Id)
+            .ToListAsync(ct);
+        foreach (var grupo in idaIds.Chunk(GrupoConsulta))
+        {
+            otrosEnviosDia.AddRange(await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.DevolucionDeEleventa && e.DevolucionDeEleventaId != null && grupo.Contains(e.DevolucionDeEleventaId.Value))
+                .ToListAsync(ct));
+        }
+
+        var hayTurnoEleventa = turnoIds.Count > 0 && await db.Set<TurnoEnEleventa>().AsNoTracking().AnyAsync(t => turnoIds.Contains(t.TurnoId), ct);
+        var puenteEnElDia = piloto || eleventa?.PuenteEscribiendo == true || enviosVenta.Count > 0 || otrosEnviosDia.Count > 0 || hayTurnoEleventa;
+        if (!puenteEnElDia)
+            return null;
+
+        // Devoluciones y cancelaciones de las ventas del día (incluso hechas después), para saber lo esperado en eleventa.
+        var devolucionesDeVentas = new List<Devolucion>();
+        foreach (var grupo in ventasDia.Select(v => v.Id).Chunk(GrupoConsulta))
+        {
+            devolucionesDeVentas.AddRange(await db.Devoluciones.AsNoTracking()
+                .Where(d => grupo.Contains(d.VentaId))
+                .ToListAsync(ct));
+        }
+        var enviosPorDevolucion = new Dictionary<Guid, EnvioAEleventa>();
+        foreach (var grupo in devolucionesDeVentas.Select(d => d.Id).Chunk(GrupoConsulta))
+        {
+            foreach (var e in await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
+                    && e.DevolucionId != null && grupo.Contains(e.DevolucionId.Value))
+                .ToListAsync(ct))
+                enviosPorDevolucion.TryAdd(e.DevolucionId!.Value, e);
+        }
+        var vueltasPorDevolucion = new HashSet<Guid>();
+        foreach (var grupo in devolucionesDeVentas.Select(d => d.Id).Chunk(GrupoConsulta))
+        {
+            vueltasPorDevolucion.UnionWith(await db.Set<DevolucionDesdeEleventa>().AsNoTracking()
+                .Where(v => v.DevolucionId != null && grupo.Contains(v.DevolucionId.Value))
+                .Select(v => v.DevolucionId!.Value)
+                .ToListAsync(ct));
+        }
+        var vueltasPorRevisar = await db.Set<DevolucionDesdeEleventa>().AsNoTracking()
+            .Where(v => v.PorRevisar != null && v.RevisadaUtc == null && v.DevueltaUtc >= desde && v.DevueltaUtc < hasta
+                && db.Ventas.Any(vn => vn.Id == v.VentaId && vn.SucursalId == sucursalId))
+            .CountAsync(ct);
+
+        var aManoSinDecidir = new HashSet<Guid>();
+        foreach (var grupo in ventasDia.Select(v => v.Id).Chunk(GrupoConsulta))
+        {
+            aManoSinDecidir.UnionWith(await db.MapeosImportacion.AsNoTracking()
+                .Where(m => m.Origen == "eleventa" && m.Entidad == "VentaAnotadaAManoSinDecidir" && grupo.Contains(m.IdNuevo))
+                .Select(m => m.IdNuevo)
+                .ToListAsync(ct));
+        }
+
+        var devsPorVenta = devolucionesDeVentas.ToLookup(d => d.VentaId);
+        var enviadas = 0;
+        var pendientes = otrosEnviosDia.Count(e => e.Estado == EstadoEnvioEleventa.Pendiente);
+        var porRevisar = otrosEnviosDia.Count(e => e.Estado == EstadoEnvioEleventa.PorRevisar) + vueltasPorRevisar;
+        var conDiferencia = 0;
+        long totalEnviadoPosCentavos = 0;
+        var porVerificar = new List<(DateTime CreadaUtc, int TicketEleventa, bool EsperadoCancelado, long EsperadoCentavos)>();
+
+        foreach (var v in ventasDia)
+        {
+            if (!enviosVenta.TryGetValue(v.Id, out var envio))
+            {
+                if (v.Estado == EstadoVenta.Pagada && ((!deOtroDia && eleventa?.PuenteEscribiendo == true) || enviosVenta.Count > 0))
+                    conDiferencia++;
+                continue;
+            }
+            switch (envio.Estado)
+            {
+                case EstadoEnvioEleventa.Pendiente:
+                    pendientes++;
+                    break;
+                case EstadoEnvioEleventa.PorRevisar:
+                    porRevisar++;
+                    break;
+                case EstadoEnvioEleventa.AMano:
+                    if (aManoSinDecidir.Contains(v.Id))
+                        porRevisar++;
+                    break;
+                case EstadoEnvioEleventa.Descartada:
+                    if (v.Estado == EstadoVenta.Pagada)
+                        conDiferencia++;
+                    break;
+                case EstadoEnvioEleventa.Enviada:
+                    enviadas++;
+                    bool esperadoCancelado;
+                    long esperadoNeto;
+                    var devs = devsPorVenta[v.Id];
+                    if (v.Estado == EstadoVenta.Cancelada)
+                    {
+                        var cancelPendiente = devs.Any(d => d.EsCancelacion
+                            && enviosPorDevolucion.TryGetValue(d.Id, out var ed)
+                            && ed.Estado is EstadoEnvioEleventa.Pendiente or EstadoEnvioEleventa.PorRevisar);
+                        esperadoCancelado = !cancelPendiente;
+                        esperadoNeto = cancelPendiente ? v.TotalCentavos + v.RedondeoCentavos : 0;
+                    }
+                    else
+                    {
+                        esperadoCancelado = false;
+                        long devueltoEnEleventa = 0;
+                        foreach (var d in devs.Where(d => !d.EsCancelacion))
+                        {
+                            var enEleventa = vueltasPorDevolucion.Contains(d.Id)
+                                || (enviosPorDevolucion.TryGetValue(d.Id, out var ed)
+                                    && ed.Estado is EstadoEnvioEleventa.Enviada or EstadoEnvioEleventa.AMano);
+                            if (enEleventa)
+                                devueltoEnEleventa += d.TotalCentavos + d.RedondeoCentavos;
+                        }
+                        esperadoNeto = Math.Max(0, v.TotalCentavos + v.RedondeoCentavos - devueltoEnEleventa);
+                    }
+                    totalEnviadoPosCentavos += esperadoNeto;
+                    if (envio.TicketEleventa is not { } ticketId)
+                        conDiferencia++;
+                    else
+                        porVerificar.Add((v.CreadaUtc, ticketId, esperadoCancelado, esperadoNeto));
+                    break;
+            }
+        }
+
+        long? totalEnEleventaCentavos = null;
+        string? errorConsulta = null;
+        var consultado = false;
+        if (eleventa is not null)
+        {
+            if (porVerificar.Count == 0)
+            {
+                consultado = true;
+                totalEnEleventaCentavos = 0;
+            }
+            else
+            {
+                var lectura = await eleventa.LeerTicketsAsync(porVerificar.Select(x => x.TicketEleventa).Distinct().ToList(), ct);
+                if (lectura.Error is not null)
+                {
+                    errorConsulta = lectura.Error;
+                }
+                else
+                {
+                    consultado = true;
+                    long sumaEleventa = 0;
+                    foreach (var item in porVerificar)
+                    {
+                        if (!lectura.Tickets.TryGetValue(item.TicketEleventa, out var t))
+                        {
+                            conDiferencia++;
+                            continue;
+                        }
+                        var marcaEsperada = MarcaEleventa(item.CreadaUtc);
+                        if (t.MarcaLocal is not { } marca || marca != marcaEsperada)
+                        {
+                            conDiferencia++;
+                            continue;
+                        }
+                        var enEleventa = t.Cancelado ? 0 : t.TotalCentavos;
+                        sumaEleventa += enEleventa;
+                        if (t.Cancelado != item.EsperadoCancelado || (!item.EsperadoCancelado && enEleventa != item.EsperadoCentavos))
+                            conDiferencia++;
+                    }
+                    totalEnEleventaCentavos = sumaEleventa;
+                }
+            }
+        }
+
+        var estado = conDiferencia > 0 ? EstadoCuadreEleventa.Diferencias
+            : !consultado ? (pendientes > 0 || porRevisar > 0 ? EstadoCuadreEleventa.Pendientes : EstadoCuadreEleventa.SinConsulta)
+            : (pendientes > 0 || porRevisar > 0) ? EstadoCuadreEleventa.Pendientes
+            : EstadoCuadreEleventa.Cuadrado;
+
+        var detalle = ArmarDetalleCuadre(estado, enviadas, totalEnviadoPosCentavos, totalEnEleventaCentavos, pendientes, porRevisar, conDiferencia, errorConsulta);
+        return new CuadreConEleventaDto(estado, enviadas, totalEnviadoPosCentavos, totalEnEleventaCentavos, pendientes, porRevisar, conDiferencia, detalle);
+    }
+
+    private static DateTime MarcaEleventa(DateTime fechaUtc)
+    {
+        var local = HoraMexico.ALocal(fechaUtc);
+        return new DateTime(local.Ticks - local.Ticks % 1000);
+    }
+
+    private static string ArmarDetalleCuadre(
+        EstadoCuadreEleventa estado, int enviadas, long totalPos, long? totalEleventa,
+        int pendientes, int porRevisar, int conDiferencia, string? errorConsulta)
+    {
+        var partesPendientes = new List<string>();
+        if (pendientes > 0)
+            partesPendientes.Add($"{pendientes} {(pendientes == 1 ? "pendiente en bandeja" : "pendientes en bandeja")}");
+        if (porRevisar > 0)
+            partesPendientes.Add($"{porRevisar} por revisar");
+        var cola = partesPendientes.Count > 0 ? string.Join(" y ", partesPendientes) : null;
+
+        return estado switch
+        {
+            EstadoCuadreEleventa.Cuadrado when enviadas == 0 => "Sin ventas del POS en la bandeja este día.",
+            EstadoCuadreEleventa.Cuadrado => $"Cuadra con eleventa · {enviadas} {(enviadas == 1 ? "venta" : "ventas")} ({AlertasTelegram.Dinero(totalPos)}).",
+            EstadoCuadreEleventa.Pendientes when totalEleventa is not null =>
+                $"{cola}; lo enviado ({enviadas}, {AlertasTelegram.Dinero(totalPos)}) cuadra con eleventa.",
+            EstadoCuadreEleventa.Pendientes =>
+                $"{cola}; sin consultar eleventa{(enviadas > 0 ? $" ({enviadas} enviadas por {AlertasTelegram.Dinero(totalPos)})" : "")}.",
+            EstadoCuadreEleventa.Diferencias when totalEleventa is { } enEl =>
+                $"{conDiferencia} {(conDiferencia == 1 ? "diferencia" : "diferencias")} con eleventa: POS enviado {AlertasTelegram.Dinero(totalPos)} vs eleventa {AlertasTelegram.Dinero(enEl)}"
+                + (cola is null ? "." : $" ({cola})."),
+            EstadoCuadreEleventa.Diferencias =>
+                $"{conDiferencia} {(conDiferencia == 1 ? "diferencia" : "diferencias")} en la bandeja del POS"
+                + (cola is null ? "." : $" ({cola})."),
+            _ => (errorConsulta ?? "Sin consultar eleventa.")
+                + (enviadas > 0 ? $" {enviadas} {(enviadas == 1 ? "enviada" : "enviadas")} ({AlertasTelegram.Dinero(totalPos)})." : ""),
+        };
     }
 
     /// <summary>

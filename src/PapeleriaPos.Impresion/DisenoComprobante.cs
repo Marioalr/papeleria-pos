@@ -169,6 +169,25 @@ public static class DisenoComprobante
         }
         if (d.Utilidad is { } utilidad)
             Dinero("Utilidad bruta", utilidad.UtilidadCentavos, negrita: true);
+        if (d.CobradoEnEleventa is { } cobradoEleventa)
+        {
+            Dinero($"Cobrado en eleventa ({cobradoEleventa.Tickets})", cobradoEleventa.TotalCentavos);
+            if (cobradoEleventa.HastaLocal is { } hastaEl)
+                Texto($"  Hasta las {hastaEl.ToString("HH:mm", Mexico)} (sin lo del puente).", sangria: 0);
+        }
+        if (d.CuadreConEleventa is { } cuadreEleventa)
+        {
+            var estado = cuadreEleventa.Estado switch
+            {
+                EstadoCuadreEleventa.Cuadrado => "Cuadra",
+                EstadoCuadreEleventa.Pendientes => "Pendientes",
+                EstadoCuadreEleventa.Diferencias => "Diferencias",
+                _ => "Sin consultar",
+            };
+            Linea("Cuadre con eleventa", estado);
+            if (!string.IsNullOrWhiteSpace(cuadreEleventa.Detalle))
+                Texto("  " + cuadreEleventa.Detalle);
+        }
 
         Seccion("TURNOS");
         if (d.Turnos.Count == 0)

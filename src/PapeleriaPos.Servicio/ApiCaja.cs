@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net.Sockets;
+using FirebirdSql.Data.FirebirdClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PapeleriaPos.Datos;
@@ -172,7 +174,7 @@ public static class ApiCaja
         // si no se da; uno que ya pasó solo se ve) y lo vendido por departamento; la utilidad (y el costo de cada departamento),
         // solo para quien ve la utilidad.
         api.MapGet("/cajas/{cajaId:guid}/corte-del-dia", async (Guid cajaId, Guid usuarioId, DateOnly? fecha, PosDbContext db, PresenciaCajas presencia,
-            OpcionesEleventa opcionesEleventa) =>
+            OpcionesEleventa opcionesEleventa, IServiceProvider servicios, CancellationToken ct) =>
         {
             var caja = await db.Cajas.FindAsync(cajaId) ?? throw new InvalidOperationException("La caja no existe.");
             var control = new ServicioControl(db);
@@ -181,8 +183,9 @@ public static class ApiCaja
             var hoy = registro.Hoy;
             if (fecha > hoy)
                 throw new InvalidOperationException(RegistroCorteDelDia.TodaviaNoLlega);
+            var consultaEleventa = servicios.GetService<IConsultaCuadreEleventa>() ?? new ConsultaCuadreEleventa(opcionesEleventa);
             var dia = await registro.ArmarAsync(caja.SucursalId, fecha ?? hoy, presencia.Foto(), opcionesEleventa.CorteEnEleventa, porDepartamento: true,
-                conUtilidad: await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad));
+                conUtilidad: await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad), ct, consultaEleventa);
             // El piloto: los turnos que cerró el corte de eleventa dicen lo que se contó allá (TurnosDelPiloto), también los de un
             // día del piloto que se ve después de dejarlo. Un día que ya pasó es del piloto si lo fue, no según el de hoy.
             dia = await CorteEnElPiloto.ConLoDeEleventaAsync(db, dia);
@@ -759,5 +762,40 @@ public static class ApiCaja
         {
             FolioEleventa = folioEleventa, AlCobrar = configuracion.AlCobrar, Impresiones = v.TicketImpresiones, Formato = configuracion.Formato,
         };
+    }
+}
+
+/// <summary>
+/// Consulta de solo lectura a Firebird para el cuadre de punta a punta del corte del día (auditoría 2, A11-56).
+/// Si eleventa no está configurado o no contesta a tiempo, devuelve el motivo sin detener el corte.
+/// </summary>
+internal sealed class ConsultaCuadreEleventa(OpcionesEleventa opciones) : IConsultaCuadreEleventa
+{
+    public bool PuenteEscribiendo => opciones.Escribir;
+
+    public async Task<LecturaCuadreEleventa> LeerTicketsAsync(IReadOnlyCollection<int> ticketIds, CancellationToken ct = default)
+    {
+        if (ticketIds.Count == 0)
+            return new LecturaCuadreEleventa(new Dictionary<int, TicketEnEleventaParaCuadre>(), null, PuenteEscribiendo);
+
+        var servidor = opciones.ServidorParaEscribir() ?? opciones.Conexion();
+        if (servidor is null)
+            return new LecturaCuadreEleventa(new Dictionary<int, TicketEnEleventaParaCuadre>(), "Eleventa no está configurado para consultar.", PuenteEscribiendo);
+
+        var espera = TimeSpan.FromSeconds(Math.Clamp(opciones.SegundosMaximos, 1, 5));
+        try
+        {
+            // FirebirdClient no soporta cancelación en vuelo (LectorEleventa.FirebirdSinCancelar): se acota con WaitAsync.
+            var tickets = await LectorEleventa.LeerParaCuadreAsync(servidor, ticketIds, FirebirdSinCancelar.Nunca).WaitAsync(espera, ct);
+            return new LecturaCuadreEleventa(tickets, null, PuenteEscribiendo);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is FbException or IOException or SocketException or TimeoutException or OperationCanceledException)
+        {
+            return new LecturaCuadreEleventa(new Dictionary<int, TicketEnEleventaParaCuadre>(), LectorEleventa.Explicar(ex, servidor), PuenteEscribiendo);
+        }
     }
 }
