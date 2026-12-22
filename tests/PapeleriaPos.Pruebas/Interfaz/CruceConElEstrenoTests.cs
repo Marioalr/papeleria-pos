@@ -693,6 +693,15 @@ public sealed class CruceConElEstrenoTests : IDisposable
             await using var p = new PantallaSinNavegador(servicios);
             await p.AbrirAsync<PantallaCaja>([]);
             await SinAltaHastaAsync(p, () => HayFichas(p), "las fichas de la copia");
+            // Tanto PantallaCaja como Entrada actualizan en segundo plano al abrir con la copia: esperar a que terminen todas las
+            // peticiones con la llave de antes y sus preguntas por la pendiente, para que no sigan corriendo al cambiar
+            // PendienteSinRespuesta ni cuenten como la subida de la bandeja.
+            await VentaConCopia.EsperarAsync(() =>
+                !contingencia.EnLinea
+                && c.Cruce.Contestadas.Count(x => x.Llave == c.Vieja) == c.Cruce.Pedidas.Count(x => x.Llave == c.Vieja)
+                && c.Cruce.Contestadas.Count(x => x.Llave == pendiente && x.Ruta == RutasDeLaRedCifrada.Equipos)
+                    == c.Cruce.Contestadas.Count(x => x.Llave == c.Vieja && x.Estado == HttpStatusCode.Unauthorized),
+                "las preguntas por la pendiente al abrir");
             // Cada petición que recibió el 401 antes de que la caja pasara a su copia preguntó una vez.
             var alAbrir = c.Cruce.Cuantas(RutasDeLaRedCifrada.Equipos, pendiente);
             Assert.True(alAbrir >= 1, "Al abrir no se preguntó por la pendiente.");
