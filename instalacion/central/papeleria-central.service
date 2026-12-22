@@ -1,0 +1,43 @@
+[Unit]
+Description=Papelería POS - Servidor Central
+After=network-online.target netbird.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=papeleriapos
+Group=papeleriapos
+WorkingDirectory=/opt/papeleriapos-central
+EnvironmentFile=/etc/papeleriapos-central/central.env
+ExecStart=/opt/papeleriapos-central/PapeleriaPos.Servicio
+
+# Carpeta de datos con permisos 0700 (exigidos por ModoCentral.PrepararCarpeta).
+StateDirectory=papeleriapos-central
+StateDirectoryMode=0700
+
+# Reinicio automático ante fallos (un trabajo de fondo caído sale con código 1).
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Endurecimiento básico.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/papeleriapos-central
+ReadOnlyPaths=/opt/papeleriapos-central /etc/papeleriapos-central
+
+# Registro en journald.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=papeleria-central
+
+[Install]
+WantedBy=multi-user.target
