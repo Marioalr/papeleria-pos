@@ -65,7 +65,7 @@ Estados usados:
 
 | ID | Grav. | Estado | Evidencia en `main` |
 |---|---|---|---|
-| **A2-01** | medio | **Cubierto** | `#328` (`1F`): `caja.css` (tarjetas compactas en `F2`) y pruebas de `ImpresionesEnF2`. |
+| **A2-01** | medio | **Cubierto** | `#328` (`1F`): `caja.css` (tarjetas compactas en `F2`), `F2ConTecladoTests.cs`, `TarjetasDelContadorEnF2Tests.cs`. |
 | **A2-02** | medio | **Cubierto** | `#328` (`1F`): `caja.css` (contraste de tarjeta elegida en `F2`). |
 | **A2-03** | medio | **Cubierto** | `#436` (`3A después`): `EstadoCaja.razor:136` (`CadaCuanto = 15 s`), `PantallaVenta.razor:1349-1350` (refresco al volver a Venta). |
 | **A2-04** | medio | **Cubierto** | `#415` (`3A antes`): `PantallaVenta.razor:7791-7797` (aviso de impresiones pendientes de toda la sucursal en «Salir»), `CobroConTecladoTests.cs`. |
@@ -139,7 +139,7 @@ Estados usados:
 | **A6-08** | bajo | **Bloqueado externo** | Documento limpio en `#319`; falta cuerpo `#23` y decisión sobre metadatos históricos. |
 | **A6-09** | bajo | **Cubierto** | `#319`. |
 | **A6-17** | bajo | **Cubierto** | `#365` (`2G1`): `SeguridadCajas.cs` y rutas de `localhost` endurecidas (no abre administración sin PIN/sesión). |
-| **A6-19** | bajo (grupo) | **Parcial (código pendiente)** | Cubiertos: `/api/estado` restringido y huella de tienda (`#420`, `ApiCajas.cs`, `CajasEnRedApiTests.cs`), no registrar usuario en fallo de PIN (`983ea693`, `UsuarioEscritoAlFallarElPinTests.cs`), `/turnos/{id}/efectivo` protegido (`#354`) y PDF de trámites limpiado al cerrar (`983ea693`, `PdfDeDescargasAlAbrirTests.cs`). Quedan pendientes: firma en archivo de traspasos (`ApiTraspasos.cs:49-53`, módulo provisional) y observación en Parte B de trabajos impresos con caja cerrada (`AgenteImpresion.cs:197-200`). |
+| **A6-19** | bajo (grupo) | **Parcial (código pendiente)** | Cubiertos: `/api/estado` restringido y huella de tienda (`#420`, `ApiCajas.cs`, `CajasEnRedApiTests.cs`), no registrar usuario en fallo de PIN (`983ea693`, `UsuarioEscritoAlFallarElPinTests.cs`), `/turnos/{id}/efectivo` protegido (`#354`) y PDF de trámites limpiado al cerrar (`983ea693`, `PdfDeDescargasAlAbrirTests.cs`). Quedan pendientes: firma en archivo de traspasos (`ApiTraspasos.cs:49-53`, módulo provisional) y observación en Parte B de trabajos impresos con caja cerrada (`src/Impresiones/PapeleriaPos.Impresiones.Windows/AgenteImpresion.cs:166-188`: `TrabajoDeLaCola.Decidir` con `salioSinVerlo` y `_cliente.DeleteJob`). |
 
 ### 2.9 Área 8 · Impresiones
 
@@ -158,7 +158,7 @@ Estados usados:
 | ID | Grav. | Estado | Evidencia en `main` |
 |---|---|---|---|
 | **A9-01** | **alto** | **Cubierto** | `#358` (`2B`): `RevisionDeLaBandeja.cs`, `RegistroCaja.cs`, `BandejaRevisadaTests.cs` (D3: lo que sube sin permiso entra marcado `PorRevisar`). |
-| **A9-51b** | **alto** | **Cubierto** | `#361` (`2C`, D4): `RegistroDevoluciones.cs`, `DevolverCancelar.razor`, `DevolucionesTransferenciaTests.cs`. |
+| **A9-51b** | **alto** | **Cubierto** | `#361` (`2C`, D4): `RegistroDevoluciones.cs`, `DevolverCancelar.razor`, `DevolucionesYTransferenciasTests.cs`, `DevolverYVerificarConTecladoTests.cs`, `TransferenciasYDevolucionesApiTests.cs`. |
 | **A9-02** | medio | **Cubierto** | `#358` (`2B`): `RevisionDeLaBandeja.cs` (lista cerrada de acciones válidas desde bandeja), `BandejaRevisadaTests.cs`. |
 | **A9-03** | medio | **Cubierto** | `#358` (`2B`): `RevisionDeLaBandeja.cs` revisa permiso de artículo común también al subir de bandeja. |
 | **A9-04** | medio | **Cubierto** | `29b3e1e3` (`3F1`): `AjustesMermas.razor`, `Bitacora.cs`, `AutorizacionAlGastarlaTests.cs`. |
@@ -208,7 +208,7 @@ Estados usados:
 | **A12-06** | medio | **Cubierto** | `#356` (`2F`): `TareasDeFondo.cs`, `Respaldos.cs`, `ApiCaja.cs`, `RespaldoCadaHoraTests.cs` (respaldos cada hora en horario y herramienta de rescate). |
 | **A12-07** | medio | **Cubierto** | `#418` (`3E1`): `EstadoCaja.razor:48-54, 166-171`, `Configuracion.razor`, `Transporte.cs`, `VersionDistintaEnLaCajaTests.cs`. |
 | **A12-08** | medio | **Cubierto** | `#355` (`2A`): `Configuracion.razor`, `ActualizacionPrueba.razor`, `EquipoPrueba.cs` (exige «Configuración de la tienda» y token solo lectura según D10). |
-| **A12-09** | bajo (grupo) | **Cubierto** | `a` (`#329` tope 5 GB y retención, `RespaldosRelativosTests.cs` en `#425`), `b` (`#356` poda de apartados), `c` (`#356` respaldos sin WAL, `RespaldoCadaHoraTests.cs`), `d` (`#356` `IntegrityCheck` en arranque normal, `BaseContraApagonesTests.cs`), `e` (`ActualizacionPrueba.razor` actualizado), `f` (`ActualizacionPrueba.cs:111-118` filtra corridas de tienda con `event=workflow_dispatch&branch=main` y lee `artifacts?per_page=100` para que los PR no desplacen las últimas 30 corridas), `g` (`instalacion/juntar-datos-piloto.ps1` + `#434`/`#437`). |
+| **A12-09** | bajo (grupo) | **Cubierto** | `a` (`#329` tope 5 GB y retención, `RespaldosRelativosTests.cs` en `#425`), `b` (`#356` poda de apartados), `c` (`#356` respaldos sin WAL, `RespaldoCadaHoraTests.cs`), `d` (`#356` `BaseDeDatos.RevisionRapida` con `PRAGMA quick_check` en arranque normal en `BaseContraApagones.cs:12-20, 96, 220-224`, usando `RevisionCompleta` / `PRAGMA integrity_check` al restaurar respaldos; `BaseContraApagonesTests.cs`), `e` (`ActualizacionPrueba.razor` actualizado), `f` (`ActualizacionPrueba.cs:111-118` filtra corridas de tienda con `event=workflow_dispatch&branch=main` y lee `artifacts?per_page=100` para que los PR no desplacen las últimas 30 corridas), `g` (`instalacion/juntar-datos-piloto.ps1` + `#434`/`#437`). |
 
 ### 2.13 Área 13 · Dinero, compras y facturas
 
@@ -244,7 +244,7 @@ Además de los elementos diferidos a hardware físico de tienda / Parte B (`A1-0
    - *(Ya cubierto: prioridad visual de chips en `caja.css:685-702`; y `EstadoCaja.razor:196-202` conserva `Servicio aquí` en `IsLoopback` sin simulación de forma intencional conforme a `docs/propuesta-interfaz.md` para reinicios breves de actualización).*
 3. **`A6-19` (sub-puntos restantes):**
    - `ApiTraspasos.cs:49-53`: el archivo de traspasos provisional no va firmado (se retira con el central).
-   - `AgenteImpresion.cs:197-200`: trabajos impresos con la caja cerrada pendientes de Parte B.
+   - `AgenteImpresion.cs:166-188`: trabajos impresos con la caja cerrada (`TrabajoDeLaCola.Decidir` con `salioSinVerlo` y `_cliente.DeleteJob`) pendientes de Parte B.
 4. **App Android `Conexion.kt` (`docs/plan.md`):** al volver del segundo plano, si el primer latido falla por conexión vieja cerrada, espera al siguiente intervalo (~30 s) en vez de reintentar ese `GET` de inmediato (`Por hacer` en `docs/plan.md`).
 5. **Central Paso 8 / `P6` — ya en `main` (`#439`, `4ef59b99`), solo falta despliegue externo (Paso 9):** `instalacion/central/` (`instalar-central.sh`, `papeleria-central-ctl`, `actualizar-central.sh`, `restaurar-central.sh`, `vigilar-central.sh`, `papeleria-central.service`, `central.env.plantilla`, `litestream.yml.plantilla`, `hoja-administracion.md`, `reponer-contrasena.md`, `README.md`) y `InstalacionCentralTests.cs` ya quedaron fusionados en `main`. Solo resta el despliegue físico y medición en la VM ARM64 real de Oracle Cloud + NetBird + TLS y el encendido en el Paso 9 (`Central:Activo` / `Central:Panel`).
 

@@ -3483,25 +3483,6 @@ El código arrancó el 2026-12-11 (el dueño: «Sí, arráncalo») y **los 5 PR 
 | Altas y paquetes | El POS da de alta en eleventa lo que se crea aquí, aunque el interruptor esté apagado, con su «Nombre en eleventa», y después le manda la existencia que ya tiene. En «Recibir con factura», la casilla «Producto propio en eleventa»; al convertir una caja que ya existe, «Preguntar cuántas hay». Se quita «Darlo de alta aquí» de Ventas (el dueño: «esa función no la necesito») | Hecho (PR 5, #437) |
 | Cuadre del puente en el corte | Cobrado en eleventa + renglón de cuadre de punta a punta en el corte del día (A9-56 y A11-56) | Hecho (#427) |
 
-### 2026-12-25: cierre de olas 2 y 3, puente, central, panel y temporada vacacional
-
-Cierre documental contra `origin/main` en `4ef59b99` (POS, hasta PR #439 y PR #440) y `ab7e3b4` / `v0.5.13` (Android). Inventario completo de los 130 hallazgos y sus evidencias en [auditorias/auditoria-2-revision.md](auditorias/auditoria-2-revision.md).
-
-| Frente | Qué quedó en `main` (`4ef59b99` / `v0.5.13`) | Pendiente / «decidido, por revisar» |
-|---|---|---|
-| **Ola 2 (`2A`–`2G` + `2J`)** | #355 (`2A`), #358 (`2B`), #361 (`2C`), #354 (`2D`), #357 / #371 / #384 / #388 / #390 (`2E`: puente y D12 historial), #356 / #359 (`2F`: respaldos cada hora, salida no-cero, estudio Drive), #365 / #369 (`2G`: sesión por usuario, TLS fijado, DPAPI Windows, latido y firma), #353–#409 (`2J`: Firebird en CI). | `A11-01` observación física en eleventa de ensayo en tienda; activar TLS real en PCs de la tienda y definir Drive manual/automático (`D8`). |
-| **Ola 3 (`3A`–`3G`) y F2 miniaturas** | `3A` (#415, #436: `F1`/`F2`/`Esc` en cobro, foco al imprimir, retención de `Tab` en modales, refresco 15 s de impresiones, tiempos en espera y nombres cortos), `3B` (#428: teclado en listas de Inventario/Compras/Órdenes), `3C` (`6c12baee`, `a7ddbc6f`, `aae45422` Solo emparejar, #417, #435, #429), `3D` (`7da97266`, #419), `3E` (#418, #422), `3F` (`29b3e1e3`, #423: huella en bitácora y «Para revisar hoy»), `3G` (`983ea693`, #420 `/api/estado`, #426 memoria/WAL/WebView2), y #440 (`aced184a`: `MiniaturaChica` JPEG 120 px separada del caché LRU de 64 MB de originales PNG + recuperación en `Ctrl+Espacio`, `MiniaturasEnF2Tests.cs`). | **`A9-05` (`decidido, por revisar`):** los 22 permisos que admiten «Con autorización» requieren ventana/autorización explícita (`29b3e1e3`, `ConAutorizacionSoloConVentanaTests.cs`). **Brechas locales que quedan abiertas:** `A1-09` parcial (atajos en `AvisoImpresion.razor`, `_ultimo` en `Ctrl+U` y teclas rápidas generales en `caja.js`; `F7`/`F8` y `TurnoDeOtro` ya cubiertos), `A2-07` parcial (barra de cobro y aviso del lector), `A6-19` (`ApiTraspasos.cs` provisional y `AgenteImpresion` Parte B), y Android `Conexion.kt` al volver de segundo plano (`v0.5.13` aún espera al siguiente tick). Más los puntos físicos de Parte B / Ola 4 (`A1-01` visual, `A1-08`, `A3-02`, `A4-01`, `A4-05`, `A8-03`) y bloqueos externos en GitHub (`A6-01`..`04`, `07`, `08`). |
-| **Central (`6a`–`6f`, Paso 7 M10c, Panel `P1a`–`P6`)** | Cuadre completo `6a`–`6f` y tope por sucursal (#335, #339, #349, #350, #416); Simulador Central + candidato 2B (`ServicioSinBase.cs`) + prioridad catálogo en bandeja + remanentes 1C/1D (#425); Panel de solo consulta `P1a`–`P5` (#421, `016755b6`, #430–#433); y scripts/hojas de instalación y operación Oracle Cloud ARM64 `P6` / Paso 8 (#439 `4ef59b99`: `instalacion/central/*` + `InstalacionCentralTests.cs`). | Pendiente externo: despliegue y medición física en la VM ARM64 real de Oracle Cloud + NetBird + TLS y encendido (Paso 9). |
-| **App Android `v0.5.13`** | #47 (`2G` TLS fijado), #49 (`3E1`), #50 (`3E2` + R1/R2), #51 (docs), #52 (`v0.5.13` publicada en `ab7e3b4`). | Reintento inmediato de latido al volver del segundo plano (`Conexion.kt`). |
-| **Temporada vacacional (`2026-12-09`)** | Guía operativa lista fuera del repositorio en `Documents/TPV/guia-recorrido-tienda.md` (conforme a §A4 del plan vacacional y regla 3.9, sin datos reales). | Ejecución del recorrido por zonas en la matriz y cruce final. |
-
-**Puntos marcados «decidido, por revisar» vigentes en este cierre** (para confirmar con el dueño cuando toque):
-- **`A9-05`:** las 22 acciones con «Con autorización» exigen ventana o autorización explícita (`3F PR 1`, `29b3e1e3`).
-- **Central (`propuestas/central-panel.md`, `central-cuadre.md`, `central-subida-y-cuadre.md`):** vista inicial en el panel con tiendas que aún cobran en eleventa; regla de cierre/desfase del cuadre.
-- **Terminación del puente (`propuestas/puente-terminacion.md` §12):** tiempos de apagado automático (5 min sin pantalla / 15 min sin guardar), altas en eleventa con interruptor apagado, agrupación moviendo datos de la variante, herramientas de golpe bloqueadas.
-- **Respaldos y 1C/2F:** tope de 5 GB por carpeta, retención de 7 días todas y 1/día después, 2 fallas de migración antes de detenerse.
-- **Compras / costos:** si el flete entra o no al costo (`A13-57`), y los puntos de «decidido, por revisar» del turno propio y del módulo de impresión (secciones arriba).
-
 **Cuándo:** los cinco van dentro de 2E y antes del central (respuesta del dueño: «Sí, antes del central»). Antes del código, un PR
 de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03, que entran con los PR 2 y 3. Con el PR 3, «al prender
 uno se prenden los dos» (A0-01, [arriba](#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)) queda en un solo interruptor.
@@ -3520,6 +3501,25 @@ con ella; el producto que queda vacío se desactiva sin nada.
 eleventa (la depuración de nombres).
 
 **Por observar en eleventa,** un sábado o domingo, con el producto de prueba o sobre la copia: la sección 8 del diseño.
+
+### 2026-12-25: cierre de olas 2 y 3, puente, central, panel y temporada vacacional
+
+Cierre documental contra `origin/main` en `4ef59b99` (POS, hasta PR #439 y PR #440) y `ab7e3b4` / `v0.5.13` (Android). Inventario completo de los 130 hallazgos y sus evidencias en [auditorias/auditoria-2-revision.md](auditorias/auditoria-2-revision.md).
+
+| Frente | Qué quedó en `main` (`4ef59b99` / `v0.5.13`) | Pendiente / «decidido, por revisar» |
+|---|---|---|
+| **Ola 2 (`2A`–`2G` + `2J`)** | #355 (`2A`), #358 (`2B`), #361 (`2C`), #354 (`2D`), #357 / #371 / #384 / #388 / #390 (`2E`: puente y D12 historial), #356 / #359 (`2F`: respaldos cada hora, salida no-cero, estudio Drive), #365 / #369 (`2G`: sesión por usuario, TLS fijado, DPAPI Windows, latido y firma), #353–#409 (`2J`: Firebird en CI). | `A11-01` observación física en eleventa de ensayo en tienda; activar TLS real en PCs de la tienda y definir Drive manual/automático (`D8`). |
+| **Ola 3 (`3A`–`3G`) y F2 miniaturas** | `3A` (#415, #436: `F1`/`F2`/`Esc` en cobro, foco al imprimir, retención de `Tab` en modales, refresco 15 s de impresiones, tiempos en espera y nombres cortos), `3B` (#428: teclado en listas de Inventario/Compras/Órdenes), `3C` (`6c12baee`, `a7ddbc6f`, `aae45422` Solo emparejar, #417, #435, #429), `3D` (`7da97266`, #419), `3E` (#418, #422), `3F` (`29b3e1e3`, #423: huella en bitácora y «Para revisar hoy»), `3G` (`983ea693`, #420 `/api/estado`, #426 memoria/WAL/WebView2), y #440 (`aced184a`: `MiniaturaChica` JPEG 120 px separada del caché LRU de 64 MB de originales PNG + recuperación en `Ctrl+Espacio`, `MiniaturasEnF2Tests.cs`). | **`A9-05` (`decidido, por revisar`):** los 22 permisos que admiten «Con autorización» requieren ventana/autorización explícita (`29b3e1e3`, `ConAutorizacionSoloConVentanaTests.cs`). **Brechas locales que quedan abiertas:** `A1-09` parcial (atajos en `AvisoImpresion.razor`, `_ultimo` en `Ctrl+U` y teclas rápidas generales en `caja.js`; `F7`/`F8` y `TurnoDeOtro` ya cubiertos), `A2-07` parcial (barra de cobro y aviso del lector), `A6-19` (`ApiTraspasos.cs` provisional y `AgenteImpresion` Parte B), y Android `Conexion.kt` al volver de segundo plano (`v0.5.13` aún espera al siguiente tick). Más los puntos físicos de Parte B / Ola 4 (`A1-01` visual, `A1-08`, `A3-02`, `A4-01`, `A4-05`, `A8-03`) y bloqueos externos en GitHub (`A6-01`..`04`, `07`, `08`). |
+| **Central (`6a`–`6f`, Paso 7 M10c, Panel `P1a`–`P6`)** | Cuadre completo `6a`–`6f` y tope por sucursal (#335, #339, #349, #350, #416); Simulador Central + candidato 2B (`ServicioSinBase.cs`) + prioridad catálogo en bandeja + remanentes 1C/1D (#425); Panel de solo consulta `P1a`–`P5` (#421, `016755b6`, #430–#433); y scripts/hojas de instalación y operación Oracle Cloud ARM64 `P6` / Paso 8 (#439 `4ef59b99`: `instalacion/central/*` + `InstalacionCentralTests.cs`). | Pendiente externo: despliegue y medición física en la VM ARM64 real de Oracle Cloud + NetBird + TLS y encendido (Paso 9). |
+| **App Android `v0.5.13`** | #47 (`2G` TLS fijado), #49 (`3E1`), #50 (`3E2` + R1/R2), #51 (docs), #52 (`v0.5.13` publicada en `ab7e3b4`). | Reintento inmediato de latido al volver del segundo plano (`Conexion.kt`). |
+| **Temporada vacacional (`2026-12-09`)** | Guía operativa lista fuera del repositorio en `Documents/TPV/guia-recorrido-tienda.md` (conforme a §A4 del plan vacacional y regla 3.9, sin datos reales). | Ejecución del recorrido por zonas en la matriz y cruce final. |
+
+**Puntos marcados «decidido, por revisar» vigentes en este cierre** (para confirmar con el dueño cuando toque):
+- **`A9-05`:** las 22 acciones con «Con autorización» exigen ventana o autorización explícita (`3F PR 1`, `29b3e1e3`).
+- **Central (`propuestas/central-panel.md`, `central-cuadre.md`, `central-subida-y-cuadre.md`):** vista inicial en el panel con tiendas que aún cobran en eleventa; regla de cierre/desfase del cuadre.
+- **Terminación del puente (`propuestas/puente-terminacion.md` §12):** tiempos de apagado automático (5 min sin pantalla / 15 min sin guardar), altas en eleventa con interruptor apagado, agrupación moviendo datos de la variante, herramientas de golpe bloqueadas.
+- **Respaldos y 1C/2F:** tope de 5 GB por carpeta, retención de 7 días todas y 1/día después, 2 fallas de migración antes de detenerse.
+- **Compras / costos:** si el flete entra o no al costo (`A13-57`), y los puntos de «decidido, por revisar» del turno propio y del módulo de impresión (secciones arriba).
 
 ## Recomendaciones
 
