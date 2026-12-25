@@ -1,0 +1,20 @@
+# Configuración de Litestream para replicar central.db hacia Backblaze B2.
+# Copia este archivo a /etc/papeleriapos-central/litestream.yml (0600, papeleriapos:papeleriapos)
+# y reemplaza los valores de ejemplo con los de tu bucket y tu llave sin permiso de borrado.
+#
+# Variables de entorno esperadas (pueden ir en /etc/papeleriapos-central/litestream.env):
+#   LITESTREAM_ACCESS_KEY_ID=<Key ID de Backblaze B2>
+#   LITESTREAM_SECRET_ACCESS_KEY=<Application Key de Backblaze B2>
+
+dbs:
+  - path: /var/lib/papeleriapos-central/central.db
+    replicas:
+      - type: s3
+        bucket: REEMPLAZA_NOMBRE_BUCKET_B2
+        path: central/central.db
+        endpoint: https://s3.REEMPLAZA_REGION_B2.backblazeb2.com
+        region: REEMPLAZA_REGION_B2
+        # Retención y frecuencia conservadoras para caber holgados en los 10 GB gratis de B2.
+        retention: 720h
+        snapshot-interval: 24h
+        sync-interval: 10s

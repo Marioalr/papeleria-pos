@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Envoltorio seguro para ejecutar verbos de consola del servidor central
+# (central-codigo, central-avisos, central-apartadas, central-cuadre, central-cuenta)
+# leyendo /etc/papeleriapos-central/central.env como el usuario papeleriapos,
+# sin exponer secretos en /proc/<pid>/cmdline.
+set -euo pipefail
+
+USUARIO="papeleriapos"
+ARCHIVO_ENV="/etc/papeleriapos-central/central.env"
+BINARIO="/opt/papeleriapos-central/PapeleriaPos.Servicio"
+
+if [[ $# -lt 1 ]]; then
+  echo "Uso: sudo -u ${USUARIO} $0 <verbo> [opciones]" >&2
+  echo "Verbos: central-codigo, central-avisos, central-apartadas, central-cuadre, central-cuenta" >&2
+  exit 2
+fi
+
+if [[ "${EUID}" -eq 0 ]]; then
+  if command -v runuser >/dev/null 2>&1; then
+    exec runuser -u "${USUARIO}" -- "$0" "$@"
+  fi
+  exec sudo -u "${USUARIO}" -- "$0" "$@"
+fi
+
+if [[ ! -r "${ARCHIVO_ENV}" ]]; then
+  echo "No se puede leer ${ARCHIVO_ENV}. Ejecuta como ${USUARIO}: sudo -u ${USUARIO} $0 $*" >&2
+  exit 1
+fi
+
+if [[ ! -x "${BINARIO}" ]]; then
+  echo "No se encontró ejecutable en ${BINARIO}." >&2
+  exit 1
+fi
+
+cargar_env() {
+  local archivo="$1"
+  local linea clave valor
+  while IFS= read -r linea || [[ -n "${linea}" ]]; do
+    linea="${linea%$'\r'}"
+    [[ "${linea}" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ "${linea}" =~ ^[[:space:]]*export[[:space:]]+(.*)$ ]]; then
+      linea="${BASH_REMATCH[1]}"
+    fi
+    [[ "${linea}" != *=* ]] && continue
+    clave="${linea%%=*}"
+    clave="${clave#"${clave%%[![:space:]]*}"}"
+    clave="${clave%"${clave##*[![:space:]]}"}"
+    valor="${linea#*=}"
+    valor="${valor#"${valor%%[![:space:]]*}"}"
+    valor="${valor%"${valor##*[![:space:]]}"}"
+    if [[ "${valor}" =~ ^\"(.*)\"$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    elif [[ "${valor}" =~ ^\'(.*)\'$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    fi
+    if [[ "${clave}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      export "${clave}=${valor}"
+    fi
+  done < "${archivo}"
+}
+
+cargar_env "${ARCHIVO_ENV}"
+exec "${BINARIO}" "$@"
