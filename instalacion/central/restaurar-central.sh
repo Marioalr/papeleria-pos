@@ -9,6 +9,7 @@
 set -euo pipefail
 
 SERVICIO="papeleria-central.service"
+LITESTREAM_SERVICIO="litestream.service"
 USUARIO="papeleriapos"
 GRUPO="papeleriapos"
 DIR_DATOS="/var/lib/papeleriapos-central"
@@ -16,6 +17,34 @@ BASE_ACTUAL="${DIR_DATOS}/central.db"
 MODO=""
 ARCHIVO=""
 CONFIG_LITESTREAM="/etc/papeleriapos-central/litestream.yml"
+ENV_LITESTREAM="/etc/papeleriapos-central/litestream.env"
+
+cargar_env() {
+  local archivo="$1"
+  local linea clave valor
+  while IFS= read -r linea || [[ -n "${linea}" ]]; do
+    linea="${linea%$'\r'}"
+    [[ "${linea}" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ "${linea}" =~ ^[[:space:]]*export[[:space:]]+(.*)$ ]]; then
+      linea="${BASH_REMATCH[1]}"
+    fi
+    [[ "${linea}" != *=* ]] && continue
+    clave="${linea%%=*}"
+    clave="${clave#"${clave%%[![:space:]]*}"}"
+    clave="${clave%"${clave##*[![:space:]]}"}"
+    valor="${linea#*=}"
+    valor="${valor#"${valor%%[![:space:]]*}"}"
+    valor="${valor%"${valor##*[![:space:]]}"}"
+    if [[ "${valor}" =~ ^\"(.*)\"$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    elif [[ "${valor}" =~ ^\'(.*)\'$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    fi
+    if [[ "${clave}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      export "${clave}=${valor}"
+    fi
+  done < "${archivo}"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -73,6 +102,9 @@ else
     echo "No existe ${CONFIG_LITESTREAM}." >&2
     exit 1
   fi
+  if [[ -f "${ENV_LITESTREAM}" ]]; then
+    cargar_env "${ENV_LITESTREAM}"
+  fi
   echo "==> Restaurando desde Litestream/B2 usando ${CONFIG_LITESTREAM}"
   litestream restore -config "${CONFIG_LITESTREAM}" -o "${BASE_CANDIDATA}" "${BASE_ACTUAL}"
 fi
@@ -85,8 +117,17 @@ if [[ "${integridad}" != "ok" ]]; then
 fi
 echo "    integrity_check: ok"
 
+REANUDAR_LITESTREAM=false
+if systemctl is-active --quiet "${LITESTREAM_SERVICIO}" 2>/dev/null; then
+  REANUDAR_LITESTREAM=true
+  echo "==> Deteniendo ${LITESTREAM_SERVICIO}"
+  systemctl stop "${LITESTREAM_SERVICIO}"
+fi
+
 echo "==> Deteniendo ${SERVICIO}"
 systemctl stop "${SERVICIO}" || true
+
+install -d -o "${USUARIO}" -g "${GRUPO}" -m 0700 "${DIR_DATOS}"
 
 FECHA="$(date +%Y%m%d-%H%M%S)"
 if [[ -f "${BASE_ACTUAL}" ]]; then
@@ -98,9 +139,12 @@ fi
 
 echo "==> Instalando base verificada"
 install -o "${USUARIO}" -g "${GRUPO}" -m 0600 "${BASE_CANDIDATA}" "${BASE_ACTUAL}"
-install -d -o "${USUARIO}" -g "${GRUPO}" -m 0700 "${DIR_DATOS}"
 
 echo "==> Arrancando ${SERVICIO}"
 systemctl start "${SERVICIO}"
+if [[ "${REANUDAR_LITESTREAM}" == "true" ]]; then
+  echo "==> Arrancando ${LITESTREAM_SERVICIO}"
+  systemctl start "${LITESTREAM_SERVICIO}"
+fi
 systemctl --no-pager --full status "${SERVICIO}" || true
 echo "Restauración completada."

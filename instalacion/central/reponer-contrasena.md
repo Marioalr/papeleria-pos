@@ -7,8 +7,10 @@ El panel no tiene «olvidé mi contraseña» por correo. Todas las cuentas se ad
 ## Forma corta para invocar `central-cuenta`
 
 ```bash
-alias cc='sudo -u papeleriapos env $(grep -vE "^(#|$)" /etc/papeleriapos-central/central.env | xargs) /opt/papeleriapos-central/PapeleriaPos.Servicio central-cuenta'
+alias cc='sudo -u papeleriapos /usr/local/bin/papeleria-central-ctl central-cuenta'
 ```
+
+> `/usr/local/bin/papeleria-central-ctl` (instalado por `instalar-central.sh`) lee `/etc/papeleriapos-central/central.env` directamente como `papeleriapos`, respeta comillas/espacios y evita exponer secretos en `/proc/<pid>/cmdline`.
 
 ## Pasos para reponer una contraseña olvidada
 

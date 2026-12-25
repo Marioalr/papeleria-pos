@@ -2,10 +2,9 @@
 
 Referencia rápida de 1 página para operar el central en Oracle Cloud (Ubuntu ARM64).
 
-> Para ejecutar comandos de consola del central (`central-*`), carga las variables de entorno del servicio y corre como el usuario `papeleriapos`:
+> Para ejecutar comandos de consola del central (`central-*`), usa `/usr/local/bin/papeleria-central-ctl` (instalado por `instalar-central.sh`), que lee `/etc/papeleriapos-central/central.env` como el usuario `papeleriapos` sin exponer secretos en la línea de órdenes:
 > ```bash
-> sudo -u papeleriapos env $(grep -vE '^(#|$)' /etc/papeleriapos-central/central.env | xargs) \
->   /opt/papeleriapos-central/PapeleriaPos.Servicio <verbo>
+> sudo -u papeleriapos /usr/local/bin/papeleria-central-ctl <verbo>
 > ```
 
 ## Operación diaria
@@ -35,15 +34,15 @@ Referencia rápida de 1 página para operar el central en Oracle Cloud (Ubuntu A
 
 - **Actualizar versión:** descarga `PapeleriaPos-Central-linux-arm64-*` y corre:
   ```bash
-  sudo /ruta/actualizar-central.sh /ruta/al/central-linux-arm64
+  sudo /opt/papeleriapos-central-scripts/actualizar-central.sh /ruta/al/central-linux-arm64
   ```
   El guion respalda `central.db`, verifica `PRAGMA integrity_check`, intercambia el binario y revierte solo si `/api/central/estado` no responde.
 - **Respaldo continuo:** Litestream replica `central.db` a Backblaze B2 según `/etc/papeleriapos-central/litestream.yml`.
 - **Restaurar:**
   ```bash
-  sudo /ruta/restaurar-central.sh --litestream
+  sudo /opt/papeleriapos-central-scripts/restaurar-central.sh --litestream
   # o desde un respaldo local:
-  sudo /ruta/restaurar-central.sh --archivo /var/backups/papeleriapos-central/central-YYYYMMDD-HHMMSS.db
+  sudo /opt/papeleriapos-central-scripts/restaurar-central.sh --archivo /var/backups/papeleriapos-central/central-YYYYMMDD-HHMMSS.db
   ```
 
 ## Si el central se cae

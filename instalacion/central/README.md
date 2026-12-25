@@ -9,6 +9,7 @@ Guía paso a paso para levantar el servidor central de Papelería POS en **Oracl
 | Archivo | Para qué sirve |
 |---|---|
 | `instalar-central.sh` | Instalación inicial idempotente en Ubuntu ARM64 |
+| `papeleria-central-ctl` | Envoltorio seguro (`/usr/local/bin/papeleria-central-ctl`) para correr verbos de consola como `papeleriapos` |
 | `central.env.plantilla` | Plantilla de variables de entorno (`/etc/papeleriapos-central/central.env`) |
 | `papeleria-central.service` | Unidad `systemd` endurecida |
 | `actualizar-central.sh` | Actualización con respaldo de `central.db`, verificación y rollback |
@@ -43,7 +44,8 @@ Guía paso a paso para levantar el servidor central de Papelería POS en **Oracl
    ```bash
    sudo ./instalar-central.sh --ip-netbird <IP_NETBIRD> --paquete /ruta/al/central-linux-arm64
    ```
-3. Si instalaste NetBird después de la primera corrida, vuelve a correr `sudo ./instalar-central.sh` para que `ufw` restrinja SSH, `5080` y `5443` a la interfaz `wt0`. Cuando confirmes que entras por SSH vía NetBird, cierra el puerto `22` público en la *Security List* de Oracle.
+   El guion instala `tzdata` y `libicu`, copia los guiones operativos a `/opt/papeleriapos-central-scripts` y deja `/usr/local/bin/papeleria-central-ctl` listo para los verbos de consola.
+3. Si instalaste NetBird después de la primera corrida, **primero confirma en otra terminal que entras por SSH vía NetBird**; luego vuelve a correr `sudo ./instalar-central.sh` para que `ufw` restrinja SSH, `5080` y `5443` a la interfaz `wt0` y retire la regla temporal `22/tcp`, y por último cierra el puerto `22` público en la *Security List* de Oracle.
 4. Edita `/etc/papeleriapos-central/central.env` y completa:
    - `Central__Urls=http://<IP_NETBIRD>:5080;https://<IP_NETBIRD>:5443`
    - `HEALTHCHECKS_URL=https://hc-ping.com/<UUID>`
@@ -53,12 +55,15 @@ Guía paso a paso para levantar el servidor central de Papelería POS en **Oracl
    sudo systemctl restart papeleria-central.service
    curl -sf http://<IP_NETBIRD>:5080/api/central/estado
    ```
-6. Configura **Litestream** copiando `litestream.yml.plantilla` a `/etc/papeleriapos-central/litestream.yml` (0600) con tus credenciales B2 en el entorno del servicio de Litestream.
-7. Programa `vigilar-central.sh` en `cron` (cada 5 minutos) para reportar a Healthchecks.io.
+6. Configura **Litestream** copiando `litestream.yml.plantilla` a `/etc/papeleriapos-central/litestream.yml` (0600) con tus credenciales B2 en `/etc/papeleriapos-central/litestream.env` (0600).
+7. Programa `vigilar-central.sh` en el `crontab` de `root` (`sudo crontab -e`) cada 5 minutos:
+   ```cron
+   */5 * * * * /opt/papeleriapos-central-scripts/vigilar-central.sh >/dev/null 2>&1
+   ```
 
 ## 4. Verificar el panel y ensayar recuperación
 
-1. Con `Central__Panel=true`, instala `/etc/papeleriapos-central/central-panel.crt` en los equipos autorizados para evitar advertencias del navegador.
+1. `instalar-central.sh` genera una **CA raíz efímera** (`/etc/papeleriapos-central/central-panel.crt`, `CA:TRUE`), firma con ella el certificado del servidor (`central-panel.pfx`) y destruye de inmediato la llave privada de la CA. Con `Central__Panel=true`, instala `central-panel.crt` en los equipos autorizados (almacén de CA raíz de confianza) verificando la huella SHA-256 impresa por el instalador.
 2. Crea una cuenta de prueba con `central-cuenta --crear <nombre>` (ver [reponer-contrasena.md](reponer-contrasena.md)).
 3. Abre `https://<IP_NETBIRD>:5443/entrar` desde NetBird y verifica que `/entrar` y `/` responden por HTTPS. Confirma también que por `http://<IP_NETBIRD>:5080/entrar` responde `404`.
-4. **Ensayo de restauración (con datos ficticios):** ejecuta `restaurar-central.sh --litestream` o `--archivo <respaldo>` en la VM de ensayo y confirma que `PRAGMA integrity_check` devuelve `ok` y el servicio levanta limpio.
+4. **Ensayo de restauración (con datos ficticios):** ejecuta `/opt/papeleriapos-central-scripts/restaurar-central.sh --litestream` o `--archivo <respaldo>` en la VM de ensayo y confirma que `PRAGMA integrity_check` devuelve `ok` y el servicio levanta limpio.

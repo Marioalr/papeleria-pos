@@ -6,6 +6,7 @@
 set -euo pipefail
 
 SERVICIO="papeleria-central.service"
+LITESTREAM_SERVICIO="litestream.service"
 USUARIO="papeleriapos"
 GRUPO="papeleriapos"
 DIR_APP="/opt/papeleriapos-central"
@@ -27,27 +28,61 @@ if [[ ! -f "${ORIGEN}/PapeleriaPos.Servicio" ]]; then
   exit 1
 fi
 
-# Obtiene la primera URL http:// de Central__Urls para comprobar /api/central/estado.
+leer_valor_env() {
+  local archivo="$1" clave_buscada="$2"
+  local resultado="" linea clave valor
+  [[ -f "${archivo}" ]] || return 0
+  while IFS= read -r linea || [[ -n "${linea}" ]]; do
+    linea="${linea%$'\r'}"
+    [[ "${linea}" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ "${linea}" =~ ^[[:space:]]*export[[:space:]]+(.*)$ ]]; then
+      linea="${BASH_REMATCH[1]}"
+    fi
+    [[ "${linea}" != *=* ]] && continue
+    clave="${linea%%=*}"
+    clave="${clave#"${clave%%[![:space:]]*}"}"
+    clave="${clave%"${clave##*[![:space:]]}"}"
+    [[ "${clave}" == "${clave_buscada}" ]] || continue
+    valor="${linea#*=}"
+    valor="${valor#"${valor%%[![:space:]]*}"}"
+    valor="${valor%"${valor##*[![:space:]]}"}"
+    if [[ "${valor}" =~ ^\"(.*)\"$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    elif [[ "${valor}" =~ ^\'(.*)\'$ ]]; then
+      valor="${BASH_REMATCH[1]}"
+    fi
+    resultado="${valor}"
+  done < "${archivo}"
+  printf '%s' "${resultado}"
+}
+
+# Obtiene la primera URL http:// (o https:// si solo hay HTTPS) de Central__Urls para comprobar /api/central/estado.
 url_salud() {
-  local urls=""
-  if [[ -f "${ARCHIVO_ENV}" ]]; then
-    urls="$(grep -E '^Central__Urls=' "${ARCHIVO_ENV}" | head -n1 | cut -d= -f2- || true)"
-  fi
-  local primera_http=""
+  local urls
+  urls="$(leer_valor_env "${ARCHIVO_ENV}" "Central__Urls")"
+  local primera_http="" primera_https="" u
   IFS=';' read -r -a lista <<< "${urls}"
   for u in "${lista[@]}"; do
-    if [[ "${u}" == http://* ]]; then
+    u="${u#"${u%%[![:space:]]*}"}"
+    u="${u%"${u##*[![:space:]]}"}"
+    if [[ "${u}" == http://* && -z "${primera_http}" ]]; then
       primera_http="${u%/}"
-      break
+    elif [[ "${u}" == https://* && -z "${primera_https}" ]]; then
+      primera_https="${u%/}"
     fi
   done
-  echo "${primera_http:-http://127.0.0.1:5080}/api/central/estado"
+  local base="${primera_http:-${primera_https:-http://127.0.0.1:5080}}"
+  echo "${base}/api/central/estado"
 }
 
 esperar_salud() {
   local url="$1"
+  local -a curl_opts=(-sf --max-time 3)
+  if [[ "${url}" == https://* ]]; then
+    curl_opts+=(-k)
+  fi
   for _ in $(seq 1 30); do
-    if curl -sf --max-time 3 "${url}" | grep -q '"modo":"Central"'; then
+    if curl "${curl_opts[@]}" "${url}" | grep -q '"modo":"Central"'; then
       return 0
     fi
     sleep 1
@@ -101,6 +136,11 @@ if systemctl start "${SERVICIO}" && esperar_salud "${URL_SALUD}"; then
 fi
 
 echo "ERROR: la nueva versión no respondió correctamente. Revirtiendo..." >&2
+litestream_activo=false
+if systemctl is-active --quiet "${LITESTREAM_SERVICIO}" 2>/dev/null; then
+  litestream_activo=true
+  systemctl stop "${LITESTREAM_SERVICIO}" || true
+fi
 systemctl stop "${SERVICIO}" || true
 rm -rf "${DIR_APP}"
 if [[ -d "${DIR_ANTERIOR}" ]]; then
@@ -113,5 +153,8 @@ if [[ -f "${RESPALDO_DB}" ]]; then
   chmod 0600 "${DIR_DATOS}/central.db"
 fi
 systemctl start "${SERVICIO}" || true
+if [[ "${litestream_activo}" == "true" ]]; then
+  systemctl start "${LITESTREAM_SERVICIO}" || true
+fi
 echo "Rollback ejecutado. Revisa: sudo journalctl -u ${SERVICIO} -n 80" >&2
 exit 1
