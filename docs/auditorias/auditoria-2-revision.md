@@ -1,6 +1,6 @@
 # Auditoría 2 — Revisión final de cierre (olas 1 a 3, puente y central)
 
-> **Corte auditado:** `origin/main` del POS en `2cbb6f24` (hasta PR #437) y `origin/main` de la app Android en `ab7e3b4` (etiqueta `v0.5.13`, PR #52).
+> **Corte auditado:** `origin/main` del POS en `4ef59b99` (hasta PR #437, PR #440 `aced184a` y PR #439 `4ef59b99`) y `origin/main` de la app Android en `ab7e3b4` (etiqueta `v0.5.13`, PR #52).
 >
 > **Reglas de este documento:** inventario neutral de los 130 hallazgos canónicos de [auditoria-2-informe.md](auditoria-2-informe.md), más el cierre técnico de puente, central y panel. Sin datos reales de la tienda y sin pasos de reproducción de incidentes de seguridad.
 
@@ -25,7 +25,7 @@
 ## 2. Inventario completo de los 130 hallazgos canónicos
 
 Estados usados:
-- **Cubierto**: resuelto y verificado en código fuente y pruebas automatizadas de `origin/main` (`2cbb6f24`) o Android `v0.5.13` (`ab7e3b4`).
+- **Cubierto**: resuelto y verificado en código fuente y pruebas automatizadas de `origin/main` (`4ef59b99`) o Android `v0.5.13` (`ab7e3b4`).
 - **Cubierto (despliegue pendiente)**: código y pruebas listos; requiere activación/verificación física en la tienda (TLS/Wi-Fi, respaldos reales o Windows de tienda).
 - **Parcial (código pendiente)**: parte del grupo o del arreglo quedó en `main`, pero conserva sub-puntos locales sin cubrir.
 - **Pendiente en tienda / Ola 4**: depende de hardware real (impresora, Windows de caja, medición bajo carga real) o se difirió explícitamente a Ola 4 / Parte B.
@@ -229,7 +229,7 @@ Estados usados:
 
 ---
 
-## 3. Brechas locales aún pendientes en `origin/main` (`2cbb6f24`)
+## 3. Brechas locales aún pendientes en `origin/main` (`4ef59b99`)
 
 Además de los elementos diferidos a hardware físico de tienda / Parte B (`A1-01` visual, `A1-08`, `A3-02`, `A4-01`, `A4-05`, `A8-03`, `A11-01` observación en eleventa) y de los bloqueados en GitHub (`A6-01`..`04`, `07`, `08`), la verificación directa del árbol dejó identificadas estas brechas concretas de código/configuración local:
 
@@ -246,18 +246,19 @@ Además de los elementos diferidos a hardware físico de tienda / Parte B (`A1-0
    - `ApiTraspasos.cs:49-53`: el archivo de traspasos provisional no va firmado (se retira con el central).
    - `AgenteImpresion.cs:197-200`: trabajos impresos con la caja cerrada pendientes de Parte B.
 4. **App Android `Conexion.kt` (`docs/plan.md`):** al volver del segundo plano, si el primer latido falla por conexión vieja cerrada, espera al siguiente intervalo (~30 s) en vez de reintentar ese `GET` de inmediato (`Por hacer` en `docs/plan.md`).
-5. **Central Paso 8 y 9 / `P6` (`docs/propuestas/central-panel.md`):** `P1a` a `P5` ya están en `main`, pero sigue pendiente **`P6`**: scripts `instalacion/central/`, job de compilación `arm64` en CI, alta/contraseña de cuentas del panel, y encendido del servidor en Oracle Cloud + NetBird + TLS real (Paso 9; en revisión en PR #439).
+5. **Central Paso 8 / `P6` — ya en `main` (`#439`, `4ef59b99`), solo falta despliegue externo (Paso 9):** `instalacion/central/` (`instalar-central.sh`, `papeleria-central-ctl`, `actualizar-central.sh`, `restaurar-central.sh`, `vigilar-central.sh`, `papeleria-central.service`, `central.env.plantilla`, `litestream.yml.plantilla`, `hoja-administracion.md`, `reponer-contrasena.md`, `README.md`) y `InstalacionCentralTests.cs` ya quedaron fusionados en `main`. Solo resta el despliegue físico y medición en la VM ARM64 real de Oracle Cloud + NetBird + TLS y el encendido en el Paso 9 (`Central:Activo` / `Central:Panel`).
 
 ---
 
-## 4. Ampliación posterior al informe: Puente, Central, Panel, M10c y Temporada
+## 4. Ampliación posterior al informe: Puente, Central, Panel, F2, M10c y Temporada
 
-| Frente | Estado en `origin/main` (`2cbb6f24`) y Android (`v0.5.13`) |
+| Frente | Estado en `origin/main` (`4ef59b99`) y Android (`v0.5.13`) |
 |---|---|
 | **Terminación del puente (PR 1–5)** | **Fusionado en `main`:** PR 1 (`#413`, nombre propio y `MoverVariante`), PR 2 (`#414`, `BandejaDelCatalogo`), PR 3 (`d7e79348`, `InterruptorConEleventa`, cubre `A0-01` y `A11-53`), PR 4 (`#434`, `AbrirPaqueteConEleventa`), PR 5 (`#437`, altas en eleventa aunque el interruptor esté apagado, existencia inicial, conversión de cajas y retiro de «Darlo de alta aquí»). |
 | **Cuadre del puente** | **Fusionado en `main` (`#427`, `2533e33b`):** cobrado en eleventa y renglón de cuadre en corte del día (`A9-56`, `A11-56`). |
 | **Central 6a–6f y tope por sucursal** | **Fusionado en `main` (`#335`, `#339`, `#349`, `#350`, `#416`):** cuadre completo, `LoQueNoDebeEstar`, `CuadreEnLaConsola.cs` y tope de subida/descarga por sucursal. |
 | **Central M10c (Paso 7 + 2B + 1C/1D)** | **Fusionado en `main` (`#425`, `e4670484`):** `SimuladorCentral.cs` (`SimuladorCentralTests.cs`), `ServicioSinBase.cs` candidato 2B (`Candidato2BTests.cs`), prioridad de envío al catálogo (`EnvioCatalogoPrioridadTests.cs`) y remanentes 1C/1D (`Remanentes1Cy1DTests.cs`, `RespaldosRelativosTests.cs`). |
-| **Panel del central (`P1a`–`P5`)** | **Fusionado en `main` (`#421`, `016755b6`, `#430`, `#433`, `#432`, `#431`):** estructura, entrada/sesiones en `central.db`/HTTPS/antiforgery, Inicio (`P2`), Cortes (`P3`), Ventas (`P4`) y Producto (`P5`). **Pendiente:** **`P6` / Paso 8 y 9** (`instalacion/central/` + despliegue). |
+| **Panel del central (`P1a`–`P6`)** | **Fusionado en `main` (`#421`, `016755b6`, `#430`–`#433`, `#439` `4ef59b99`):** estructura, entrada/sesiones en `central.db`/HTTPS/antiforgery, Inicio (`P2`), Cortes (`P3`), Ventas (`P4`), Producto (`P5`) y scripts de instalación/operación ARM64 (`P6`: `instalacion/central/*` + `InstalacionCentralTests.cs`). **Pendiente externo:** despliegue/medición en la VM real de Oracle Cloud + NetBird + TLS y encendido (Paso 9). |
+| **F2 miniaturas (`#440`, `aced184a`)** | **Fusionado en `main`:** separa caché de `MiniaturaChica` JPEG 120 px del caché LRU de 64 MB de originales PNG + recuperación bajo demanda en `Ctrl+Espacio` (`ClienteCaja.cs`, `MiniaturaChica.cs`, `ImpresionesPorCobrar.razor`, `PantallaVenta.razor`, `MiniaturasEnF2Tests.cs`). |
 | **App Android `v0.5.13`** | **Publicado en `ab7e3b4` (`#47`, `#49`, `#50`, `#51`, `#52`):** TLS con certificado fijado y transición 2G, lotes >200/>500, acuerdo de versiones, pausa de escáner sin repetir, solo efectivo en piloto, resiliencia de Keystore, `NetworkCallback`, deltas de existencias `existencias.json`, contrato sin POS y correcciones R1/R2. |
 | **Temporada vacacional** | Guía operativa creada fuera del repositorio en `Documents/TPV/guia-recorrido-tienda.md` siguiendo `plan-temporada-vacacional.md` §A4 (sin datos reales). |

@@ -1,6 +1,6 @@
 # Central, 6.3: el panel mínimo de solo consulta (diseño)
 
-> **Estado en `main` (`2cbb6f24`):** los pasos **P1a** (#421), **P1b** (`016755b6`), **P2** (#430), **P3** (#433), **P4** (#432) y **P5** (#431) ya están fusionados en `main`, junto con el simulador del central (#425). Falta únicamente **P6** (paso 8: `instalacion/central/`, compilación ARM64 en CI y scripts de alta/contraseña del panel) y encender el servidor en Oracle Cloud + NetBird + TLS real (paso 9). Sigue apagado de fábrica (`Central:Panel`).
+> **Estado en `main` (`4ef59b99`):** todos los pasos de código y guiones del panel —**P1a** (#421), **P1b** (`016755b6`), **P2** (#430), **P3** (#433), **P4** (#432), **P5** (#431) y **P6** (#439 `4ef59b99`: `instalacion/central/*` + `InstalacionCentralTests.cs`)— ya están fusionados en `main`, junto con el simulador del central (#425). Solo resta el despliegue y la medición física en la VM ARM64 real de Oracle Cloud + NetBird + TLS y el encendido del paso 9 (`Central:Panel` sigue apagado de fábrica).
 >
 > **Documento original del diseño (2026-12-04).** Es la primera parte de la entrega 6.3 de
 > [servidor-remoto.md](../servidor-remoto.md), la que [central-subida-y-cuadre.md](central-subida-y-cuadre.md) dejó fuera de
@@ -358,7 +358,7 @@ documento, con las esperas de la tabla. Ninguno enciende nada: `Central:Panel` v
 | P3 · Cortes | El corte del día y los turnos de un día | Nuevos: `Datos/Central/CortesDelPanel.cs`, `Panel/CorteDelDia.razor`, `Panel/Cortes.razor`. Cambia: `HistorialDeCortes.cs` (una entrada `internal` más) | P2 |
 | P4 · Ventas | Los periodos, de una fecha a otra y el ticket. Contar el historial o no, con su letrero | Nuevos: `Datos/Central/VentasDelPanel.cs`, `Panel/Ventas.razor`, `Panel/VentasPorPeriodo.razor`, `Panel/Ticket.razor`. Cambian: `ReportesDeVentas.cs`, `ReporteVentasPorPeriodo.cs`, `VentasDeOtrosDias.cs` (una entrada `internal` más en cada uno) | P2 |
 | P5 · Producto | Buscar y la ficha con su existencia | Nuevos: `Datos/Central/ProductosDelPanel.cs`, `Panel/Productos.razor`, `Panel/Producto.razor`. No cambia nada | P2 |
-| P6 · Para encender | El certificado y el puerto en el guion del central, la publicación `linux-arm64` con los archivos del panel, una hoja para quien administra, otra para reponer una contraseña, y lo medido en la máquina de verdad | `instalacion/central/` (nace en el paso 8), `.github/workflows/prueba.yml`, este documento | El paso 8 de la 6.1 |
+| P6 · Para encender | El certificado y el puerto en el guion del central, la publicación `linux-arm64` con los archivos del panel, hojas para administración y contraseña, y lo medido en la máquina de verdad | **Fusionado en #439 (`4ef59b99`):** `instalacion/central/` (`instalar-central.sh`, `papeleria-central-ctl`, `actualizar-central.sh`, `restaurar-central.sh`, `vigilar-central.sh`, `papeleria-central.service`, `central.env.plantilla`, `litestream.yml.plantilla`, `hoja-administracion.md`, `reponer-contrasena.md`, `README.md`) + `InstalacionCentralTests.cs` | Listo en `main`; falta despliegue y medición en VM real (paso 9) |
 
 P3, P4 y P5 no comparten archivos: pueden ir a la par.
 
