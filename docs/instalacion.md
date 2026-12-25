@@ -818,3 +818,4 @@ dice `mudada` (detenido a propósito), no `no-contesta`, y `eleventa` y `control
   impresos» en la cola de la WF-6590. Nada se instala en la caja principal sin el dueño.
 - **En la segunda sucursal** (ya instalada como «Caja principal»): que al actualizarla siga así (`"unaSolaCaja": false` en
   `/api/estado`), con el 5080 (TCP) y el 5081 (UDP) abiertos en su firewall, y que el celular se dé de alta ahí.
+- **Cierre técnico 1C/1D y candidato 2B (`#425`):** el servicio ya conserva `pos.db.danada` al regresar una actualización fallida, resuelve `Respaldos:Carpeta` relativa sobre los datos locales, protege contra reloj atrasado en `TareasDeFondo` / `BaseContraApagones`, y el candidato `ServicioSinBase` (`2B`) contesta 503 con motivo en `/api/estado` cuando arranca sin base válida. Además, la protección de credenciales por cuenta de Windows y TLS fijado de `2G` (`#365`, `#369`) queda lista para verificarse en las PC reales de la tienda.

@@ -1690,8 +1690,8 @@ api/cajas/{id}/interruptor`, `POST …/interruptor/prender`, `…/apagar` y `…
     pendientes y las altas que esas esperan. Un alta sola no lo sostiene. No se edita, la lectura sigue sin pisar y se apaga en cuanto
     no queda nada;
   - **apagado:** eleventa manda.
-- **Prenderlo:** con Alt+E arriba de cinco pantallas (`FranjaDelInterruptor`): Productos (F3), «Agregar inventario», «Recibir
-  mercancía», «Compras y notas» y «Recibir con factura». «Abrir un paquete» llega con el PR 4. Lo prende quien tiene el permiso de esa
+- **Prenderlo:** con Alt+E arriba de seis pantallas (`FranjaDelInterruptor`): Productos (F3), «Agregar inventario», «Recibir
+  mercancía», «Compras y notas», «Recibir con factura» y «Abrir un paquete» (PR 4, #434). Lo prende quien tiene el permiso de esa
   pantalla (en «Compras y notas», «Costear compra»). La franja enseña el aviso (Enter prende, Esc no) y lee eleventa completo
   («Leyendo eleventa…»): Esc durante la lectura no lo prende y deja de esperarla, pero a Firebird nunca le llega esa cancelación
   (`FirebirdSinCancelar`: con el Firebird de la tienda, cancelar truena el servicio). La caja lo pide por su red de fondo, sin el tope de
@@ -1720,6 +1720,7 @@ api/cajas/{id}/interruptor`, `POST …/interruptor/prender`, `…/apagar` y `…
   renglón: ya no se leen, y se quitan con la entrega 6.2 del central (respuesta 3 de la revisión del PR 3).
 - **Las herramientas de golpe** («Cambiar precios de varios», «Productos en Excel» y Temporadas) siguen cerradas en el piloto con el
   interruptor en cualquier estado (respuesta 7, *por revisar con el dueño*). Con «Quién manda en el catálogo» se abrían.
+- **Altas, existencia inicial, conversión de cajas y cuadre en el corte (PR 5 #437, #425, #427):** el POS da de alta en eleventa lo creado aquí aunque el interruptor esté apagado (con su existencia inicial como ajuste relativo en `ExistenciasInicialesParaEleventa`), convierte paquetes en «Recibir con factura» preguntando cuántas cajas existen, prioriza las altas/movimientos pendientes del catálogo en la bandeja (`EnvioVentasEleventa`), retira «Darlo de alta aquí» de Ventas, y suma lo cobrado en eleventa más el renglón de cuadre en el corte del día (`RegistroCorteDelDia`, A9-56 / A11-56).
 
 ### El turno propio (2026-11-28)
 

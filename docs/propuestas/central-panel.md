@@ -1,6 +1,8 @@
 # Central, 6.3: el panel mínimo de solo consulta (diseño)
 
-> **Propuesta, sin programar** (2026-12-04). Es la primera parte de la entrega 6.3 de
+> **Estado en `main` (`2cbb6f24`):** los pasos **P1a** (#421), **P1b** (`016755b6`), **P2** (#430), **P3** (#433), **P4** (#432) y **P5** (#431) ya están fusionados en `main`, junto con el simulador del central (#425). Falta únicamente **P6** (paso 8: `instalacion/central/`, compilación ARM64 en CI y scripts de alta/contraseña del panel) y encender el servidor en Oracle Cloud + NetBird + TLS real (paso 9). Sigue apagado de fábrica (`Central:Panel`).
+>
+> **Documento original del diseño (2026-12-04).** Es la primera parte de la entrega 6.3 de
 > [servidor-remoto.md](../servidor-remoto.md), la que [central-subida-y-cuadre.md](central-subida-y-cuadre.md) dejó fuera de
 > la 6.1. Va contra el código de `main` de ese día (`8066aa5e`). **El dueño aprobó el diseño el mismo día**
 > ([al final](#aprobado-por-el-dueño-2026-12-04)). Lo marcado **«decidido, por revisar»** es recomendación mía: aprobó el

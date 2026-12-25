@@ -24,7 +24,7 @@
 >   pantallas, las dos columnas de antes, la bitácora, una lectura que se cruza con un cambio de estado, y que las herramientas de
 >   golpe siguen cerradas aunque esté prendido. Lo decidió la sesión que fusiona al contestar las dudas del PR 3, *por revisar*.
 
-- **Estado:** segunda versión, 2026-12-04.
+- **Estado:** segunda versión, 2026-12-04 — **implementación completa en `main` (`2cbb6f24`):** PR 1 (#413), PR 2 (#414), PR 3 (`d7e79348`), PR 4 (#434) y PR 5 (#437), más el cuadre del puente (#427). Quedan vigentes para revisión con el dueño los puntos marcados en la sección 12 («Decidido por mí, por revisar») y las observaciones en tienda de la sección 8.
   - La primera la aprobó el dueño («Aprobada»).
   - La sesión que fusiona la devolvió con correcciones (G1 a G5, M1 a M9 y menores) y tres decisiones para el dueño. El dueño
     ya las contestó (sección 11).

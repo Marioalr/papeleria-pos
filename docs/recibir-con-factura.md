@@ -80,18 +80,16 @@ adenda, y la suma cuadra con el total.
 | El precio de venta | No cambia solo: si con el costo nuevo queda debajo del margen mínimo, el aviso de Telegram sugiere el precio, como en las compras | Hecho |
 | Quién ve los costos | Los importes y el total de la factura, solo quien tiene «Compras: la nota y los costos». Quien solo recibe ve qué y cuánto | Por revisar |
 | Que no se aplique dos veces | Por el folio fiscal: la misma factura otra vez abre la que ya estaba (y lo dice); al recibirla se revisa otra vez que no haya entrado en otra compra. Una que ya se cargó en una compra a ciegas no se carga aquí | Hecho |
-| **En el piloto con eleventa** | ~~Como los traspasos: **es solo el documento**.~~ Desde el 2026-12-02 (R2, #305), con «Recibir mercancía en el POS» prendido (desde el PR 3 del puente, el «Interruptor con eleventa») y el puente escribiendo, **mueve existencias aquí y manda la recepción a eleventa** como su F4 ([recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md)). Con el interruptor apagado, es solo el documento: se carga, se empareja y se recibe igual, quedan el último costo con el proveedor y lo emparejado, no mueve existencias (la lectura de eleventa las regresaría) y la pantalla lo dice. **Desde el PR 3 del puente** ([abajo](#con-la-terminación-del-puente-por-hacer)), apagado pregunta al «Recibir»: nunca queda solo el documento sin que alguien lo elija | Hecho hasta R2 y el interruptor (PR 3); la casilla y la conversión, por hacer (PR 5) |
+| **En el piloto con eleventa** | ~~Como los traspasos: **es solo el documento**.~~ Desde el 2026-12-02 (R2, #305), con «Recibir mercancía en el POS» prendido (desde el PR 3 del puente, el «Interruptor con eleventa») y el puente escribiendo, **mueve existencias aquí y manda la recepción a eleventa** como su F4 ([recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md)). Con el interruptor apagado, apagado pregunta al «Recibir»: nunca queda solo el documento sin que alguien lo elija. La casilla «Producto propio en eleventa», la conversión de caja («Preguntar cuántas hay») y el «Nombre en eleventa» ya están en `main` (PR 5, #437) | Hecho (PR 3 y PR 5) |
 | Sin la caja principal | No se hace, como «Agregar inventario» | Hecho |
 
 Límites: hasta 500 renglones por factura y hasta 10 MB de XML.
 
-## Con la terminación del puente (por hacer)
+## Con la terminación del puente (hecho en PR 3 y PR 5)
 
 El dueño aprobó el 2026-12-04 [terminar el puente con eleventa](propuestas/puente-terminacion.md): un solo interruptor temporal,
-el «Interruptor con eleventa», en lugar de «El POS manda en el catálogo» y «Recibir mercancía en el POS». Para esta pantalla
-cambia esto; entra en los PR 3 y 5 del puente. **Con el PR 3 ya están** las dos primeras filas (apagado, y si se apaga a media
-captura), y con el PR 2 la de «Nuevo producto» y «Variante de…». Lo demás (la casilla, la conversión y el «Nombre en eleventa»)
-sigue por hacer, en el PR 5:
+el «Interruptor con eleventa», en lugar de «El POS manda en el catálogo» y «Recibir mercancía en el POS». Las filas siguientes
+ya quedaron en `main` (PR 2 #414, PR 3 `d7e79348` y PR 5 #437):
 
 | Qué | Cómo |
 |---|---|
