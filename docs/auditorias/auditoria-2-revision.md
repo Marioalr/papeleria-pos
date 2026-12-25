@@ -11,13 +11,13 @@
 | Medida | Cantidad | Puntos (de 250) | Notas |
 |---|---|---|---|
 | **Hallazgos totales del informe** | **130** | **250** | 1 crítico (10), 10 altos (5), 73 medios (2), 44 bajos (1), 2 sin puntaje |
-| **Cubiertos completos en código y pruebas** | **110** | **218** | 1 crítico (10) + 8 altos (40) + 67 medios (134) + 34 bajos (34); incluye despliegue físico pendiente en `A6-12` / `A12-03` / `A12-04` |
-| **Parciales con código pendiente en el POS** | **5** | — | `A11-01` (medio: aviso listo, falta observar en tienda) + 4 grupos bajos (`A1-09`, `A2-07`, `A6-19`, `A9-57`) + `A12-09` (`f` parcial) -> **6 parciales** (1 medio + 5 bajos) |
+| **Cubiertos completos en código y pruebas** | **112** | **220** | 1 crítico (10) + 8 altos (40) + 67 medios (134) + 36 bajos (36); incluye despliegue físico pendiente en `A6-12` / `A12-03` / `A12-04` |
+| **Parciales con código pendiente / tienda** | **4** | — | `A11-01` (medio: aviso listo, falta observar en tienda) + 3 grupos bajos (`A1-09`, `A2-07`, `A6-19`) |
 | **Pendientes en tienda física / Ola 4 (Parte B)** | **5** | — | 1 alto (`A8-03`), 3 medios (`A1-01` aviso visual, `A3-02`, `A4-01`), 1 bajo (`A4-05`), más `A1-08` (sin puntaje, Windows) |
 | **Bloqueados externos (GitHub Support / edición PR)** | **6** | — | 1 alto (`A6-01`), 2 medios (`A6-02`, `A6-03`), 3 bajos (`A6-04`, `A6-07`, `A6-08`) |
 | **Decisiones vigentes del dueño (sin cambio en código)** | **2** | — | `A9-D50` (bajo), `A5-D1` (sin puntaje) |
 
-- **Puntaje estricto cubierto en código y pruebas:** **218 / 250 puntos (`87.2 %`)**, sin acreditar puntos por hallazgos parciales ni por bloques externos/hardware físico.
+- **Puntaje estricto cubierto en código y pruebas:** **220 / 250 puntos (`88.0 %`)**, sin acreditar puntos por hallazgos parciales ni por bloques externos/hardware físico. *(112 + 4 + 5 + 1 [A1-08] + 6 + 2 = 130 hallazgos).*
 - **Estado `decidido, por revisar`:** **`A9-05`** queda explícitamente marcado como **`decidido, por revisar`** (regla acordada en el diseño e implementación de `3F PR 1`). Ver también la lista consolidada de pendientes de revisión en [el plan](../plan.md).
 
 ---
@@ -59,7 +59,7 @@ Estados usados:
 | **A1-06** | medio | **Cubierto** | `#436` (`3A después`): `src/PapeleriaPos.Interfaz/wwwroot/caja.js` (`imprimirMarco` devuelve foco con `afterprint`), `tests/PapeleriaPos.Pruebas/Interfaz/CajaJs/prueba-caja.mjs`. |
 | **A1-07** | medio | **Cubierto** | `#436` (`3A después`): `caja.js` (retención de `Tab` dentro de `.fondo-ventana .ventana`), `Ventana.razor` (`role="dialog"`, `aria-modal="true"`), `VentaYTeclado3ADespuesTests.cs`. |
 | **A1-08** | *por comprobar* | **Pendiente en tienda / Ola 4** | `MainWindow.xaml.cs` / `HerramientasDeWindows.cs`: requiere confirmación física en Windows con `Alt+Tab` (Parte B). |
-| **A1-09** | bajo (grupo) | **Parcial (código pendiente)** | Ver sección 3: los 5 sub-puntos locales (`AvisoImpresion.razor` sin atajos de teclado; escaneo con `F7`/`F8` abierto descartado en `PantallaVenta.razor:3863-3868`; flujo de dueño al entrar con turno ajeno; `_ultimo` tras `Ctrl+U` en `PantallaVenta.razor:886-894`; protección general de teclas rápidas fuera de `F2`/modales) siguen pendientes. `#436` cubrió únicamente el `Esc` en subpaneles de `F2` y la retención en familia al borrar filtros. |
+| **A1-09** | bajo (grupo) | **Parcial (código pendiente)** | Ver sección 3: ya cubiertos en código el escaneo con panel `F7`/`F8` abierto (`PantallaVenta.razor:3959-3981` `EscaneoConPanelAsync`, avisa sin descartar en silencio), el acceso de dueño con turno ajeno abierto (`TurnoDeOtro.razor:55-67`, ofrece «Productos e inventario, sin cortar», «Reportes, sin abrir turno» y «Volver» además del corte), `Esc` en subpaneles de `F2` y retención en familia al borrar filtros (`#436`). Quedan pendientes: atajos en `AvisoImpresion.razor:17-65` (cuidando no chocar con búsqueda por nombre), estado `_ultimo` tras `Ctrl+U` (`PantallaVenta.razor:886-894`) y protección general de teclas rápidas entre pantallas en `caja.js`. |
 
 ### 2.4 Área 2 · Pantalla de la caja
 
@@ -71,7 +71,7 @@ Estados usados:
 | **A2-04** | medio | **Cubierto** | `#415` (`3A antes`): `PantallaVenta.razor:7791-7797` (aviso de impresiones pendientes de toda la sucursal en «Salir»), `CobroConTecladoTests.cs`. |
 | **A2-05** | medio | **Cubierto** | `#436` (`3A después`): `PantallaVenta.razor:2409-2421` (`TiempoEspera`, `EsperaLarga`), `caja.css`, `EsperaConNombreTests.cs`. |
 | **A2-06** | bajo | **Cubierto** | `#436` (`3A después`): `TicketsEnEspera.cs:198-226` (`NombresCortos`), `FilaTicket.razor`, `VentaYTeclado3ADespuesTests.cs`. |
-| **A2-07** | bajo (grupo) | **Parcial (código pendiente)** | 1 de 4 sub-puntos cubierto: prioridad visual de chips en `caja.css:685-702`. Siguen pendientes 3 de 4 (ver sección 3): chip `Servicio aquí` verde cuando el servicio local cae (`EstadoCaja.razor:198-209`), barra inferior estática en cobro (`PantallaVenta.razor:950`) y aviso del lector respecto al cuadro de captura. |
+| **A2-07** | bajo (grupo) | **Parcial (código pendiente)** | Cubierto: prioridad visual de chips en `caja.css:685-702`. Intencional según `docs/propuesta-interfaz.md` («Caja principal y secundarias»): el chip «Servicio aquí» en `IsLoopback` sin simulación se mantiene para reinicios breves (`EstadoCaja.razor:196-202`). Quedan pendientes en código: cambiar la barra inferior `<footer class="vn-teclas">` en el cobro (`PantallaVenta.razor:950`) y posición del aviso del lector por puerto. |
 
 ### 2.5 Área 3 · Estabilidad, integridad y pruebas
 
@@ -175,7 +175,7 @@ Estados usados:
 | **A9-09** | bajo (grupo) | **Cubierto** | `29b3e1e3` (`3F1`): `Permisos.cs`, `ConfiguracionImpresora.razor`, `ApiControl.cs` (permisos separados correctamente y retiro de ruta vieja sin uso). |
 | **A9-10** | bajo (grupo) | **Cubierto** | `29b3e1e3` (`3F1`, autorizaciones ligadas) + `#423` (`3F2`: `20261213035642_HuellaEnLaBitacora.cs`, `Bitacora.cs`, `RegistroCorteDelDia.cs`, `IntegridadBitacoraYCorteTests.cs`, `BitacoraYCorteIntegridadPantallaTests.cs`). |
 | **A9-55** | bajo | **Cubierto** | `#361` (`2C`): `ReportesDeVentas.cs` resta la devolución a quien la realiza. |
-| **A9-57** | bajo (grupo) | **Parcial (código pendiente)** | 4 de 6 cubiertos en `#423` (`3F2`, `ApiControl.cs`, `ConsultaBitacora.razor`, `RegistroCorteDelDia.cs`, `BitacoraYCorteIntegridadPantallaTests.cs`): tope a salidas, filtros en bitácora y alertas en «Para revisar hoy». Siguen pendientes 2 sub-puntos sin conexión: `RegistrarQuitadoAsync` (`PantallaVenta.razor:6248`) no encola en `Contingencia` al faltar conexión, y «debajo del costo» (`RevisionDeLaBandeja.cs:91`) se detecta al subir en lugar de validarse en el cobro sin conexión. |
+| **A9-57** | bajo (grupo) | **Cubierto** | 5 de 6 sub-puntos resueltos en código directo y 1 cubierto por diseño `D3` en sincronización: tope de salidas, filtros en bitácora y alertas en «Para revisar hoy» (`#423` `3F2`, `ApiControl.cs`, `ConsultaBitacora.razor`, `RegistroCorteDelDia.cs`, `BitacoraYCorteIntegridadPantallaTests.cs`); quitar renglón sin conexión **sí** queda encolado en `Contingencia` (`ClienteCaja.cs:382-383` -> `Contingencia.cs:2014-2018` -> `RevisionDeLaBandeja.cs:54`); y lo vendido debajo del costo sin conexión se detecta al subir como `PorRevisar` sin bloquear el cobro offline (`RevisionDeLaBandeja.cs:91-97`, decisión `D3`). |
 | **A9-D50** | bajo · decisión | **Decisión del dueño** | Vigente (R-B4): no pedir PIN tras unos minutos; el control se apoya en `Ctrl+U`. |
 
 ### 2.11 Área 11 · Puente con eleventa
@@ -208,7 +208,7 @@ Estados usados:
 | **A12-06** | medio | **Cubierto** | `#356` (`2F`): `TareasDeFondo.cs`, `Respaldos.cs`, `ApiCaja.cs`, `RespaldoCadaHoraTests.cs` (respaldos cada hora en horario y herramienta de rescate). |
 | **A12-07** | medio | **Cubierto** | `#418` (`3E1`): `EstadoCaja.razor:48-54, 166-171`, `Configuracion.razor`, `Transporte.cs`, `VersionDistintaEnLaCajaTests.cs`. |
 | **A12-08** | medio | **Cubierto** | `#355` (`2A`): `Configuracion.razor`, `ActualizacionPrueba.razor`, `EquipoPrueba.cs` (exige «Configuración de la tienda» y token solo lectura según D10). |
-| **A12-09** | bajo (grupo) | **Parcial (código pendiente en `f`)** | Cubiertos: `a` (`#329` tope 5 GB y retención, `RespaldosRelativosTests.cs` en `#425`), `b` (`#356` poda de apartados), `c` (`#356` respaldos sin WAL, `RespaldoCadaHoraTests.cs`), `d` (`#356` `IntegrityCheck` en arranque normal, `BaseContraApagonesTests.cs`), `e` (`ActualizacionPrueba.razor` actualizado), `g` (`instalacion/juntar-datos-piloto.ps1` + `#434`/`#437`). En `f`, `ActualizacionPrueba.cs:114` sigue usando `per_page=30` en corridas (mitigado en tienda porque consulta solo `event=workflow_dispatch&branch=main` y `artifacts?per_page=100`). |
+| **A12-09** | bajo (grupo) | **Cubierto** | `a` (`#329` tope 5 GB y retención, `RespaldosRelativosTests.cs` en `#425`), `b` (`#356` poda de apartados), `c` (`#356` respaldos sin WAL, `RespaldoCadaHoraTests.cs`), `d` (`#356` `IntegrityCheck` en arranque normal, `BaseContraApagonesTests.cs`), `e` (`ActualizacionPrueba.razor` actualizado), `f` (`ActualizacionPrueba.cs:111-118` filtra corridas de tienda con `event=workflow_dispatch&branch=main` y lee `artifacts?per_page=100` para que los PR no desplacen las últimas 30 corridas), `g` (`instalacion/juntar-datos-piloto.ps1` + `#434`/`#437`). |
 
 ### 2.13 Área 13 · Dinero, compras y facturas
 
@@ -233,26 +233,20 @@ Estados usados:
 
 Además de los elementos diferidos a hardware físico de tienda / Parte B (`A1-01` visual, `A1-08`, `A3-02`, `A4-01`, `A4-05`, `A8-03`, `A11-01` observación en eleventa) y de los bloqueados en GitHub (`A6-01`..`04`, `07`, `08`), la verificación directa del árbol dejó identificadas estas brechas concretas de código/configuración local:
 
-1. **`A1-09` (los 5 sub-puntos de teclado y flujo en `PantallaVenta.razor` / `AvisoImpresion.razor` / `caja.js`):**
-   - `AvisoImpresion.razor:17-18, 36-45, 64-65`: «Reintentar», «No imprimirlo» y «Verlo en pantalla» no tienen atajo de teclado.
-   - `PantallaVenta.razor:3863-3868`: al escanear un código mientras `F7` o `F8` está abierto, el escaneo se descarta.
-   - Al entrar el dueño mientras hay un turno ajeno abierto (`CorteCaja.razor:163`), el flujo sigue entrando a «Hacer el corte».
+1. **`A1-09` (sub-puntos restantes de teclado y flujo en `AvisoImpresion.razor` / `PantallaVenta.razor` / `caja.js`):**
+   - `AvisoImpresion.razor:17-18, 36-45, 64-65`: «Reintentar», «No imprimirlo» y «Verlo en pantalla» no tienen atajo de teclado *(en `PantallaVenta`, letras sueltas chocarían con la búsqueda por nombre en el cuadro de captura)*.
    - `PantallaVenta.razor:886-894` (`_ultimo`): tras cambiar de usuario con `Ctrl+U` y regresar al mismo turno abierto, el panel vuelve a decir «Todavía no hay ventas en este turno.» porque `_ultimo` vive solo en memoria de la vista.
    - Protección general de teclas rápidas al cambiar de vista (fuera de modal, subpaneles `F2` e impresión de marco resueltos en `#436`).
-2. **`A2-07` (3 de 4 sub-puntos en `EstadoCaja.razor` / `PantallaVenta.razor`):**
-   - `EstadoCaja.razor:198-209`: el chip verde «Servicio aquí» se conserva en `IsLoopback` sin simulación aunque el servicio local caiga.
+   - *(Ya cubiertos y verificados en código: `EscaneoConPanelAsync` en `PantallaVenta.razor:3959-3981` avisa con `NoEntro` y `AvisarEnElPanel` al escanear con `F7`/`F8` abierto sin descartar en silencio; y `TurnoDeOtro.razor:55-67` ya ofrece «Productos e inventario, sin cortar», «Reportes, sin abrir turno» y «Volver» antes de `CorteCaja.razor`).*
+2. **`A2-07` (sub-puntos restantes en `PantallaVenta.razor` / `EstadoCaja.razor`):**
    - `PantallaVenta.razor:950`: la barra inferior `<footer class="vn-teclas">` no cambia al entrar al panel de cobro.
-   - Posición/aviso del lector respecto al cuadro de captura.
-   - *(Ya cubierto: prioridad visual de chips en `caja.css:685-702`).*
-3. **`A9-57` (2 de 6 sub-puntos sin conexión):**
-   - `PantallaVenta.razor:6248-6257` (`RegistrarQuitadoAsync`): quitar renglón solo registra en bitácora si el servicio responde; sin conexión avisa que no quedó guardado, sin cola local en `Contingencia`.
-   - `RevisionDeLaBandeja.cs:91-97`: en contingencia no se valida «debajo del costo» al cobrar (se detecta después al subir como `PorRevisar`).
-4. **`A6-19` (sub-puntos restantes):**
+   - Posición del aviso del lector por puerto frente al cuadro de captura.
+   - *(Ya cubierto: prioridad visual de chips en `caja.css:685-702`; y `EstadoCaja.razor:196-202` conserva `Servicio aquí` en `IsLoopback` sin simulación de forma intencional conforme a `docs/propuesta-interfaz.md` para reinicios breves de actualización).*
+3. **`A6-19` (sub-puntos restantes):**
    - `ApiTraspasos.cs:49-53`: el archivo de traspasos provisional no va firmado (se retira con el central).
    - `AgenteImpresion.cs:197-200`: trabajos impresos con la caja cerrada pendientes de Parte B.
-5. **`A12-09 f` (`ActualizacionPrueba.cs:114`):** la consulta de corridas a GitHub conserva `per_page=30` (mitigado en tienda con filtro `event=workflow_dispatch&branch=main` y `artifacts?per_page=100`).
-6. **App Android `Conexion.kt` (`docs/plan.md`):** al volver del segundo plano, si el primer latido falla por conexión vieja cerrada, espera al siguiente intervalo (~30 s) en vez de reintentar ese `GET` de inmediato (`Por hacer` en `docs/plan.md`).
-7. **Central Paso 8 / `P6` (`docs/propuestas/central-panel.md`):** `P1a` a `P5` ya están en `main`, pero sigue pendiente **`P6`**: scripts `instalacion/central/`, job de compilación `arm64` en CI, alta/contraseña de cuentas del panel, y encendido del servidor en Oracle Cloud + NetBird + TLS real (Paso 9).
+4. **App Android `Conexion.kt` (`docs/plan.md`):** al volver del segundo plano, si el primer latido falla por conexión vieja cerrada, espera al siguiente intervalo (~30 s) en vez de reintentar ese `GET` de inmediato (`Por hacer` en `docs/plan.md`).
+5. **Central Paso 8 y 9 / `P6` (`docs/propuestas/central-panel.md`):** `P1a` a `P5` ya están en `main`, pero sigue pendiente **`P6`**: scripts `instalacion/central/`, job de compilación `arm64` en CI, alta/contraseña de cuentas del panel, y encendido del servidor en Oracle Cloud + NetBird + TLS real (Paso 9; en revisión en PR #439).
 
 ---
 
