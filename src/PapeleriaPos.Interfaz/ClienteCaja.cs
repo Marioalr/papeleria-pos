@@ -1852,8 +1852,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     }
 
     internal const int TopeCantidadMiniaturas = 400;
-    internal const long TopeBytesMiniaturas = 16L * 1024 * 1024;
-    internal const long TopeBytesMiniaturasChicas = 4L * 1024 * 1024;
+    internal const int TopeCantidadMiniaturasChicas = 2000;
+    internal const long TopeBytesMiniaturas = 64L * 1024 * 1024;
+    internal const long TopeBytesMiniaturasChicas = 16L * 1024 * 1024;
 
     private readonly CacheMiniaturas<long> _miniaturasControlPrint = new(TopeCantidadMiniaturas, TopeBytesMiniaturas);
 
@@ -1865,7 +1866,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public async Task<string?> MiniaturaControlPrintAsync(long id)
     {
         if (_miniaturasControlPrint.TryGetValue(id, out var guardada))
+        {
+            MiniaturaChica($"c{id}", guardada);
             return guardada;
+        }
         byte[]? png;
         try
         {
@@ -1877,7 +1881,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
         if (png is not { Length: > 0 })
             return null;
-        return _miniaturasControlPrint.Guardar(id, "data:image/png;base64," + Convert.ToBase64String(png));
+        var completa = "data:image/png;base64," + Convert.ToBase64String(png);
+        MiniaturaChica($"c{id}", completa);
+        return _miniaturasControlPrint.Guardar(id, completa);
     }
 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
@@ -1892,7 +1898,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public async Task<string?> MiniaturaImpresionAsync(Guid id)
     {
         if (_miniaturasDelModulo.TryGetValue(id, out var guardada))
+        {
+            MiniaturaChica($"m{id:N}", guardada);
             return guardada;
+        }
         byte[]? png;
         try
         {
@@ -1904,13 +1913,15 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
         if (png is not { Length: > 0 })
             return null;
-        return _miniaturasDelModulo.Guardar(id, "data:image/png;base64," + Convert.ToBase64String(png));
+        var completa = "data:image/png;base64," + Convert.ToBase64String(png);
+        MiniaturaChica($"m{id:N}", completa);
+        return _miniaturasDelModulo.Guardar(id, completa);
     }
 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
     public string? MiniaturaImpresionGuardada(Guid id) => _miniaturasDelModulo.GetValueOrDefault(id);
 
-    private readonly CacheMiniaturas<string> _miniaturasChicas = new(TopeCantidadMiniaturas, TopeBytesMiniaturasChicas, StringComparer.Ordinal);
+    private readonly CacheMiniaturas<string> _miniaturasChicas = new(TopeCantidadMiniaturasChicas, TopeBytesMiniaturasChicas, StringComparer.Ordinal);
 
     /// <summary>
     /// La miniatura achicada para la tarjeta de F2 (<see cref="Interfaz.MiniaturaChica"/>), una vez por tarjeta (<paramref name="clave"/>): F2
@@ -1918,6 +1929,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// </summary>
     public string MiniaturaChica(string clave, string completa) =>
         _miniaturasChicas.TryGetValue(clave, out var chica) ? chica : _miniaturasChicas.Guardar(clave, Interfaz.MiniaturaChica.De(completa));
+
+    /// <summary>La miniatura achicada ya guardada para esa tarjeta (<c>m…</c> o <c>c…</c>), aunque la completa haya salido del caché.</summary>
+    public string? MiniaturaChicaGuardada(string clave) => _miniaturasChicas.GetValueOrDefault(clave);
 
     /// <summary>
     /// Al armar las tarjetas de F2: olvida las achicadas de las que ya no están (revisión de #306: antes, al llegar a 400 se borraban
@@ -1928,8 +1942,8 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     internal sealed class CacheMiniaturas<TClave>(int maximoCantidad, long maximosBytes, IEqualityComparer<TClave>? comparador = null) where TClave : notnull
     {
         private readonly object _candado = new();
-        private readonly Dictionary<TClave, string> _datos = new(comparador);
-        private readonly Queue<TClave> _orden = new();
+        private readonly Dictionary<TClave, LinkedListNode<(TClave Clave, string Valor)>> _datos = new(comparador);
+        private readonly LinkedList<(TClave Clave, string Valor)> _orden = new();
         private long _bytes;
 
         public int Cantidad
@@ -1945,13 +1959,23 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         public bool TryGetValue(TClave clave, out string valor)
         {
             lock (_candado)
-                return _datos.TryGetValue(clave, out valor!);
+            {
+                if (_datos.TryGetValue(clave, out var nodo))
+                {
+                    _orden.Remove(nodo);
+                    _orden.AddLast(nodo);
+                    valor = nodo.Value.Valor;
+                    return true;
+                }
+                valor = null!;
+                return false;
+            }
         }
 
         public string? GetValueOrDefault(TClave clave)
         {
             lock (_candado)
-                return _datos.GetValueOrDefault(clave);
+                return _datos.TryGetValue(clave, out var nodo) ? nodo.Value.Valor : null;
         }
 
         public string Guardar(TClave clave, string valor)
@@ -1959,18 +1983,20 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
             var tamano = (long)valor.Length * sizeof(char);
             lock (_candado)
             {
-                if (_datos.TryGetValue(clave, out var anterior))
+                if (_datos.TryGetValue(clave, out var nodo))
                 {
-                    _bytes -= (long)anterior.Length * sizeof(char);
-                    _datos[clave] = valor;
+                    _bytes -= (long)nodo.Value.Valor.Length * sizeof(char);
+                    nodo.Value = (clave, valor);
+                    _orden.Remove(nodo);
+                    _orden.AddLast(nodo);
                     _bytes += tamano;
-                    Recortar(clave);
+                    Recortar(nodo);
                     return valor;
                 }
-                _datos[clave] = valor;
-                _orden.Enqueue(clave);
+                var nuevo = _orden.AddLast((clave, valor));
+                _datos[clave] = nuevo;
                 _bytes += tamano;
-                Recortar(clave);
+                Recortar(nuevo);
                 return valor;
             }
         }
@@ -1982,29 +2008,24 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
             {
                 foreach (var clave in _datos.Keys.Where(k => !siguen.Contains(k)).ToList())
                 {
-                    if (_datos.Remove(clave, out var anterior))
-                        _bytes -= (long)anterior.Length * sizeof(char);
+                    if (_datos.Remove(clave, out var nodo))
+                    {
+                        _bytes -= (long)nodo.Value.Valor.Length * sizeof(char);
+                        _orden.Remove(nodo);
+                    }
                 }
             }
         }
 
-        private void Recortar(TClave recienGuardada)
+        private void Recortar(LinkedListNode<(TClave Clave, string Valor)> recienGuardada)
         {
-            while ((_datos.Count > maximoCantidad || _bytes > maximosBytes) && _orden.Count > 0)
+            while ((_datos.Count > maximoCantidad || _bytes > maximosBytes) && _orden.First is { } viejo)
             {
-                var vieja = _orden.Dequeue();
-                if (_datos.Comparer.Equals(vieja, recienGuardada))
-                {
-                    if (_orden.Count == 0)
-                    {
-                        _orden.Enqueue(vieja);
-                        break;
-                    }
-                    _orden.Enqueue(vieja);
-                    continue;
-                }
-                if (_datos.Remove(vieja, out var quitada))
-                    _bytes -= (long)quitada.Length * sizeof(char);
+                if (ReferenceEquals(viejo, recienGuardada))
+                    break;
+                _orden.RemoveFirst();
+                if (_datos.Remove(viejo.Value.Clave))
+                    _bytes -= (long)viejo.Value.Valor.Length * sizeof(char);
             }
         }
     }
