@@ -358,11 +358,11 @@ else
                                 }
                             </span>
                             <span class="imp-mini">
-                                @if (t.Miniatura is { } miniatura)
+                                @if (t.MiniaturaChica is { } miniatura)
                                 {
                                     @* Con el mouse encima un rato, sale en grande junto a la tarjeta (data-foto, caja.js, como la foto del producto). *@
                                     @* La tarjeta lleva la chica; la grande la pide caja.js al pasar el mouse (data-foto="pedir", 2026-12-02: F2 tardaba). *@
-                                    <img src="@Cliente.MiniaturaChica(t.Clave, miniatura)" alt="" data-foto="pedir" data-foto-clave="@t.Clave"
+                                    <img src="@miniatura" alt="" data-foto="pedir" data-foto-clave="@t.Clave"
                                          data-foto-nombre="@t.TituloConNumero" />
                                 }
                             </span>
@@ -675,7 +675,7 @@ else
                la cierra con un clic, sin cerrar F2), otra vez Ctrl+Espacio o un clic la cierran, y el cursor sigue en la tarjeta. *@
             <div id="imp-vistazo" class="imp-vistazo @(Grande ? "en-grande" : "")" role="dialog" aria-label="Vista previa: @vistazo.TituloConNumero"
                  @onclick="CerrarVistazoAsync">
-                @if (vistazo.Miniatura is { } src)
+                @if ((vistazo.Miniatura ?? vistazo.MiniaturaChica) is { } src)
                 {
                     <img class="imp-vistazo-img" src="@src" alt="Vista previa: @vistazo.TituloConNumero" />
                 }
@@ -791,7 +791,7 @@ else
     /// <summary>Una tarjeta: de Control Print o del módulo, con lo que se muestra ya armado.</summary>
     private sealed record Tarjeta(
         string Clave, DateTime DetectadoUtc, string Titulo, string Resumen, string Hora, string Quien, string QuienTitulo, long PrecioCentavos,
-        long? CostoCentavos, string? RevisarHojas, string? Miniatura, ImpresionPorCobrarDto? DelModulo, TrabajoControlPrintDto? DeControlPrint)
+        long? CostoCentavos, string? RevisarHojas, string? Miniatura, string? MiniaturaChica, ImpresionPorCobrarDto? DelModulo, TrabajoControlPrintDto? DeControlPrint)
     {
         /// <summary>
         /// El servicio que parece por su nombre (la CURP, el recibo de CFE; 2026-11-28): solo se sugiere, nunca se marca solo. Las copias del
@@ -1204,20 +1204,28 @@ else
         {
             var revisar = t.CarasContadas is { } contadas && contadas < t.Caras
                 ? TrabajoImpresion.RevisarHojas(contadas, t.Caras) : null;
-            tarjetas.Add(new Tarjeta($"m{t.Id:N}", HoraMexico.AUtc(t.FechaLocal), t.Documento, Resumen(t),
+            var clave = $"m{t.Id:N}";
+            var completa = t.MiniaturaBase64 is { } m ? $"data:image/png;base64,{m}" : Cliente.MiniaturaImpresionGuardada(t.Id);
+            var chica = Cliente.MiniaturaChicaGuardada(clave) ?? (completa is not null ? Cliente.MiniaturaChica(clave, completa) : null);
+            tarjetas.Add(new Tarjeta(clave, HoraMexico.AUtc(t.FechaLocal), t.Documento, Resumen(t),
                 t.FechaLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
                 t.Tipo == TipoTrabajoImpresion.Contador ? "Celular o copias" : t.Atendio is { } quien ? $"{t.Pc} · {quien}" : t.Pc,
                 t.Tipo == TipoTrabajoImpresion.Contador ? "No salió de ninguna PC: la contó la impresora"
                     : $"Impresa desde {t.Pc}{(t.Atendio is { } atendio ? $", atendía {atendio}" : "")}", t.PrecioCentavos, t.Costo?.TotalCentavos, revisar,
-                t.MiniaturaBase64 is { } m ? $"data:image/png;base64,{m}" : Cliente.MiniaturaImpresionGuardada(t.Id), t, null));
+                completa, chica, t, null));
         }
         foreach (var t in _cola?.Trabajos ?? [])
             _vistasControlPrint[t.Id] = t;
         foreach (var t in _cola?.Trabajos ?? [])
-            tarjetas.Add(new Tarjeta($"c{t.Id}", t.DetectadoUtc, t.Titulo, t.Resumen, t.HoraLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
+        {
+            var clave = $"c{t.Id}";
+            var completa = Cliente.MiniaturaControlPrintGuardada(t.Id);
+            var chica = Cliente.MiniaturaChicaGuardada(clave) ?? (completa is not null ? Cliente.MiniaturaChica(clave, completa) : null);
+            tarjetas.Add(new Tarjeta(clave, t.DetectadoUtc, t.Titulo, t.Resumen, t.HoraLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
                 t.Atendio is { } quien ? $"{t.Pc} · {quien}" : t.Pc,
                 $"Impresa desde {t.Pc}{(t.Atendio is { } atendio ? $", atendía {atendio}" : "")} (Control Print)", t.PrecioCentavos, t.CostoCentavos,
-                t.RevisarHojas, Cliente.MiniaturaControlPrintGuardada(t.Id), null, t));
+                t.RevisarHojas, completa, chica, null, t));
+        }
         // Lo elegido que ya no está (se cobró en otro lado, se marcó no vendida) deja de estar elegido; lo del ticket se queda hasta agregar.
         // Si Control Print no contesta, no se sabe: se queda todo lo elegido.
         if (_cola is not { Configurado: true, Contesta: not true })
@@ -1285,7 +1293,7 @@ else
             var pedidasDelModulo = new HashSet<Guid>();
             // Primero las que se ven (en la vista grande, las de lo que se busca).
             while (_visibles.SelectMany(l => l.Trabajos).Concat(_lotes.SelectMany(l => l.Trabajos)).DistinctBy(t => t.Clave)
-                       .Where(t => t.Miniatura is null && (t.DeControlPrint is { } cp ? !pedidas.Contains(cp.Id)
+                       .Where(t => t.MiniaturaChica is null && (t.DeControlPrint is { } cp ? !pedidas.Contains(cp.Id)
                            : t.DelModulo is { ConMiniatura: true } dm && !pedidasDelModulo.Contains(dm.Id)))
                        .Take(40).ToList() is { Count: > 0 } faltan && pedidas.Count + pedidasDelModulo.Count < 400)
             {
@@ -1639,6 +1647,8 @@ else
         if (e.Key is " " or "Spacebar" && e.CtrlKey && !e.AltKey && !e.ShiftKey && !e.MetaKey)
         {
             _vistazo = _vistazo is null ? t.Clave : null;
+            if (_vistazo is not null)
+                _ = AsegurarMiniaturaCompletaDelVistazoAsync(t);
             return;
         }
         _cursor = t.Clave;
@@ -1662,7 +1672,10 @@ else
                 {
                     // Con el vistazo abierto, sigue a la tarjeta del cursor.
                     if (_vistazo is not null)
+                    {
                         _vistazo = todas[otra].Clave;
+                        _ = AsegurarMiniaturaCompletaDelVistazoAsync(todas[otra]);
+                    }
                     _apuntadaPorElCajero = todas[otra].Clave;
                     await EnfocarAsync(todas[otra]);
                 }
@@ -1709,6 +1722,28 @@ else
     private string? _vistazo;
 
     private Tarjeta? Vistazo => _vistazo is { } clave ? _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.Clave == clave) : null;
+
+    private async Task AsegurarMiniaturaCompletaDelVistazoAsync(Tarjeta t)
+    {
+        if (t.Miniatura is not null)
+            return;
+        var completa = t.DeControlPrint is { } cp ? await Cliente.MiniaturaControlPrintAsync(cp.Id)
+            : t.DelModulo is { ConMiniatura: true } dm ? await Cliente.MiniaturaImpresionAsync(dm.Id) : null;
+        if (completa is null || _alto.IsCancellationRequested || _vistazo != t.Clave)
+            return;
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                Armar();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Se cerró F2.
+        }
+    }
 
     /// <summary>Un clic en el vistazo (o Esc, que caja.js convierte en ese clic) lo cierra; el cursor vuelve a su tarjeta.</summary>
     private async Task CerrarVistazoAsync()
