@@ -207,9 +207,10 @@ public static class SimuladorCentral
                 salida.WriteLine($"Enlazada {suc.Nombre} ({cajaPrincipal.SucursalId}) con el central.");
             }
 
-            // Esperar la subida inicial antes de provocar la caída del central durante la venta del día.
+            // Esperar la subida inicial y el primer cuadre de la época antes de provocar la caída del central durante la venta del día:
+            // si el corte de red ocurre justo antes de ese primer cuadre, el trabajador queda en TodaviaNo durante la pausa de reintento.
             foreach (var (suc, http, caja, dueno, _) in sesiones)
-                await EsperarAlDiaAsync(suc.Nombre, http, caja, dueno, opcionesCajas.Espera, ct);
+                await EsperarAlDiaAsync(suc.Nombre, http, caja, dueno, opcionesCajas.Espera, ct, esperarCuadre: true);
 
             // 2. Provocar falla de red hacia el central mientras ambas sucursales venden su día pico (y una caja sufre caída local).
             salida.WriteLine("Cortando enlace con el central mientras las dos sucursales venden…");
@@ -360,18 +361,19 @@ public static class SimuladorCentral
         return await cuadre.EstadoAsync(ct);
     }
 
-    private static async Task EsperarAlDiaAsync(string nombre, HttpClient http, CajaDto caja, SesionDto dueno, TimeSpan espera, CancellationToken ct)
+    private static async Task EsperarAlDiaAsync(string nombre, HttpClient http, CajaDto caja, SesionDto dueno, TimeSpan espera, CancellationToken ct,
+        bool esperarCuadre = false)
     {
         var limite = DateTime.UtcNow + espera;
         while (true)
         {
             var estado = await http.GetFromJsonAsync<EstadoDelCentralDto>($"api/cajas/{caja.Id}/central?usuarioId={dueno.UsuarioId}", ct);
-            if (estado is { Como: "AlDia", Pendientes: 0 })
+            if (estado is { Como: "AlDia", Pendientes: 0 } && (!esperarCuadre || estado.CuadreComo == "Coincide"))
                 return;
             if (estado?.Como == "Detenida")
                 throw new InvalidOperationException($"La subida de {nombre} se detuvo: {estado.Motivo}");
             if (DateTime.UtcNow > limite)
-                throw new InvalidOperationException($"La subida de {nombre} no quedó al día en {espera.TotalSeconds:0} s (estado: {estado?.Como}, pendientes: {estado?.Pendientes}).");
+                throw new InvalidOperationException($"La subida de {nombre} no quedó al día en {espera.TotalSeconds:0} s (estado: {estado?.Como}, pendientes: {estado?.Pendientes}, cuadre: {estado?.CuadreComo}).");
             await Task.Delay(250, ct);
         }
     }
