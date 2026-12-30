@@ -12,6 +12,7 @@
 @using PapeleriaPos.Nucleo.Avisos
 @using PapeleriaPos.Impresiones.Contratos
 @inject ClienteCaja Cliente
+@inject ConexionCaja Conexion
 @inject ModuloCaja Js
 
 <div class="vn-signo" data-abierto="@(_abierto ? "si" : null)" @onmouseenter="AlEntrar" @onmouseleave="AlSalir">
@@ -157,6 +158,7 @@
     private int _desde;
 
     private readonly CancellationTokenSource _alto = new();
+    private readonly DateTime _inicioLocal = HoraMexico.ALocal(DateTime.UtcNow);
 
     private sealed class Anotar
     {
@@ -245,14 +247,28 @@
     {
         try
         {
-            _avisos = await Cliente.AvisosAsync(Caja.SucursalId, Caja.Id, Sesion.UsuarioId);
+            _avisos = ConLocales(await Cliente.AvisosAsync(Caja.SucursalId, Caja.Id, Sesion.UsuarioId));
         }
         catch (ErrorCaja)
         {
-            // Sin la caja principal no se sabe: el «!» se queda atenuado hasta que vuelva.
-            _avisos = [];
+            // Sin la caja principal no se sabe: el «!» conserva solo los locales de esta PC.
+            _avisos = ConLocales([]);
         }
         StateHasChanged();
+    }
+
+    private List<AvisoDto> ConLocales(List<AvisoDto> delServicio)
+    {
+        if (Conexion.AvisoDeLaCuenta is not { } avisoCuenta)
+            return delServicio;
+        var modulo = ModulosDeAvisos.De("servicio");
+        var otra = avisoCuenta == CajaDeLaCuenta.EsDeOtraCuenta;
+        delServicio.Add(new AvisoDto(
+            Guid.Empty, modulo.Clave, modulo.Nombre, modulo.Icono, "cuenta-windows",
+            otra ? NivelAviso.Atencion : NivelAviso.Informativo,
+            otra ? "La caja es de otra cuenta de Windows" : "Cuenta de Windows de esta caja",
+            avisoCuenta, null, null, null, _inicioLocal));
+        return delServicio;
     }
 
     private async Task AbrirAsync(bool conElTeclado, int enfocar = 0)
