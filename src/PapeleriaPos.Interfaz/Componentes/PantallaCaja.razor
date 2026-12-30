@@ -29,8 +29,18 @@
                 {
                     <button class="boton" @onclick="() => _alta = true">Cambiar la caja principal o dar de alta de nuevo</button>
                 }
+                @if (HayActualizador)
+                {
+                    <button id="error-actualizar" class="boton" @onclick="() => _actualizando = true">Actualizar esta PC</button>
+                }
             </div>
         </div>
+        @if (_actualizando && HayActualizador)
+        {
+            <Ventana Titulo="Actualización" Clase="configuracion" AlCerrar="() => _actualizando = false">
+                <ActualizacionPrueba />
+            </Ventana>
+        }
     }
     else if (_caja is null)
     {
@@ -85,6 +95,8 @@
     /// <summary>El error es de la red; si no, no se le dice «Sin conexión».</summary>
     private bool _errorDeRed;
     private bool _administrar;
+    private bool _actualizando;
+    private bool HayActualizador => Servicios.GetService<GitHubPrueba>() is not null;
 
     /// <summary>
     /// Productos e inventario sin vender (sin cortar ni abrir turno), como en el prototipo: para quien tiene «Productos,

@@ -20,6 +20,10 @@ else
 <div class="centrado">
     <div class="tarjeta ancha configurar-caja">
         <h2>Dar de alta esta PC como caja</h2>
+        @if (Conexion.AvisoDeLaCuenta == CajaDeLaCuenta.EsDeOtraCuenta)
+        {
+            <p class="nota">@Conexion.AvisoDeLaCuenta</p>
+        }
         @if (Aviso is not null)
         {
             <p class="error">@Aviso</p>
@@ -202,14 +206,28 @@ else
         {
             <p class="error">@_error</p>
         }
-        @if (AlVolver.HasDelegate)
+        @if (AlVolver.HasDelegate || HayActualizador)
         {
             <div class="acciones">
-                <button class="boton" @onclick="AlVolver">Volver sin dar de alta</button>
+                @if (AlVolver.HasDelegate)
+                {
+                    <button class="boton" @onclick="AlVolver">Volver sin dar de alta</button>
+                }
+                @if (HayActualizador)
+                {
+                    @* Permite bajar e instalar la última versión con el token ya guardado en esta PC (sin credenciales de GitHub ni iniciar sesión en el POS). *@
+                    <button id="alta-actualizar" class="boton" @onclick="() => _actualizando = true">Actualizar esta PC</button>
+                }
             </div>
         }
     </div>
 </div>
+@if (_actualizando && HayActualizador)
+{
+    <Ventana Titulo="Actualización" Clase="configuracion" AlCerrar="() => _actualizando = false">
+        <ActualizacionPrueba />
+    </Ventana>
+}
 }
 
 @code {
@@ -230,6 +248,8 @@ else
     [Parameter] public EventCallback<SesionDto> AlCrearTienda { get; set; }
 
     private string _direccion = "";
+    private bool _actualizando;
+    private bool HayActualizador => Servicios.GetService<GitHubPrueba>() is not null;
     private List<Uri>? _encontrados;
     private Uri? _servicio;
     private EstadoServicioDto? _estado;
